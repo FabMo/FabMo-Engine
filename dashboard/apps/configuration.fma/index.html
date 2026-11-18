@@ -5,7 +5,7 @@
   <title>Configuration</title>
   <meta charset="utf-8" />
   <link rel="stylesheet" href="../../css/dashboard.css">
-  <link rel="stylesheet" href="./css/style.css?v=users2">
+  <link rel="stylesheet" href="./css/style.css?v=tempvars1">
   <meta name="viewport" content="width=device-width, initial-scale=1">
 </head>
 
@@ -2680,6 +2680,20 @@
       <!-- VARIABLES ----------------------------------------------------------------------------------------------- -->
       <section role="tabpanel" aria-hidden="true" class="content" id="tabpanel10">
         <div class="row">
+          <div id="variables-toolbar">
+            <input type="text" id="variables-search" placeholder="Filter by name..." data-i18n-placeholder="config.variables.filter_placeholder" style="width: 260px; display: inline-block; margin-right: 8px; margin-bottom: 0;">
+            <button id="variables-refresh-btn" type="button" class="button radius small" style="margin: 0;" data-i18n="config.variables.refresh">Refresh</button>
+            <span id="variables-status" style="margin-left: 10px; color: #555;"></span>
+          </div>
+          <fieldset>
+            <legend data-i18n="config.variables.temp_legend">OpenSBP Temporary Variables (&amp;)</legend>
+            <p style="margin: 0 0 6px 0;" data-i18n-html="config.variables.temp_explanation">
+              Temporary variables (&amp;-prefixed) set by part files and macros, shown as they
+              were when this list was last refreshed. They are cleared when FabMo restarts
+              and cannot be edited here.
+            </p>
+            <div id="temp-variables-list" class="variables-list"></div>
+          </fieldset>
           <fieldset>
             <legend data-i18n="config.variables.legend">OpenSBP Persistent Variables ($)</legend>
             <p style="margin: 0 0 6px 0;" data-i18n-html="config.variables.explanation">
@@ -2687,12 +2701,7 @@
               Changes save when you leave a field. Many of these drive homing, tool changes,
               and ATC behavior &mdash; edit with care.
             </p>
-            <div id="variables-toolbar">
-              <input type="text" id="variables-search" placeholder="Filter by name..." data-i18n-placeholder="config.variables.filter_placeholder" style="width: 260px; display: inline-block; margin-right: 8px; margin-bottom: 0;">
-              <button id="variables-refresh-btn" type="button" class="button radius small" style="margin: 0;" data-i18n="config.variables.refresh">Refresh</button>
-              <span id="variables-status" style="margin-left: 10px; color: #555;"></span>
-            </div>
-            <div id="variables-list"></div>
+            <div id="variables-list" class="variables-list"></div>
           </fieldset>
         </div>
       </section>

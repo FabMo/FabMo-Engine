@@ -1276,17 +1276,21 @@ $('#spindle-setup-configure').on('click', runSpindleConfigure);
 
 // ----- Variables tab -------------------------------------------------------
 // Lists persistent OpenSBP variables ($-prefixed) with type-aware editors and
-// auto-save on blur. Layout mirrors the rest of the configuration app:
+// auto-save on blur, and above them the temporary variables (&-prefixed) as
+// a read-only list: those are session state that a running file may be
+// changing, so the tab shows them but does not write them. Layout mirrors the rest of the configuration app:
 // prefix-group fieldsets; scalar leaves use the Foundation
 // "large-4 columns > row collapse > label + input" pattern; object variables
 // nest a child fieldset whose leaves are flattened into the same columns.
 (function () {
-    var $list, $statusEl, $search;
+    var $list, $tempList, $statusEl, $search;
     var currentVariables = null;
+    var currentTempVariables = null;
     var loaded = false;
 
     function init() {
         $list = $('#variables-list');
+        $tempList = $('#temp-variables-list');
         $statusEl = $('#variables-status');
         $search = $('#variables-search');
         if (!$list.length) return;
@@ -1305,6 +1309,7 @@ $('#spindle-setup-configure').on('click', runSpindleConfigure);
                 return;
             }
             currentVariables = (data && data.opensbp && data.opensbp.variables) || {};
+            currentTempVariables = (data && data.opensbp && data.opensbp.tempVariables) || {};
             loaded = true;
             $statusEl.text(Object.keys(currentVariables).length + window.t('config.variables.count_suffix')).css('color', '#555');
             renderFiltered();
@@ -1323,18 +1328,36 @@ $('#spindle-setup-configure').on('click', runSpindleConfigure);
         }
         var html = '';
         names.forEach(function (n) {
-            html += renderVariable(n, currentVariables[n]);
+            html += renderVariable(n, currentVariables[n], '$');
         });
         $list.html(html || '<p style="color:#888;">' + window.t('config.variables.no_match') + '</p>');
         attachInputHandlers();
+        renderTemp(filter);
+    }
+
+    // Temporary (&) variables: same frames as the persistent list, but the
+    // inputs are disabled and get no save handlers.
+    function renderTemp(filter) {
+        if (!$tempList.length) return;
+        var all = Object.keys(currentTempVariables || {}).sort();
+        var names = filter
+            ? all.filter(function (n) { return n.toLowerCase().indexOf(filter) >= 0; })
+            : all;
+        var html = '';
+        names.forEach(function (n) {
+            html += renderVariable(n, currentTempVariables[n], '&');
+        });
+        var emptyKey = all.length ? 'config.variables.no_match' : 'config.variables.temp_none';
+        $tempList.html(html || '<p style="color:#888;">' + window.t(emptyKey) + '</p>');
+        $tempList.find('.var-input').prop('disabled', true);
     }
 
     // Each root variable becomes a labeled frame; the value inside is
     // rendered structurally — objects as nested frames, scalars as
     // label+input pairs. Mirrors prettified JSON visually.
-    function renderVariable(name, value) {
+    function renderVariable(name, value, sigil) {
         return '<div class="var-frame var-root">'
-             +   '<div class="var-frame-label">$' + escapeHtml(name) + '</div>'
+             +   '<div class="var-frame-label">' + sigil + escapeHtml(name) + '</div>'
              +   renderBody(name, value, [])
              + '</div>';
     }

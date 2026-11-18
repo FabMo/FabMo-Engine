@@ -717,6 +717,9 @@
             "status_drop_cancelled": "Drop cancelled."
         },
         "variables": {
+            "temp_legend": "OpenSBP Temporary Variables (&)",
+            "temp_explanation": "Temporary variables (&amp;-prefixed) set by part files and macros, shown as they were when this list was last refreshed. They are cleared when FabMo restarts and cannot be edited here.",
+            "temp_none": "No temporary variables are set.",
             "legend": "OpenSBP Persistent Variables ($)",
             "explanation": "Persistent variables ($-prefixed) referenced from macros and OpenSBP code. Changes save when you leave a field. Many of these drive homing, tool changes, and ATC behavior &mdash; edit with care.",
             "filter_placeholder": "Filter by name...",

@@ -567,7 +567,7 @@ select {
    fieldset and its list explicitly. */
 #tabpanel10 fieldset { min-width: 0; max-width: 100%; box-sizing: border-box; }
 #variables-toolbar { padding: 4px 0 10px 0; font-size: 14px; }
-#variables-list {
+.variables-list {
     font-size: 14px;
     min-width: 0;
     max-width: 100%;
@@ -623,7 +623,7 @@ select {
     margin: 0;
     padding: 0;
 }
-#variables-list input.var-input {
+.variables-list input.var-input {
     font-family: Menlo, Consolas, "Liberation Mono", monospace;
     font-size: 12px;
     width: 150px;
@@ -633,7 +633,9 @@ select {
     box-sizing: border-box;
     display: inline-block;
 }
-#variables-list input.var-input[type="checkbox"] { width: auto; height: auto; }
+.variables-list input.var-input[type="checkbox"] { width: auto; height: auto; }
+/* Temporary (&) variables are shown read-only */
+.variables-list input.var-input:disabled { background: #f4f4f4; color: #444; cursor: default; }
 
 .var-kv.dirty input { background: #fff8d6; }
 .var-kv.saved input { background: #e8f5e2; }
