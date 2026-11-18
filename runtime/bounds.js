@@ -49,6 +49,44 @@ function round3(v) {
     return Math.round(v * 1000) / 1000;
 }
 
+// Gcode word values: 1, -1.5, .5, -.5, 1.
+var NUM = "(-?(?:\\d+\\.?\\d*|\\.\\d+))";
+var WORD_RE = {
+    X: new RegExp("X" + NUM),
+    Y: new RegExp("Y" + NUM),
+    Z: new RegExp("Z" + NUM),
+    I: new RegExp("I" + NUM),
+    J: new RegExp("J" + NUM),
+    R: new RegExp("R" + NUM),
+};
+
+// Center of an R-form arc from `from` to `to`. Positive R is the arc of
+// 180° or less, negative R the longer one. Returns null when the endpoints
+// coincide (no unique arc).
+function radiusArcCenter(from, to, r, clockwise) {
+    var dx = to.x - from.x;
+    var dy = to.y - from.y;
+    var d = Math.hypot(dx, dy);
+    if (!(d > 0) || !r) return null;
+    var h = Math.sqrt(Math.max(0, r * r - (d * d) / 4));
+    // Counter-clockwise minor arc: center lies to the left of the chord.
+    var side = (clockwise ? -1 : 1) * (r < 0 ? -1 : 1);
+    return {
+        x: from.x + dx / 2 + (side * h * -dy) / d,
+        y: from.y + dy / 2 + (side * h * dx) / d,
+    };
+}
+
+// Append points along an arc (excluding its start) every `step` radians.
+function sampleArc(out, cx, cy, r, a0, sweep, z0, z1, step) {
+    var steps = Math.max(1, Math.ceil(Math.abs(sweep) / step));
+    for (var si = 1; si <= steps; si++) {
+        var t = si / steps;
+        var sa = a0 + sweep * t;
+        out.push([round3(cx + r * Math.cos(sa)), round3(cy + r * Math.sin(sa)), round3(z0 + (z1 - z0) * t), 1]);
+    }
+}
+
 // Walks gcode lines tracking modal absolute/relative motion and arc cardinal
 // extremes. Returns { min, max, path } in the file's coordinate space
 // (machine-coords are derived later via the active G55 offset). `path` is a
@@ -67,6 +105,8 @@ function scanGCodeBounds(gcode, opts) {
     // inherit the last one seen.
     var motion = 0;
     var path = [[0, 0, 0, 0]];
+    // Finer-sampled copy for rendering a preview, only when asked for.
+    var full = opts && typeof opts.onFullPath === "function" ? [[0, 0, 0, 0]] : null;
 
     function update(x, y, z) {
         if (x < min.x) min.x = x;
@@ -91,9 +131,9 @@ function scanGCodeBounds(gcode, opts) {
 
         // No \b — gcode often packs words together (e.g. `G0X1.5Y2.5`),
         // and \b doesn't fire between two word characters like `0` and `X`.
-        var mx = line.match(/X(-?\d+(?:\.\d+)?)/);
-        var my = line.match(/Y(-?\d+(?:\.\d+)?)/);
-        var mz = line.match(/Z(-?\d+(?:\.\d+)?)/);
+        var mx = line.match(WORD_RE.X);
+        var my = line.match(WORD_RE.Y);
+        var mz = line.match(WORD_RE.Z);
         if (!mx && !my && !mz) continue;
 
         var prev = { x: pos.x, y: pos.y, z: pos.z };
@@ -106,19 +146,32 @@ function scanGCodeBounds(gcode, opts) {
 
         update(pos.x, pos.y, pos.z);
 
-        // Arc cardinal extremes — bounding box of an arc can extend past
-        // its endpoints when the sweep crosses 0°, 90°, 180°, or 270°
-        // around the arc center.
-        var isArc = /\bG[23]\b/.test(line);
-        var mi = isArc ? line.match(/I(-?\d+(?:\.\d+)?)/) : null;
-        var mj = isArc ? line.match(/J(-?\d+(?:\.\d+)?)/) : null;
-        if (!isArc || !mi || !mj) { // R-form arcs tracked as chords
-            path.push([round3(pos.x), round3(pos.y), round3(pos.z), motion >= 1 ? 1 : 0]);
+        // Arcs. The motion mode is modal and tolerant of `G02` / `G2X1`
+        // spellings, so use it rather than re-matching the G word.
+        var isArc = motion === 2 || motion === 3;
+        var clockwise = motion === 2;
+        var center = null;
+        if (isArc) {
+            var mi = line.match(WORD_RE.I);
+            var mj = line.match(WORD_RE.J);
+            var mr = line.match(WORD_RE.R);
+            if (mi || mj) {
+                center = {
+                    x: prev.x + (mi ? parseFloat(mi[1]) : 0),
+                    y: prev.y + (mj ? parseFloat(mj[1]) : 0),
+                };
+            } else if (mr) {
+                center = radiusArcCenter(prev, pos, parseFloat(mr[1]), clockwise);
+            }
+        }
+        if (!center) {
+            var pt = [round3(pos.x), round3(pos.y), round3(pos.z), motion >= 1 ? 1 : 0];
+            path.push(pt);
+            if (full) full.push(pt);
             continue;
         }
-        var clockwise = /\bG2\b/.test(line);
-        var cx = prev.x + parseFloat(mi[1]);
-        var cy = prev.y + parseFloat(mj[1]);
+        var cx = center.x;
+        var cy = center.y;
         var r = Math.hypot(prev.x - cx, prev.y - cy);
         var a0 = Math.atan2(prev.y - cy, prev.x - cx);
         var a1 = Math.atan2(pos.y - cy, pos.x - cx);
@@ -127,6 +180,9 @@ function scanGCodeBounds(gcode, opts) {
         } else {
             if (a1 <= a0) a1 += 2 * Math.PI;
         }
+        // Arc cardinal extremes — bounding box of an arc can extend past
+        // its endpoints when the sweep crosses 0°, 90°, 180°, or 270°
+        // around the arc center.
         var lo = Math.min(a0, a1);
         var hi = Math.max(a0, a1);
         for (var n = 0; n < 4; n++) {
@@ -140,16 +196,14 @@ function scanGCodeBounds(gcode, opts) {
             }
         }
         // Sample the sweep into the path (chords alone would cut the
-        // corner of a zone the arc actually enters). ~15° steps.
+        // corner of a zone the arc actually enters). ~15° steps for the
+        // stored path; the preview path gets ~3° steps so arcs look round.
         var sweep = a1 - a0;
-        var steps = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 12)));
-        for (var si = 1; si <= steps; si++) {
-            var sa = a0 + (sweep * si) / steps;
-            path.push([round3(cx + r * Math.cos(sa)), round3(cy + r * Math.sin(sa)), round3(pos.z), 1]);
-        }
+        sampleArc(path, cx, cy, r, a0, sweep, prev.z, pos.z, Math.PI / 12);
+        if (full) sampleArc(full, cx, cy, r, a0, sweep, prev.z, pos.z, Math.PI / 60);
     }
 
-    if (seen && opts && typeof opts.onFullPath === "function") opts.onFullPath(path);
+    if (seen && full) opts.onFullPath(full);
     return seen ? { min: min, max: max, path: decimatePath(path, PATH_MAX_POINTS) } : null;
 }
 
