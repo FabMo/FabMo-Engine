@@ -1343,8 +1343,13 @@ function startScan() {
         sc.img.onerror = function () {
             clearTimeout(timer);
             if (scanState === sc && !sc.started) {
-                failScan("The camera server refused a capture connection. " +
-                    "Restart the camera service (camera-server-" + port + ") and retry.");
+                // Fires both when the server is unreachable and - far more
+                // often - when it answers without the CORS header: a camera
+                // service still running its pre-update code. The live view
+                // works in that state, so say what to do about it.
+                failScan("Could not open a capture connection to the camera. " +
+                    "If FabMo was updated recently, the camera service is still running its old version: " +
+                    "restart the tool (or the camera-server-" + port + " service) and retry.");
             }
         };
         sc.img.onload = function () {

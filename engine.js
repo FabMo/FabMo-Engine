@@ -522,6 +522,22 @@ Engine.prototype.start = function (callback) {
                 }
             }.bind(this),
 
+            // First start after an update: restart the camera services. They
+            // run /fabmo/dashboard/apps/video.fma/camera-server directly and
+            // are separate systemd units, so an update replaces the script on
+            // disk while the old one keeps running until the next reboot. The
+            // camera app's Scan Table then fails ("camera refused connection")
+            // because the old server doesn't send the CORS header the capture
+            // needs, even though the live view works. try-restart only touches
+            // units that are running; not waited on, so startup isn't delayed.
+            function restart_camera_servers(callback) {
+                if (this.version_changed) {
+                    log.info("Engine version has changed - restarting camera services.");
+                    util.doshell("systemctl try-restart camera-server-1.service camera-server-2.service", function () {});
+                }
+                callback();
+            }.bind(this),
+
             // First start after an update: additively reconcile the on-tool
             // config with what the updated profiles ship — NEW keys are
             // added (machine.json, g2.json, opensbp.json), existing values
