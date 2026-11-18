@@ -54,7 +54,9 @@ function round3(v) {
 // (machine-coords are derived later via the active G55 offset). `path` is a
 // decimated [[x, y, z], ...] polyline of the moves, with arcs sampled, for
 // geometry-accurate keep-out checks.
-function scanGCodeBounds(gcode) {
+// opts.onFullPath(path), if given, is handed the undecimated polyline (for
+// rendering a preview); it is not part of the returned bounds.
+function scanGCodeBounds(gcode, opts) {
     var pos = { x: 0, y: 0, z: 0 };
     var min = { x: Infinity, y: Infinity, z: Infinity };
     var max = { x: -Infinity, y: -Infinity, z: -Infinity };
@@ -147,6 +149,7 @@ function scanGCodeBounds(gcode) {
         }
     }
 
+    if (seen && opts && typeof opts.onFullPath === "function") opts.onFullPath(path);
     return seen ? { min: min, max: max, path: decimatePath(path, PATH_MAX_POINTS) } : null;
 }
 
@@ -207,8 +210,17 @@ function checkAgainstEnvelope(bounds, envelope, g55) {
 
 // Compute bounds for a job file (path on disk). Calls back with
 // { bounds, durationMs } or an error.
-function computeFileBounds(filePath, callback) {
+// opts.fullPath: also return the undecimated toolpath as result.fullPath
+// (large; for rendering a preview, not for storing).
+function computeFileBounds(filePath, callback, opts) {
     var t0 = Date.now();
+    var fullPath = null;
+    var scanOpts = opts && opts.fullPath ? { onFullPath: function (p) { fullPath = p; } } : undefined;
+    function scan(gcode) {
+        var result = { bounds: scanGCodeBounds(gcode, scanOpts), durationMs: Date.now() - t0 };
+        if (fullPath) result.fullPath = fullPath;
+        return result;
+    }
     fs.readFile(filePath, "utf8", function (err, data) {
         if (err) return callback(err);
         var ext = path.extname(filePath).toLowerCase();
@@ -220,7 +232,7 @@ function computeFileBounds(filePath, callback) {
             try {
                 runtime.simulateString(data, 0, 0, 0, function (err, gcode, info) {
                     if (err) return callback(err);
-                    var result = { bounds: scanGCodeBounds(gcode || ""), durationMs: Date.now() - t0 };
+                    var result = scan(gcode || "");
                     if (info && info.partial) result.partial = true;
                     callback(null, result);
                 });
@@ -228,7 +240,7 @@ function computeFileBounds(filePath, callback) {
                 callback(e);
             }
         } else {
-            callback(null, { bounds: scanGCodeBounds(data), durationMs: Date.now() - t0 });
+            callback(null, scan(data));
         }
     });
 }

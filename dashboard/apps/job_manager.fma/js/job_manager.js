@@ -4,6 +4,11 @@ var Foundation = require('../../../static/js/libs/foundation.min.js');
 var moment = require('../../../static/js/libs/moment.js');
 var Sortable = require('./Sortable.js');
 var RestartExtract = require('../../../static/js/libs/restart_extract.js');
+var JobPreview = require('../../../static/js/libs/job_preview.js');
+
+// Jobs currently shown in the history table and the recent cards, by id, so
+// the hover preview can find the job behind a row.
+var previewJobs = {};
 var extractSBPSelection = RestartExtract.extractSBPSelection;
 var extractGCodeSelection = RestartExtract.extractGCodeSelection;
 var Fabmo = require('../../../static/js/libs/fabmo.js');
@@ -308,6 +313,7 @@ function addQueueEntries(jobs) {
       var recentJobs = document.getElementById('recent');
       clearRecent();
       for (var i = 0; i < recent.length; i++) {
+        previewJobs[recent[i]._id] = recent[i];
         var recentItem = document.createElement("div");
         recentItem.setAttribute("id", recent[i]._id);
         recentItem.setAttribute("class", "recent_item");
@@ -705,6 +711,8 @@ function addHistoryEntries(jobs) {
   var table = document.getElementById('history_table');
   jobs.forEach(function(job) {
     var row = table.insertRow(table.rows.length);
+    row.setAttribute('data-job-id', job._id);
+    previewJobs[job._id] = job;
     var menu = row.insertCell(0);
     menu.className += ' actions-control';
     var thumbnail = row.insertCell(1);
@@ -1543,6 +1551,14 @@ $(document).ready(function() {
             fabmo.launchApp(back_App);
         }
     };
+
+    // Top-down toolpath preview on hover (history rows and recent cards).
+    JobPreview.attach(document.getElementById('history_table'), 'tr[data-job-id]', function (row) {
+      return previewJobs[row.getAttribute('data-job-id')];
+    });
+    JobPreview.attach(document.getElementById('recent'), '.recent_item', function (row) {
+      return previewJobs[row.getAttribute('data-id')];
+    });
 
     $('#history_page_next').click(function(evt) {
         evt.preventDefault();

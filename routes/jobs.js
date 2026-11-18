@@ -4,6 +4,7 @@ var log = require("../log").logger("routes");
 var machine = require("../machine").machine;
 var config = require("../config");
 var bounds = require("../runtime/bounds");
+var previews = require("../job_previews");
 var fs = require("fs");
 var os = require("os");
 var path = require("path");
@@ -24,6 +25,9 @@ function analyzeJobBounds(job) {
                 log.warn("analyzeJobBounds: " + err.message);
                 return;
             }
+            // Same pass, full-detail toolpath: save the hover preview for
+            // this file (job lists show it; see job_previews.js).
+            previews.save(file._id, result.fullPath);
             var envelope = config.machine.get("envelope") || {};
             var g55 = {
                 x: config.driver.get("g55x") || 0,
@@ -45,7 +49,7 @@ function analyzeJobBounds(job) {
                     " env=" + JSON.stringify(envelope) + " g55=" + JSON.stringify(g55)
                 );
             });
-        });
+        }, { fullPath: true });
     });
 }
 
@@ -332,6 +336,41 @@ var checkJobBounds = function (req, res, next) {
             if (!softOn) data.limitsDisabled = true;
             if (haveZones) data.keepout = evaluateJobBoundsAgainstZones(jobBounds);
             res.json({ status: "success", data: data });
+        });
+    });
+};
+
+/**
+ * @api {get} /job/:id/preview Top-down toolpath preview
+ * @apiDescription SVG drawing of the job file's toolpath seen from above,
+ *   for hover previews in job lists. Made in the background at submit time;
+ *   a file with none gets one now if the machine is idle. Responds 204 when
+ *   there is no preview (not made yet and the machine is busy, the file has
+ *   no XY motion, or it could not be read).
+ * @apiParam {String} id ID of the job
+ */
+// eslint-disable-next-line no-unused-vars
+var getJobPreview = function (req, res, next) {
+    function none() {
+        res.writeHead(204, { "Cache-Control": "no-store" });
+        res.end();
+    }
+    db.Job.getFileForJobId(req.params.id, function (err, file) {
+        if (err || !file || !file.path) return none();
+        var idle = machine.status.state === "idle";
+        previews.get(file, idle, function (err, svgPath) {
+            if (err || !svgPath) return none();
+            fs.readFile(svgPath, function (err, data) {
+                if (err) return none();
+                // A file's content never changes under its id, so the
+                // drawing can be cached; kept short in case the renderer does.
+                res.writeHead(200, {
+                    "Content-Type": "image/svg+xml",
+                    "Content-Length": data.length,
+                    "Cache-Control": "private, max-age=3600",
+                });
+                res.end(data);
+            });
         });
     });
 };
@@ -955,6 +994,7 @@ module.exports = function (server) {
     server.post("/job/:id/file", updateJobFile);
     server.get("/job/:id/gcode", getJobGCode);
     server.post("/job/:id/check_bounds", checkJobBounds);
+    server.get("/job/:id/preview", getJobPreview);
     server.post("/job/:id", resubmitJob);
     //server.get('/job/:id/thumbnail', getThumbnailImage);
 

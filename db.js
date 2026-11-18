@@ -600,6 +600,13 @@ File.prototype.save = function (callback) {
 
 // Delete this file (and associated thumbnail) from the database
 File.prototype.delete = function (callback) {
+    // The hover preview drawn for this file goes with it (lazy require:
+    // job_previews pulls in config and the bounds scanner).
+    try {
+        require("./job_previews").remove(this._id);
+    } catch (e) {
+        /* a leftover preview is harmless */
+    }
     files.remove({ _id: this._id }, function (err) {
         if (!err) callback();
         else callback(err);

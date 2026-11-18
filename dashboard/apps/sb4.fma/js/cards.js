@@ -2246,6 +2246,7 @@ function historyRow(job) {
     );
     $row.find(".ts-job-name").text(job.name || "job " + job._id);
     $row.find(".ts-job-rerun").data("id", job._id);
+    $row.data("job", job); // for the hover toolpath preview
     return $row;
 }
 
@@ -3867,6 +3868,17 @@ $(document).ready(function () {
     $("#job-repeat-modal, #job-ghost-modal").on("click", function (e) {
         if (e.target === this) { closeRepeatModal(); closeGhostModal(); }
     });
+
+    // Top-down toolpath preview on hover over a history row (Jobs card and
+    // the full-history dialog). The engine renders the image
+    // (job_previews.js); static/js/libs/job_preview.js shows it.
+    if (window.JobPreview) {
+        ["job-history", "history-list"].forEach(function (id) {
+            window.JobPreview.attach(document.getElementById(id), ".ts-job", function (row) {
+                return $(row).data("job");
+            });
+        });
+    }
 
     $("#job-history, #history-list").on("click", ".ts-job-rerun", function () {
         var id = $(this).data("id");
