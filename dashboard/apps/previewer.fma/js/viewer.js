@@ -417,6 +417,10 @@ module.exports = function(container) {
       };
     }
 
+    // Likewise the lowest X/Y any cutting move reaches in the full file
+    // (see stockExtentsXY).
+    if (isFirstLoad) self.originalCutMin = cutMinXY();
+
     // Check the full-file extents against the machine soft-limit envelope.
     checkSoftLimits(self.originalBounds);
 
@@ -438,15 +442,16 @@ module.exports = function(container) {
     var materialTop = getEffectiveZOrigin() === 'table' ? stockThickness : 0;
 
     // Expand bounds to include material block
+    var stockXY = stockExtentsXY(sceneBounds);
     var materialBounds = {
       min: {
-        x: sceneBounds.min.x - 0.5,  // Add margin
-        y: sceneBounds.min.y - 0.5,
+        x: stockXY.min.x,
+        y: stockXY.min.y,
         z: materialTop - stockThickness  // Bottom of stock
       },
       max: {
-        x: sceneBounds.max.x + 0.5,
-        y: sceneBounds.max.y + 0.5,
+        x: stockXY.max.x,
+        y: stockXY.max.y,
         z: materialTop  // Top at Z=0
       }
     };
@@ -489,29 +494,9 @@ module.exports = function(container) {
       var restored = self.restoreViewState();
 
       // If no saved state, position camera in ISO orientation
-      if (!restored) {
-        var center = util.getCenter(sceneBounds);
-        var dims = util.getDims(sceneBounds);
-        var zoom = 0.75 * size / Math.tan(Math.PI / 8);
-
-        var camera = [center[0], center[1], center[2]];
-        camera[1] -= (zoom + dims[1] / 2) / 1.4;
-        camera[2] += (zoom + dims[2] / 2) / 1.4;
-
-        self.controls.reset();
-        self.camera.position.set(camera[0], camera[1], camera[2]);
-        self.controls.target.set(center[0], center[1], center[2]);
-
-        // Apply zoom and near plane if in ortho mode
-        if (self.isOrtho) {
-          self.orthographicCamera.zoom = 2.0;
-          self.orthographicCamera.near = self.orthoNearClip;
-          self.orthographicCamera.updateProjectionMatrix();
-        }
-
-        self.controls.update();
-      }
+      if (!restored) frameISO(sceneBounds);
     }
+    loadFrame = null;
 
     // Tag each move with tool info so the material simulation can switch
     // bit size/type per operation; with no parsed ops, every move inherits
@@ -563,6 +548,51 @@ module.exports = function(container) {
     });
   }
 
+  // Lowest X and Y reached by any cutting (non-rapid) move in the loaded
+  // path, or null if nothing cuts.
+  function cutMinXY() {
+    var moves = self.path && self.path.moves;
+    if (!moves || !moves.length) return null;
+    var minX = Infinity, minY = Infinity;
+    for (var i = 0; i < moves.length; i++) {
+      var m = moves[i];
+      if (m.rapid) continue;
+      if (m.start[0] < minX) minX = m.start[0];
+      if (m.end[0]   < minX) minX = m.end[0];
+      if (m.start[1] < minY) minY = m.start[1];
+      if (m.end[1]   < minY) minY = m.end[1];
+    }
+    if (!isFinite(minX) || !isFinite(minY)) return null;
+    return { x: minX, y: minY };
+  }
+
+  // X/Y extents of the stock drawn for the material preview.
+  //
+  // The previewer does not know the real sheet, so the stock is the path's
+  // extents plus a margin, there to show the full width of cuts that run
+  // along the edge of the path and a little material around them.
+  //
+  // On the low side that margin used to push the stock past work zero. With
+  // X/Y zeroed at the corner of the sheet (the usual case) that made the
+  // stock hang off the edge of the table and look off-centre. So: on an axis
+  // where no cutting move goes below zero, the stock stops at zero. Where a
+  // cut does go negative (work zero in the middle of the part), the margin
+  // is kept so nothing is lopped off.
+  var STOCK_MARGIN = 0.5;
+  function stockExtentsXY(sceneBounds) {
+    var out = {
+      min: { x: sceneBounds.min.x - STOCK_MARGIN, y: sceneBounds.min.y - STOCK_MARGIN },
+      max: { x: sceneBounds.max.x + STOCK_MARGIN, y: sceneBounds.max.y + STOCK_MARGIN }
+    };
+    var cutMin = self.originalCutMin;
+    ['x', 'y'].forEach(function (a) {
+      // No cutting moves at all: go by every move, rapids included.
+      var lowest = cutMin ? cutMin[a] : sceneBounds.min[a];
+      if (lowest >= -1e-6 && out.min[a] < 0 && out.max[a] > 0) out.min[a] = 0;
+    });
+    return out;
+  }
+
   // Assign toolInfo from operations to each move based on sourceLine ranges.
   // Moves with no matching op (or all moves when there are no parsed ops)
   // fall back to the Setup default tool so the material simulation reflects
@@ -603,6 +633,110 @@ module.exports = function(container) {
     }
   }
 
+
+  // Point the camera at `b` in the default ISO orientation.
+  function frameISO(b) {
+    var size = util.maxDim(b);
+    var center = util.getCenter(b);
+    var dims = util.getDims(b);
+    var zoom = 0.75 * size / Math.tan(Math.PI / 8);
+
+    var camera = [center[0], center[1], center[2]];
+    camera[1] -= (zoom + dims[1] / 2) / 1.4;
+    camera[2] += (zoom + dims[2] / 2) / 1.4;
+
+    self.controls.reset();
+    self.camera.position.set(camera[0], camera[1], camera[2]);
+    self.controls.target.set(center[0], center[1], center[2]);
+
+    // Apply zoom and near plane if in ortho mode
+    if (self.isOrtho) {
+      self.orthographicCamera.zoom = 2.0;
+      self.orthographicCamera.near = self.orthoNearClip;
+      self.orthographicCamera.updateProjectionMatrix();
+    }
+
+    self.controls.update();
+  }
+
+  // ---- Painting the path while the file is still being processed ----
+  //
+  // The path's line buffers are in the scene as they fill (path.js), so all
+  // this has to do is aim the camera and redraw now and then.
+
+  // Extents the engine recorded for the job when it was queued (set by the
+  // app before the g-code arrives). Lets the camera be aimed at the whole
+  // job from the first paint instead of chasing the path as it grows.
+  var expectedBounds = null;
+  self.setExpectedBounds = function (b) {
+    expectedBounds = usableBox(b) ? b : null;
+  };
+
+  // What the camera was last aimed at during this load: a box, or
+  // 'restored' when a saved view was put back. Cleared when the load ends.
+  var loadFrame = null;
+  var lastLoadPaint = 0;
+  // Redraws get more expensive as the path grows; a few a second is plenty
+  // to watch it arrive and keeps a weak GPU from slowing the load.
+  var LOAD_PAINT_MS = 200;
+
+  function usableBox(b) {
+    if (!b || !b.min || !b.max) return false;
+    return ['x', 'y', 'z'].every(function (a) {
+      return typeof b.min[a] === 'number' && isFinite(b.min[a]) &&
+             typeof b.max[a] === 'number' && isFinite(b.max[a]);
+    }) && (b.max.x > b.min.x || b.max.y > b.min.y || b.max.z > b.min.z);
+  }
+
+  // Is box `inner` inside box `outer`, give or take `slack` of outer's size?
+  function boxContains(outer, inner, slack) {
+    return ['x', 'y', 'z'].every(function (a) {
+      var pad = slack * Math.max(outer.max[a] - outer.min[a], 1e-6) + 1e-6;
+      return inner.min[a] >= outer.min[a] - pad && inner.max[a] <= outer.max[a] + pad;
+    });
+  }
+
+  function copyBox(b) {
+    return { min: { x: b.min.x, y: b.min.y, z: b.min.z }, max: { x: b.max.x, y: b.max.y, z: b.max.z } };
+  }
+
+  function frameWhileLoading() {
+    // Only the first load of a file aims the camera (as in pathLoaded); a
+    // reload for operation filtering keeps the view. AR / overhead poses
+    // come from the camera calibration and must not be touched.
+    if (self.originalBounds) return;
+    if (self.ar && (self.ar.enabled || self.ar.overhead)) return;
+    if (loadFrame === 'restored') return;
+
+    var sofar = self.path.bounds;
+    if (!usableBox(sofar)) return;
+
+    if (loadFrame === null && self.restoreViewState()) {
+      loadFrame = 'restored';
+      return;
+    }
+
+    // Prefer the job's recorded extents, unless the path has already left
+    // them (different units, or a file changed since it was queued).
+    var want = expectedBounds && boxContains(expectedBounds, sofar, 0.1) ? expectedBounds : sofar;
+    if (loadFrame && boxContains(loadFrame, want, 0.02)) return;
+    loadFrame = copyBox(want);
+    frameISO(loadFrame);
+  }
+
+  function pathPartial() {
+    var now = performance.now();
+    if (now - lastLoadPaint < LOAD_PAINT_MS) return;
+    lastLoadPaint = now;
+    try {
+      self.path.showProgress();
+      frameWhileLoading();
+      self.refresh();
+    } catch (e) {
+      // Painting early is a nicety; the load itself must carry on.
+      console.warn('Progressive path paint failed:', e);
+    }
+  }
 
   function pathProgress(progress) {
     self.gui.showLoadingProgress(progress);
@@ -734,9 +868,10 @@ module.exports = function(container) {
     var materialBottom = materialTop - stockThickness;
     self._materialParams.thickness = stockThickness;
     self._materialParams.materialTop = materialTop;
+    var stockXY = stockExtentsXY(sceneBounds);
     self._materialParams.bounds = {
-      min: { x: sceneBounds.min.x - 0.5, y: sceneBounds.min.y - 0.5, z: materialBottom },
-      max: { x: sceneBounds.max.x + 0.5, y: sceneBounds.max.y + 0.5, z: materialTop }
+      min: { x: stockXY.min.x, y: stockXY.min.y, z: materialBottom },
+      max: { x: stockXY.max.x, y: stockXY.max.y, z: materialTop }
     };
     if (!self.operations || self.operations.length === 0) {
       self._materialParams.toolDia = self.defaultTool.toolDiameter || 0.25;
@@ -1703,6 +1838,7 @@ module.exports = function(container) {
   self.path = new Path(self.scene, {
     metric: self.setPathMetric,
     progress: pathProgress,
+    partial: pathPartial,
     position: updatePosition,
     update: self.refresh,
     materialUpdate: function(start, end, isArcSegment) {
@@ -2326,7 +2462,15 @@ module.exports = function(container) {
       if (!self.ar.enabled && !self.ar.overhead) return;
       var c = self.renderer.domElement;
       var pRect = container[0].getBoundingClientRect();
+      // Measure the canvas's layout box, not its zoomed/panned one:
+      // getBoundingClientRect includes the AR view transform, and the
+      // overlays get that same transform applied on top of these
+      // dimensions. Sizing them from the transformed rect zoomed the video
+      // twice, so it no longer lined up with the toolpath.
+      var prevTransform = c.style.transform;
+      c.style.transform = '';
       var rect = c.getBoundingClientRect();
+      c.style.transform = prevTransform;
       var css = {
           left:   (rect.left - pRect.left) + 'px',
           top:    (rect.top  - pRect.top)  + 'px',

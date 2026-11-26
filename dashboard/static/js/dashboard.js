@@ -940,6 +940,26 @@ define(function (require) {
             }.bind(this)
         );
 
+        // Fixed-distance step (the keypad's "nudge"). The engine call takes
+        // no callback, so answer the app directly.
+        this._registerHandler(
+            "manualMoveFixed",
+            function (data, callback) {
+                this.engine.manualMoveFixed(data.axis, data.speed, data.dist, data.second_axis, data.second_dist);
+                callback(null);
+            }.bind(this)
+        );
+
+        // Set the current position of one or more axes (no motion), e.g.
+        // {X: 0} to zero X. Same path as the keypad's "set coordinates".
+        this._registerHandler(
+            "manualSet",
+            function (data, callback) {
+                this.engine.set(data.move);
+                callback(null);
+            }.bind(this)
+        );
+
         this._registerHandler(
             "zero",
             function (text, callback) {

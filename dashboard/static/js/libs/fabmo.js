@@ -957,6 +957,19 @@
     };
 
     /**
+     * Set the current position of one or more axes without moving (the
+     * keypad's "set coordinates"). The tool must be in manual mode.
+     *
+     * @method manualSet
+     * @param {Object} move Axis letters to new positions in current units, e.g. `{X: 0}`
+     * @param {function} callback
+     * @param {Error} callback.err Error object if there was an error.
+     */
+    FabMoDashboard.prototype.manualSet = function (move, callback) {
+        this._call("manualSet", { move: move }, callback);
+    };
+
+    /**
      * Stream a raw gcode
      * Tool must be in 'raw' manual mode for this to work.
      */
