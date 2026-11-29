@@ -701,6 +701,42 @@ def triangulate_shot(off, on, cal, dpose_mm, signal=None, R_cm=None, colour=None
     return np.c_[P, pts[:, 2]]
 
 
+def row_tilt(P, prow, other, centres, cell=2.0, min_cells=500):
+    """Height error per mm along the laser line, from where neighbouring
+    rows overlap: for the cells (cell mm) two adjacent rows both cover,
+    median(z_row - z_next) / (distance between the rows). The surface
+    itself cancels, whatever its shape. -> (slope or None, cells used)"""
+    lo = np.floor(P[:, :2].min(0) / cell)
+    ij = (np.floor(P[:, :2] / cell) - lo).astype(np.int64)
+    W = int(ij[:, 0].max()) + 1
+    key = ij[:, 1] * W + ij[:, 0]
+    n = int(key.max()) + 1
+    num, den = 0.0, 0
+    for r in range(len(centres) - 1):
+        D = centres[r + 1] - centres[r]
+        if not np.isfinite(D) or abs(D) < 1.0:
+            continue
+        zs = []
+        for q in (r, r + 1):
+            m = prow == q
+            cnt = np.bincount(key[m], minlength=n)
+            zs.append(np.where(cnt >= 2, np.bincount(key[m], P[m, 2], minlength=n)
+                               / np.maximum(cnt, 1), np.nan))
+        d = zs[0] - zs[1]
+        d = d[np.isfinite(d)]
+        if len(d) < min_cells:
+            continue
+        med = np.median(d)
+        d = d[np.abs(d - med) < 1.5]            # walls and edges: cells that mix levels
+        if len(d) < min_cells:
+            continue
+        # z_err = slope * u, and the same cell is at u in one row, u + D in... the other way:
+        # row r sees it at u_r = x - centre_r, row r+1 at u_r - D  ->  z_r - z_next = slope * D
+        num += float(np.median(d)) / D * len(d)
+        den += len(d)
+    return (num / den, den) if den else (None, 0)
+
+
 def plane_z(Q, iters=4):
     """Robust fit z = a x + b y + c. Returns ((a, b, c), rms of inliers)."""
     A = np.c_[Q[:, 0], Q[:, 1], np.ones(len(Q))]
@@ -977,6 +1013,19 @@ def _gather_points(capdir, man, signal=None, log=print, progress=None, precomput
         c0 = np.median(P[:, other] - cam[sid])        # stripe centre vs camera position
         centres = np.array([np.median(cam[row_of_shot == r]) if (row_of_shot == r).any()
                             else np.nan for r in range(rows_n)]) + c0
+        # Neighbouring rows see the same surface at different places along
+        # the laser line, so a height error that grows along the line shows
+        # up as a constant step between them. Measure it and take it out
+        # (line_corr.json does this for the reference detent; the head
+        # seats a little differently at each detent).
+        tilt, n_cells = row_tilt(P, prow, other, centres)
+        if tilt is not None:
+            P[:, 2] -= tilt * (P[:, other] - centres[prow])
+            man["row_tilt_mm_per_mm"] = tilt
+            log("multi-row: rows disagreed by %.2f mm per row (%.3f deg along the line, "
+                "from %d shared cells) — corrected"
+                % (tilt * float(np.nanmedian(np.diff(centres))),
+                   np.degrees(np.arctan(tilt)), n_cells))
         d = np.abs(P[:, other][:, None] - centres[None, :])
         d[:, np.isnan(centres)] = np.inf
         keep = np.argmin(d, axis=1) == prow
