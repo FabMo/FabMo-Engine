@@ -24,7 +24,8 @@ describe("speed/setting commands with no machine (headless preview)", () => {
 
     test("VR records ramp values and completes", (done) => {
         const rt = { machine: null };
-        value.VR.call(rt, [100, 50, undefined, undefined, undefined, 0.02, 0.01], () => {
+        // X(Y), Y, Z, A, B, C jerk; keypad XY, Z jerk; jt; ct
+        value.VR.call(rt, [100, undefined, 50, undefined, undefined, undefined, 90, 60, 0.02, 0.01], () => {
             expect(rt.maxjerk_xy).toBe(100);
             expect(rt.maxjerk_z).toBe(50);
             expect(rt.jt).toBe(0.02);
@@ -51,7 +52,9 @@ describe("the same commands with a live machine still write to the driver", () =
     test("VR pushes jerk/jt/ct values", (done) => {
         const sent = [];
         const rt = { machine: { driver: { command: (o) => sent.push(o) } } };
-        value.VR.call(rt, [100, undefined, undefined, undefined, undefined, 0.02], () => {
+        const args = [100];
+        args[8] = 0.02;
+        value.VR.call(rt, args, () => {
             expect(sent).toEqual([{ xjm: 100 }, { yjm: 100 }, { jt: 0.02 }]);
             done();
         });

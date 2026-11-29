@@ -630,8 +630,10 @@
     max-height: max(180px, calc(100vh - 400px)); /* the whole pad stays on screen */
     overflow-y: auto;
     overflow-x: hidden;
-    margin: 0 0 10px;
-    padding-right: 4px;
+    /* The list reaches both edges of the paper so that the blue lines run edge to edge, under
+       the red margin rule, as on a legal pad. The paper's padding (46px left, 16px right; see
+       .fi-paper) is given back inside the first and last cell of each row. */
+    margin: 0 -16px 10px -46px;
 }
 
 #fi-modal .fi-listing {
@@ -659,7 +661,8 @@
     line-height: 1.15;
     color: #2c3e50;
     cursor: help;
-    padding: 3px 10px 3px 0;
+    padding: 3px 10px 3px 46px;
+    box-sizing: content-box;
     max-width: 13em;
 }
 
@@ -714,7 +717,15 @@
     font-style: italic;
     line-height: 1.15;
     color: #7f8c8d;
-    padding: 3px 0 3px 8px;
+    padding: 3px 16px 3px 8px;
+}
+
+/* Inside the notes: the default value in a column of its own, then the range */
+#fi-modal .fi-note .fi-default {
+    flex: 0 0 auto;
+    min-width: 8.5em;
+    padding-right: 8px;
+    font-style: normal;
 }
 
 /* The command as it will be sent */
@@ -754,17 +765,24 @@
     #fi-modal .fi-paper::before {
         left: 16px;
     }
+    #fill_in_table {
+        margin-left: -30px; /* the paper's narrower left padding */
+    }
     #fi-modal .fi-listing {
         grid-template-columns: max-content 1fr;
     }
     #fi-modal .fi-listing > label {
         max-width: 9em;
+        padding-left: 30px;
+    }
+    #fi-modal .fi-cell {
+        padding-right: 16px;
     }
     #fi-modal .fi-note {
         grid-column: 1 / -1;
         justify-content: flex-end;
         min-height: 0;
-        padding: 1px 0 3px;
+        padding: 1px 16px 3px;
     }
     #fi-modal .fi-note:empty {
         display: none;

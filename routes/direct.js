@@ -222,8 +222,22 @@ var getCommands = function (req, res, next) {
     next();
 };
 
+/**
+ * @api {get} /opensbp/sysvars Get the list of OpenSBP system variables
+ * @apiGroup OpenSBP
+ * @apiDescription Returns runtime/opensbp/sysvars.json: for each system variable number (the n
+ *   of %(n)), its name and where its value lives (config path, status key, ...). The "sysvar"
+ *   of a parameter in the command table refers to this list; fill-in sheets use it to show
+ *   the current value of a setting.
+ */
+var getSysvars = function (req, res, next) {
+    res.json(require("../runtime/opensbp/sysvars.json"));
+    next();
+};
+
 module.exports = function (server) {
     server.get("/opensbp/commands", getCommands);
+    server.get("/opensbp/sysvars", getSysvars);
     server.post("/code", code);
     server.post("/code/sim_input", simInput);
     server.post("/code/check_bounds", checkBounds);

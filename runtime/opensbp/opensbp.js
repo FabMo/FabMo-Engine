@@ -19,6 +19,7 @@ var parser = require("./parser");
 var fs = require("fs");
 var log = require("../../log").logger("sbp");
 var sb3_commands = require("./sb3_commands");
+var sysvars = require("./sysvars");
 var events = require("events");
 var tform = require("./transformation");
 var macros = require("../../macros");
@@ -580,6 +581,7 @@ SBPRuntime.prototype._loadConfig = function () {
         "safeZpullUp",
     ]);
     this.movespeed_xy = settings.movexy_speed;
+    this.movespeed_y = settings.movexy_speed; // Y is a place holder that follows XY (as for jog speed and jerk)
     this.movespeed_z = settings.movez_speed;
     this.movespeed_a = settings.movea_speed;
     this.movespeed_b = settings.moveb_speed;
@@ -598,6 +600,10 @@ SBPRuntime.prototype._loadConfig = function () {
     this.maxjerk_c = settings.c_maxjerk;
     this.safeZpullUp = settings.safeZpullUp;
     this.limits_on = config.machine.get("limits_on");  // ← add this line
+    // Junction time and chordal tolerance live in the driver config. These stay undefined
+    // unless VR changes them in this run (then SV stores them, see _saveDriverSettings).
+    this.jt = undefined;
+    this.chordalTol = undefined;
 
     // need these to control conversion or not of ABC axis for case of rotary mode
     var axis_types = config.driver.getMany(["aam", "bam", "cam"]);
@@ -644,6 +650,13 @@ SBPRuntime.prototype._saveDriverSettings = async function (callback) {
     // Save lim to g2 driver config (g2.json) so restoreDriverState respects it after file end
     if (this.limits_on !== undefined) {
         g2_values.lim = this.limits_on ? 1 : 0;
+    }
+    // jt / ct changed by VR in this run: store them, or restoreDriverState puts the old ones back
+    if (this.jt !== undefined) {
+        g2_values.jt = this.jt;
+    }
+    if (this.chordalTol !== undefined) {
+        g2_values.ct = this.chordalTol;
     }
 
     try {
@@ -3351,6 +3364,7 @@ SBPRuntime.prototype._setUnits = function (units) {
     var convert = units === "in" ? u.mm2in : u.in2mm;
     var convertR = units === "in" ? u.mm2inR : u.in2mmR; // Round to keep display of speeds clean
     this.movespeed_xy = convertR(this.movespeed_xy);
+    this.movespeed_y = this.movespeed_xy;
     this.movespeed_z = convertR(this.movespeed_z);
     this.jogspeed_xy = convertR(this.jogspeed_xy);
     this.jogspeed_y = convertR(this.jogspeed_xy);
@@ -3496,11 +3510,20 @@ SBPRuntime.prototype._analyzeGOTOs = function () {
 
 // Return the value of the provided system variable.
 //   v - System variable as a string, eg: "%(1)"
-// SEE: Planning doc in progress on "Supported System Variables in FabMo"
+// The list of system variables is runtime/opensbp/sysvars.json (served to the apps at
+// /opensbp/sysvars). For each number it gives:
+//   runtime - the field of this runtime that holds the value in use during a run (speeds, jerks,
+//             ...: loaded from config when the run starts, then changed by commands such as VS, VR)
+//   config  - where the stored value lives in the config tree ("opensbp.xy_maxjerk")
+//   status  - where the value is in the tool's status ("posx", "spindle.vfdDesgFreq")
+//   code    - worked out in the switch below
+//   units   - "linear": a length, speed or jerk kept in the current units (in or mm);
+//             "axis_a" (_b, _c): the same, but only when that axis is set up as a linear axis
+// A variable with "runtime" or "config" is evaluated from the list. One with "status" is read
+// from the machine's status unless the switch below has its own case for it (positions and
+// inputs do, for timing and simulation reasons).
 // CURRENTLY a work in progress ...
 SBPRuntime.prototype.evaluateSystemVariable = function (v) {
-    var envelope = config.machine.get("envelope");
-    var manual = config.machine.get("manual");
     if (v === undefined) {
         return undefined;
     }
@@ -3549,9 +3572,21 @@ SBPRuntime.prototype.evaluateSystemVariable = function (v) {
         return value;
     }
 
-    // SYSTEM VARIABLE ASSIGNMENT LIST
+    // SYSTEM VARIABLES ASSIGNMENT LIST
     // Handle traditional numeric system variables (e.g., %(71))
     var n = this._eval(v.expr);
+    var def = sysvars[n];
+    if (def && (def.runtime || def.config)) {
+        if (def.runtime && this[def.runtime] !== undefined) {
+            return this[def.runtime];
+        }
+        var path = def.config.split(".");
+        var stored = config[path[0]].get(path[1]);
+        for (var j = 2; j < path.length; j++) {
+            stored = stored === undefined || stored === null ? undefined : stored[path[j]];
+        }
+        return stored;
+    }
     switch (n) {
         case 1: // X Location
             return this.driver.status.posx;
@@ -3571,30 +3606,6 @@ SBPRuntime.prototype.evaluateSystemVariable = function (v) {
         case 6: // C Location
             return this.driver.status.posc;
 
-        case 7: // X Table Base
-            return config.driver.get("g55x");
-
-        case 8: // Y Table Base
-            return config.driver.get("g55y");
-
-        case 9: // Z Table Base
-            return config.driver.get("g55z");
-
-        case 10: // A Table Base
-            return config.driver.get("g55a");
-
-        case 11: // B Table Base
-            return config.driver.get("g55b");
-
-        case 12: // C Table Base
-            return config.driver.get("g55c");
-
-        case 22:
-            return config.opensbp.get("cutterDia");
-
-        case 23:
-            return config.opensbp.get("pocketOverlap");
-
         case 25:
             var units = config.machine.get("units");
             if (units === "in") {
@@ -3605,11 +3616,8 @@ SBPRuntime.prototype.evaluateSystemVariable = function (v) {
                 return -1;
             }
 
-        case 28:
-            return config.opensbp.get("safeZpullUp");
-
-        case 29:
-            return config.opensbp.get("safeApullUp");
+        case 46: // Limit switches on/off: as set by VN in this run, else the stored setting
+            return (this.limits_on !== undefined ? this.limits_on : config.machine.get("limits_on")) ? 1 : 0;
 
         case 51: // Note that these all fall through to the last
         case 52:
@@ -3622,8 +3630,15 @@ SBPRuntime.prototype.evaluateSystemVariable = function (v) {
         case 59:
         case 60:
         case 61:
-        case 62: // End of current inputs at #12
+        case 62: 
         case 63:
+        case 64:
+        case 65:
+        case 66:
+        case 67:
+        case 68: // End of current inputs at #18
+        case 69:
+        case 70: 
             if (this.simulation_mode) {
                 return this.simulated_inputs[n - 50] ? 1 : 0;
             }
@@ -3631,116 +3646,47 @@ SBPRuntime.prototype.evaluateSystemVariable = function (v) {
             // we are running synchronously from the "stat" (STAT_STOP) handler (see note in commands/probe.js).
             return (this.driver ? this.driver.status : this.machine.status)["in" + (n - 50)];
 
-        // NOTE: More inputs are imagined here
-
-        // PLANNING to Start Outputs at 71 with speeds above 100; so the following are just remnants at the moment
-        case 71: // XY Move Speed
-            return config.opensbp.get("movexy_speed");
-
-        case 72: // XY Move Speed
-            return config.opensbp.get("movexy_speed");
-
-        case 73:
-            return config.opensbp.get("movez_speed");
-
-        case 74:
-            return config.opensbp.get("movea_speed");
-
-        case 75:
-            return config.opensbp.get("moveb_speed");
-
-        case 76:
-            return config.opensbp.get("movec_speed");
-
-        case 81:
-            return config.driver.get("xjm");
-
-        case 82:
-            return config.driver.get("yjm");
-
-        case 83:
-            return config.driver.get("zjm");
-
-        case 84:
-            return config.driver.get("ajm");
-
-        case 85:
-            return config.driver.get("bjm");
-
-        case 86:
-            return config.driver.get("cjm");
-
-        case 101: //Min Table limit X
-            return envelope.xmin;
-
-        case 102: //Max Table limit X
-            return envelope.xmax;
-
-        case 103: //Min Table limit Y
-            return envelope.ymin;
-
-        case 104: //Max Table limit Y
-            return envelope.ymax;
-
-        case 105: //Min Table limit Z
-            return envelope.zmin;
-
-        case 106: //Max Table limit Z
-            return envelope.zmax;
-
-        case 107: //Min Table limit A
-            return envelope.amin;
-
-        case 108: //Max Table limit A
-            return envelope.amax;
-
-        case 109: //Min Table limit B
-            return envelope.bmin;
-
-        case 110: //Max Table limit B
-            return envelope.bmax;
-
-        case 111: //Min Table limit C
-            return envelope.cmin;
-
-        case 112: //Max Table limit C
-            return envelope.cmax;
-
-        // PLANNING for Movespeeds starting at 121
-        
-
-        case 141: // JerkLimit X
-            return config.opensbp.get("xy_maxjerk");
-
-        case 142: // JerkLimit Y
-            return config.opensbp.get("y_maxjerk");
-
-        case 143: // JerkLimit Z
-            return config.opensbp.get("z_maxjerk");
-
-        case 144: // JerkLimit A
-            return config.opensbp.get("a_maxjerk");
-
-        case 145: // JerkLimit B
-            return config.opensbp.get("b_maxjerk");
-
-        case 146: // JerkLimit C
-            return config.opensbp.get("c_maxjerk");
-
-        case 148: // JerkLimit XY Manual
-            return manual.xy_jerk;
-
-        case 149: // JerkLimit Z Manual
-            return manual.z_jerk;
-    
-        case 151: // Junction Integration Time
-            return config.driver.get("jt");
-        
-        case 152: // Chordal Tolerance
-            return config.driver.get("ct");
-
+        case 71: // Output 1
+            return config.machine.get("output1");
+        case 72: // Output 2
+            return config.machine.get("output2");
+        case 73: // Output 3
+            return config.machine.get("output3");
+        case 74: // Output 4
+            return config.machine.get("output4");
+        case 75: // Output 5
+            return config.machine.get("output5");
+        case 76: // Output 6
+            return config.machine.get("output6");
+        case 77: // Output 7
+            return config.machine.get("output7");
+        case 78: // Output 8
+            return config.machine.get("output8");
+        case 79: // Output 9
+            return config.machine.get("output9");
+        case 80: // Output 10
+            return config.machine.get("output10");
+        case 81: // Output 11
+            return config.machine.get("output11");
+        case 82: // Output 12
+            return config.machine.get("output12");
+        case 83: // Output 13
+            return config.machine.get("output13");
+        case 84: // Output 14
+            return config.machine.get("output14");
+        case 85: // Output 15
+            return config.machine.get("output15");
+        case 86: // Output 16
+            return config.machine.get("output16");
 
         default:
+            if (def && def.status) {
+                var st = this.machine ? this.machine.status : undefined;
+                def.status.split(".").forEach(function (part) {
+                    st = st === undefined || st === null ? undefined : st[part];
+                });
+                return st;
+            }
             //throw new Error("Unknown System Variable: " + JSON.stringify(v) + " on line " + (this.pc + 1));
             // Add one to the line number so they start at 1
             throw new Error(`@line-${this.pc + 1}: Unknown System Variable:` + JSON.stringify(v));
