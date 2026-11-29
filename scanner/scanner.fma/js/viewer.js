@@ -31,7 +31,9 @@ var ScanViewer = (function () {
         this.mode = "surface";            // "surface" | "points"
         this.pointSize = 1.5;
         this.zRange = [0, 1];
-        this.data = null;                 // {points, surface, meta}
+        this.colorMode = "photo";         // "photo" (when the scan has a texture) | "height"
+        this.photo = null;                // {url, info, image, texture, pixels} of the loaded scan
+        this.data = null;                 // {points, surface, meta, texture}
         this.picks = [];
         this._init();
     }
@@ -106,10 +108,12 @@ var ScanViewer = (function () {
         }
     };
 
-    /* data: {points: Float32Array, surface: Float32Array|null, meta: scan.json} */
+    /* data: {points: Float32Array, surface: Float32Array|null, meta: scan.json,
+              texture: {url, info: scan.json.texture} | null} */
     ScanViewer.prototype.load = function (data) {
         this.live = null;
         this.data = data;
+        this._loadPhoto(data.texture);
         this.picks = [];
         this._clear(this.pathGroup);
         var p = data.points, n = p.length / 3, zs = new Float32Array(n);
@@ -123,9 +127,73 @@ var ScanViewer = (function () {
         if (this.opts.onPick) { this.opts.onPick([]); }
     };
 
+    /* The scan's overhead photo-mosaic (texture.jpg): one image, used as a
+       texture map on the surface mesh and sampled per point for the cloud.
+       Its pixels are plan positions: column = (x - origin) / texel, and the
+       TOP row is the largest y. */
+    ScanViewer.prototype._loadPhoto = function (t) {
+        var self = this;
+        if (this.photo && this.photo.texture) { this.photo.texture.dispose(); }
+        this.photo = null;
+        if (!t) { return; }
+        var ph = { url: t.url, info: t.info, image: null, texture: null, pixels: null };
+        this.photo = ph;
+        var img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = function () {
+            if (self.photo !== ph) { return; }          // another scan was selected meanwhile
+            ph.image = img;
+            var tex = new THREE.Texture(img);
+            tex.minFilter = THREE.LinearFilter;         // not a power-of-two image
+            tex.generateMipmaps = false;
+            tex.needsUpdate = true;
+            ph.texture = tex;
+            try {
+                var c = document.createElement("canvas");
+                c.width = img.width;
+                c.height = img.height;
+                var ctx = c.getContext("2d");
+                ctx.drawImage(img, 0, 0);
+                ph.pixels = ctx.getImageData(0, 0, img.width, img.height);
+            } catch (e) { ph.pixels = null; }           // points then stay height-coloured
+            if (self.colorMode === "photo" && !self.live) { self._build(); }
+        };
+        img.src = t.url;
+    };
+
+    ScanViewer.prototype.hasPhoto = function () { return !!this.photo; };
+
+    ScanViewer.prototype._usePhoto = function () {
+        return this.colorMode === "photo" && this.photo && this.photo.texture;
+    };
+
+    ScanViewer.prototype.setColorMode = function (mode) {
+        this.colorMode = mode;
+        if (!this.live) { this._build(); }
+    };
+
     ScanViewer.prototype._colors = function (pos, nverts, out) {
+        var i;
+        if (this._usePhoto() && this.photo.pixels) {
+            var t = this.photo.info, px = this.photo.pixels, d = px.data;
+            var W = px.width, H = px.height, ox = t.origin_mm[0], oy = t.origin_mm[1];
+            var sx = W / (t.width * t.texel_mm), sy = H / (t.height * t.texel_mm);
+            for (i = 0; i < nverts; i++) {
+                var c = Math.floor((pos[3 * i] - ox) * sx);
+                var r = H - 1 - Math.floor((pos[3 * i + 1] - oy) * sy);
+                if (c < 0 || r < 0 || c >= W || r >= H) {
+                    out[3 * i] = out[3 * i + 1] = out[3 * i + 2] = 0.25;
+                } else {
+                    var k = 4 * (r * W + c);
+                    out[3 * i] = d[k] / 255;
+                    out[3 * i + 1] = d[k + 1] / 255;
+                    out[3 * i + 2] = d[k + 2] / 255;
+                }
+            }
+            return;
+        }
         var lo = this.zRange[0], span = this.zRange[1] - lo;
-        for (var i = 0; i < nverts; i++) {
+        for (i = 0; i < nverts; i++) {
             turbo(0.05 + 0.9 * (pos[3 * i + 2] - lo) / span, out, 3 * i);
         }
     };
@@ -183,15 +251,29 @@ var ScanViewer = (function () {
         }
         var g = new THREE.BufferGeometry();
         g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-        var col = new Float32Array(pos.length);
-        this._colors(pos, W * H, col);
-        g.setAttribute("color", new THREE.BufferAttribute(col, 3));
         g.setIndex(idx.length > 65535 ? new THREE.Uint32BufferAttribute(idx, 1)
             : new THREE.Uint16BufferAttribute(idx, 1));
         g.computeVertexNormals();
         g.computeBoundingSphere();
-        var m = new THREE.MeshStandardMaterial({ vertexColors: THREE.VertexColors,
-            roughness: 0.75, metalness: 0.0, side: THREE.DoubleSide });
+        var m;
+        if (this._usePhoto()) {
+            // the photo draped on the surface: texture coordinates are plan
+            // positions; unlit, so the colours are the photo's own
+            var t = this.photo.info, uv = new Float32Array(W * H * 2);
+            var tw = t.width * t.texel_mm, th = t.height * t.texel_mm;
+            for (k = 0; k < W * H; k++) {
+                uv[2 * k] = (pos[3 * k] - t.origin_mm[0]) / tw;
+                uv[2 * k + 1] = (pos[3 * k + 1] - t.origin_mm[1]) / th;
+            }
+            g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+            m = new THREE.MeshBasicMaterial({ map: this.photo.texture, side: THREE.DoubleSide });
+        } else {
+            var col = new Float32Array(pos.length);
+            this._colors(pos, W * H, col);
+            g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+            m = new THREE.MeshStandardMaterial({ vertexColors: THREE.VertexColors,
+                roughness: 0.75, metalness: 0.0, side: THREE.DoubleSide });
+        }
         return new THREE.Mesh(g, m);
     };
 
@@ -321,6 +403,7 @@ var ScanViewer = (function () {
     // the processed scan when the sweep finishes.
 
     ScanViewer.prototype.startLive = function (capacity) {
+        this._loadPhoto(null);            // a scan in progress has no photo: height colours
         this._clear(this.group);
         this._clear(this.helpers);
         this.picks = [];

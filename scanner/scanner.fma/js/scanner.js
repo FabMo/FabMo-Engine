@@ -678,7 +678,10 @@ function selectSession(s) {
             var mb = $("v-mode").querySelector('[data-mode="' + QS.mode + '"]');
             if (mb) { mb.onclick(); }
         }
-        viewer.load({ points: res[0], surface: res[1], meta: s.stats });
+        var tx = s.stats.texture;
+        viewer.load({ points: res[0], surface: res[1], meta: s.stats,
+            texture: tx && !tx.error ? { url: art + "texture.jpg" + bust, info: tx } : null });
+        $("v-color").style.display = viewer.hasPhoto() ? "" : "none";
         loadToolpath(s);
         if (QS.view) { viewer.view(QS.view); QS.view = null; }
         $("v-empty").style.display = "none";
@@ -714,6 +717,10 @@ function showInfo(s) {
 }
 
 function showLegend() {
+    if (viewer.hasPhoto() && viewer.colorMode === "photo") {    // colours are the photo's
+        $("v-legend").style.display = "none";
+        return;
+    }
     var l = viewer.legend();
     $("v-legend-bar").style.background = l.gradient;
     $("v-legend-min").textContent = l.min.toFixed(1) + " mm";
@@ -781,6 +788,17 @@ function pollLive(st) {
     });
 }
 
+Array.prototype.forEach.call($("v-color").querySelectorAll("button"), function (b) {
+    b.onclick = function () {
+        Array.prototype.forEach.call($("v-color").querySelectorAll("button"), function (x) {
+            x.className = x === b ? "on" : "";
+        });
+        if (viewer) {
+            viewer.setColorMode(b.dataset.color);
+            showLegend();
+        }
+    };
+});
 Array.prototype.forEach.call($("v-mode").querySelectorAll("button"), function (b) {
     b.onclick = function () {
         Array.prototype.forEach.call($("v-mode").querySelectorAll("button"), function (x) {
