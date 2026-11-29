@@ -44,6 +44,23 @@ IN_TO_MM = 25.4
 AXES = ("x", "y", "z")
 SURFACE_CELL_MM = 1.0
 
+# Detail of the processing of a continuous (or cross) scan, kept in the
+# manifest ("detail") so a re-process stays as it was:
+#   standard  a laser line every continuous_line_step_in (~1 mm); surface on a
+#             1 mm grid, the highest point of each cell, gaps to 4 mm bridged
+#   fine      a line every 0.01 in (0.25 mm) from the same frames; surface on
+#             a 0.25 mm grid, the median of each cell, gaps to 0.75 mm bridged
+# The cloud has a point every ~0.11 mm along the line either way; standard
+# puts ~9 of them in a surface cell and keeps one, which is what loses holes
+# and edges the cloud shows (circuit board scan, 2026-11-29). Fine costs ~4x
+# the points and processing time and a 16x larger surface. Stop-and-go scans
+# have their lines fixed by the step and are always standard.
+DETAIL = {
+    "standard": {"line_step_in": None, "cell_mm": SURFACE_CELL_MM, "agg": None,
+                 "max_gap_mm": 4.0},
+    "fine": {"line_step_in": 0.01, "cell_mm": 0.25, "agg": "median", "max_gap_mm": 0.75},
+}
+
 
 class Aborted(Exception):
     pass
@@ -1185,14 +1202,30 @@ def _cross_points(capdir, man, signal=None, log=print, progress=None):
 
 
 def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
-                patch_precomputed=None):
+                patch_precomputed=None, detail=None):
     """Triangulate a sweep capture directory. Returns the stats dict (also
     written to scan.json).
 
     precomputed: Live.raw from the capture — shots already triangulated
-    during the scan are reused instead of being recomputed."""
-    with open(os.path.join(capdir, "manifest.json")) as fh:
+    during the scan are reused instead of being recomputed.
+    detail: "standard" / "fine" (see DETAIL) — written to the manifest;
+    None keeps what the manifest says."""
+    mpath = os.path.join(capdir, "manifest.json")
+    with open(mpath) as fh:
         man = json.load(fh)
+    if detail is not None and detail != man.get("detail"):
+        if detail not in DETAIL:
+            raise ValueError("detail must be one of %s" % ", ".join(DETAIL))
+        man["detail"] = detail
+        with open(mpath, "w") as fh:
+            json.dump(man, fh)
+    detail = man.get("detail") or "standard"
+    if man.get("kind") not in ("continuous", "cross"):
+        detail = "standard"
+    dcfg = DETAIL[detail]
+    if dcfg["line_step_in"]:                 # in memory only: the manifest keeps its own
+        man = dict(man, line_step_in=min(float(man.get("line_step_in") or 1.0),
+                                         dcfg["line_step_in"]))
     if man.get("kind") == "cross":
         P, registration, n_shots, signal, colour = _cross_points(capdir, man, signal, log,
                                                                  progress)
@@ -1269,10 +1302,12 @@ def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
     np.save(os.path.join(capdir, "points.npy"), P)
     P[:, :3].astype("<f4").tofile(os.path.join(capdir, "points.bin"))
     write_ply(os.path.join(capdir, "cloud.ply"), P)
-    grid, lo = height_grid(P, SURFACE_CELL_MM, "both" if multi else man.get("axis", "y"),
-                           agg="median" if multi else "max")
+    grid, lo = height_grid(P, dcfg["cell_mm"], "both" if multi else man.get("axis", "y"),
+                           max_gap_mm=dcfg["max_gap_mm"],
+                           agg=dcfg["agg"] or ("median" if multi else "max"))
+    stats["detail"] = detail
     grid.astype("<f4").tofile(os.path.join(capdir, "surface.bin"))
-    stats["surface"] = {"cell_mm": SURFACE_CELL_MM, "origin_mm": lo.tolist(),
+    stats["surface"] = {"cell_mm": dcfg["cell_mm"], "origin_mm": lo.tolist(),
                         "width": int(grid.shape[1]), "height": int(grid.shape[0])}
     v = np.nan_to_num((grid - np.nanmin(grid)) /
                       max(float(np.nanmax(grid) - np.nanmin(grid)), 1e-6) * 255)

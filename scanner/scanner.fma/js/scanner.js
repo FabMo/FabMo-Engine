@@ -254,12 +254,14 @@ function sweepParams() {
     if (p.mode === "continuous") {
         p.speed = parseFloat($("sw-speed").value);
         p.two_pass = $("sw-twopass").checked;
+        p.detail = $("sw-detail").value;
         if ($("sw-cross").checked) { p.cross = true; p.cross_heading = 90; }
     }
     if (isMulti(hs)) {
         p.mode = "stops";                 // multi-heading scans are stop-and-go
         delete p.speed;
         delete p.two_pass;
+        delete p.detail;
         delete p.cross;
         delete p.cross_heading;
         p.headings = hs;
@@ -296,7 +298,8 @@ function sweepEstimate() {
         var A = p.axis.toUpperCase(), sg = function (v) { return (v >= 0 ? "+" : "") + v; };
         var OA = p.axis === "y" ? "X" : "Y";
         var tmove = (((p.end - p.start + 0.6) / p.speed + 3) * (p.two_pass ? 2 : 1) + 4) * p.rows;
-        var nfr = (p.end - p.start) / 0.04 * p.rows;   // processed lines at the 0.04 in default
+        var lstep = p.detail === "fine" ? 0.01 : 0.04;  // processed lines: 0.04 in default
+        var nfr = (p.end - p.start) / lstep * p.rows;
         var tproc = nfr * (p.two_pass ? 0.12 : 0.06) + 8;
         var rowtxt = "";
         if (p.cross) {
@@ -390,7 +393,7 @@ function sweepEstimate() {
         ". Head returns to its start; laser is switched off at the end.";
     return p;
 }
-["sw-axis", "sw-start", "sw-end", "sw-step", "sw-cross", "sw-rows", "sw-rowsp", "sw-row0",
+["sw-axis", "sw-start", "sw-end", "sw-step", "sw-cross", "sw-detail", "sw-rows", "sw-rowsp", "sw-row0",
     "sw-headings", "sw-length", "sw-mode", "sw-speed", "sw-twopass"].forEach(function (id) {
     $(id).oninput = sweepEstimate;
     $(id).onchange = sweepEstimate;
@@ -443,6 +446,7 @@ function sessionMeta(s) {
     var st = s.stats;
     if (st) {
         bits.push(Math.round(st.n_points / 1000) + "k pts");
+        if (st.detail === "fine") { bits.push("fine"); }
         if (st.top) { bits.push("top " + fmt(st.top.height_mm, 2) + " mm"); }
     } else if (s.kind === "sweep") {
         bits.push(s.complete === false ? "incomplete" : "not processed");
@@ -472,6 +476,13 @@ function renderSessions() {
                 '<a href="' + art + 'cloud.ply" download title="Raw point cloud (mm)">PLY</a>' : "") +
             (s.kind === "sweep" || s.stats ?
                 '<button class="small" data-act="process">Re-process</button>' : "") +
+            ((s.kind === "continuous" || s.kind === "cross") && s.stats ?
+                '<button class="small" data-act="process" data-detail="' +
+                (s.stats.detail === "fine" ? "standard" : "fine") + '" title="' +
+                (s.stats.detail === "fine" ?
+                    "Process again at standard detail: a line about every millimetre, 1 mm surface. Smaller and quicker." :
+                    "Process again at fine detail from the same frames: a line every 0.25 mm and a 0.25 mm surface. Keeps small holes and edges; about four times the time and much larger files.") +
+                '">' + (s.stats.detail === "fine" ? "Make standard" : "Make fine") + '</button>' : "") +
             (s.stats && s.stats.texture && !s.stats.texture.error ?
                 '<a href="' + BASE + "/export/obj?session=" + encodeURIComponent(s.session) +
                 '" download title="Textured mesh (mm): model.obj, model.mtl and texture.jpg in one zip">OBJ</a>' +
@@ -495,7 +506,10 @@ function renderSessions() {
             if (e.target.tagName === "A") { return; }
             if (e.target.dataset && e.target.dataset.act === "process") {
                 e.stopPropagation();
-                startOp("/process", { session: s.session }, "Re-processing " + s.session);
+                var pb = { session: s.session };
+                if (e.target.dataset.detail) { pb.detail = e.target.dataset.detail; }
+                startOp("/process", pb, "Re-processing " + s.session +
+                    (pb.detail ? " at " + pb.detail + " detail" : ""));
                 return;
             }
             if (e.target.dataset && e.target.dataset.act === "texture") {

@@ -356,8 +356,10 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
     man["line_step_in"] = float(body.get("line_step") or s["continuous_line_step_in"])
     with open(os.path.join(outdir, "manifest.json"), "w") as fh:
         json.dump(man, fh)
-    set_state(phase="triangulating", progress={"done": 0, "total": 0})
-    stats = sweep.process_dir(outdir, progress=progress_cb)
+    detail = body.get("detail") if body.get("detail") in sweep.DETAIL else None
+    set_state(phase="triangulating" + (" (%s)" % detail if detail else ""),
+              progress={"done": 0, "total": 0})
+    stats = sweep.process_dir(outdir, progress=progress_cb, detail=detail)
     note = ""
     if man.get("rescans"):
         note += "; camera dropped out, %d stretch%s swept again" % (
@@ -533,10 +535,16 @@ def job_process(body):
     outdir = os.path.join(orbit.SCANS_DIR, session)
     if not session or not os.path.isfile(os.path.join(outdir, "manifest.json")):
         raise RuntimeError("no such session %r" % session)
-    set_state(phase="triangulating " + session, progress={"done": 0, "total": 0})
-    stats = sweep.process_dir(outdir, progress=progress_cb)
+    detail = body.get("detail")
+    if detail is not None and detail not in sweep.DETAIL:
+        raise RuntimeError("detail must be standard or fine")
+    set_state(phase="triangulating " + session + (" (%s)" % detail if detail else ""),
+              progress={"done": 0, "total": 0})
+    stats = sweep.process_dir(outdir, progress=progress_cb, detail=detail)
     result = {"session": session, "stats": stats,
-              "message": "re-processed %s: %d points" % (session, stats["n_points"])}
+              "message": "re-processed %s%s: %d points" % (
+                  session, " at %s detail" % stats["detail"] if stats.get("detail") else "",
+                  stats["n_points"])}
     set_state(last_sweep=result)
     return result
 
