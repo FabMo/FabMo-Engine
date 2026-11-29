@@ -13,9 +13,12 @@
  *   disptype          "2" = required (red *), "0" = obsolete: no row, but the
  *                     parameter keeps its (empty) place in the command
  *   opts              a choice: shown as a drop-down list
- *   default,          the starting value; for a choice the default is the
- *   default_desc      first item of the list
- *   range             shown as a note beside the field
+ *   default,          the starting value (for a choice, the first item of
+ *   default_desc      the list); also shown in its own column beside the field
+ *   range             shown as a note after the default (information only:
+ *                     it is not enforced)
+ *   sysvar            the parameter's system variable: where its current
+ *                     value comes from (see fiSysvars below)
  * The table's "type" is not used: it does not line up with the parameters.
  *
  * Settings commands (V*) are treated differently. A blank parameter of a V
@@ -23,22 +26,42 @@
  * table's canned defaults (that would reset speeds, limits, etc.). For V
  * commands the fields start blank — or showing the current value where it is
  * known — and only the fields the user changes are sent.
+ *
+ * For any other command a field starts with the current value where one is
+ * known (TR: the spindle RPM), otherwise with the default; what the field
+ * shows is what is sent.
  */
 
 var fiCmd = null;       // command the sheet is open on; null in the file-ready mode
 var fiSetting = false;  // true for a settings (V*) command
 var fiEnterDown = false; // ENTER went down in a field (see the key handlers below)
 
-// Current values that can be shown for settings commands: opensbp config key
-// by parameter position (same order as the command reads its arguments, see
-// runtime/opensbp/commands/value.js).
-var FI_CURRENT = {
-    // VS: [
-    //     "movexy_speed", "movez_speed", "movea_speed", "moveb_speed", "movec_speed",
-    //     "jogxy_speed", "jogz_speed", "joga_speed", "jogb_speed", "jogc_speed"
-    // ],
-    VC: ["cutterDia", null, null, "safeZpullUp", null, "pocketOverlap", "safeApullUp"]
-};
+// The list of system variables (runtime/opensbp/sysvars.json, the %(n) of
+// OpenSBP). A parameter in the command table carries the number of its
+// system variable ("sysvar"); the list says where in the config tree (as
+// returned by fabmo.getConfig) the stored value lives, or where it is in the
+// tool's status, and whether it is a length, speed or jerk kept in the
+// current units ("units": "linear"; "axis_a", "axis_b", "axis_c" = only when
+// that axis is set up as a linear axis).
+var fiSysvars = {};
+$.getJSON("/opensbp/sysvars", function (data) {
+    fiSysvars = data || {};
+});
+
+// The list's entry for a parameter ({} if it has none).
+function fiSysvar(p) {
+    return fiSysvars[p.sysvar] || {};
+}
+
+// The command table gives ranges in inches. For a parameter in linear units,
+// show them in mm when the tool is working in mm.
+function fiScaled(text, scale) {
+    var n = Number(String(text).replace(/,/g, ""));
+    if (scale === 1 || isNaN(n)) {
+        return String(text);
+    }
+    return String(Number((n * scale).toPrecision(4)));
+}
 
 function fiHasText(v) {
     return v !== undefined && v !== null && String(v) !== "";
@@ -82,24 +105,53 @@ function fiTip(p, choices) {
     return tip;
 }
 
-// Note beside a field: what the default means, and the allowed range.
-function fiNote(p, choices) {
-    var parts = [];
-    if (!choices && !fiSetting && fiHasText(p.default) && p.default_desc) {
-        parts.push(p.default + " = " + p.default_desc);
+// True if a parameter's values are in the current linear units (in or mm).
+// The rotary axes count only when set up as linear (G2 axis mode 2).
+function fiLinear(def, config) {
+    var m = /^axis_([abc])$/.exec(def.units || "");
+    if (m) {
+        return !!(config && config.driver && Number(config.driver[m[1] + "am"]) === 2);
     }
-    if (p.range) {
-        var lo = fiHasText(p.range[0]) ? String(p.range[0]) : "";
-        var hi = fiHasText(p.range[1]) ? String(p.range[1]).trim() : "";
-        if (lo && hi) {
-            parts.push(lo + " – " + hi);
-        } else if (hi) {
-            parts.push(isNaN(Number(hi.replace(/,/g, ""))) ? hi : "≤ " + hi);
-        } else if (lo) {
-            parts.push("≥ " + lo);
-        }
+    return def.units === "linear";
+}
+
+// The default, as shown beside a field: "default 75", "default 1 = Limits ON".
+function fiDefault(p, scale) {
+    if (!fiHasText(p.default)) {
+        return "";
     }
-    return parts.join("; ");
+    var text = window.t("sb4.fillin.default") + " " + fiScaled(String(p.default).trim(), scale || 1);
+    return p.default_desc ? text + " = " + p.default_desc : text;
+}
+
+// The allowed range, as shown beside a field. For information: not enforced.
+function fiRange(p, scale) {
+    if (!p.range) {
+        return "";
+    }
+    scale = scale || 1;
+    var lo = fiHasText(p.range[0]) ? fiScaled(String(p.range[0]).trim(), scale) : "";
+    var hi = fiHasText(p.range[1]) ? fiScaled(String(p.range[1]).trim(), scale) : "";
+    if (lo && hi) {
+        return lo + " – " + hi;
+    } else if (hi) {
+        return isNaN(Number(hi.replace(/,/g, ""))) ? hi : "≤ " + hi;
+    } else if (lo) {
+        return "≥ " + lo;
+    }
+    return "";
+}
+
+// Fill the notes cell of a row: the default in its own column, then the range.
+// The cell is left empty when there is neither.
+function fiFillNote($note, p, scale) {
+    var dflt = fiDefault(p, scale);
+    var range = fiRange(p, scale);
+    $note.empty();
+    if (dflt || range) {
+        $note.append($('<span class="fi-default"></span>').text(dflt), $('<span class="fi-range"></span>').text(range));
+    }
+    return $note;
 }
 
 // A command's parameters ([] for a command the table lists without any).
@@ -158,29 +210,58 @@ function fiBuildRows(command) {
         $list.append(
             $label,
             $('<div class="fi-cell fi_val"></div>').append($field),
-            $('<div class="fi-note"></div>').text(fiNote(p, choices))
+            fiFillNote($('<div class="fi-note"></div>').attr("id", id + "_note"), p, 1)
         );
     });
 
     fiShowCurrent(command);
 }
 
-// For a settings command, show the values the tool has now. They are for
-// reference: a field left at its current value is not sent.
+// Show the values the tool has now, for the parameters that have a system
+// variable. For a settings command they are for reference: a field left at
+// its current value is not sent. Defaults and ranges of parameters in linear
+// units are put into mm if that is what the tool is in.
+// The status is asked for once, when the sheet opens; it is not polled.
 function fiShowCurrent(command) {
-    var keys = FI_CURRENT[command];
-    if (!keys) {
+    var defs = fiParams(command).map(fiSysvar);
+    var usesList = defs.some(function (def) {
+        return def.config || def.status || def.units;
+    });
+    if (!usesList) {
         return;
     }
-    fabmo.getConfig(function (err, data) {
-        if (err || !data || !data.opensbp || fiCmd !== command) {
-            return; // no config, or the sheet has moved on to another command
+    var needStatus = defs.some(function (def) {
+        return !def.config && def.status;
+    });
+
+    function lookup(tree, path) {
+        var val = path ? tree : undefined;
+        (path || "").split(".").forEach(function (part) {
+            val = val === undefined || val === null ? undefined : val[part];
+        });
+        return val;
+    }
+
+    function show(config, status) {
+        if (fiCmd !== command) {
+            return; // the sheet has moved on to another command
         }
-        keys.forEach(function (key, i) {
-            var val = key ? data.opensbp[key] : undefined;
+        var mm = config && config.machine && config.machine.units === "mm";
+        fiParams(command).forEach(function (p, i) {
+            var def = defs[i];
             var $f = $("#fi_" + (i + 1));
-            if (val === undefined || val === null || !$f.length) {
+            if (!$f.length) {
                 return;
+            }
+            if (mm && fiLinear(def, config)) {
+                fiFillNote($("#fi_" + (i + 1) + "_note"), p, 25.4);
+            }
+            var val = def.config ? lookup(config, def.config) : lookup(status, def.status);
+            if (val === undefined || val === null || typeof val === "object") {
+                return;
+            }
+            if (!def.config && val === -1) {
+                return; // status value not available (no spindle control, ...)
             }
             if ($f.val() !== $f.attr("data-initial")) {
                 return; // already being edited
@@ -188,6 +269,18 @@ function fiShowCurrent(command) {
             $f.val(String(val)).attr("data-initial", String(val));
         });
         fiSync();
+    }
+
+    fabmo.getConfig(function (err, config) {
+        if (err || !config) {
+            return;
+        }
+        if (!needStatus) {
+            return show(config, null);
+        }
+        fabmo.requestStatus(function (err, status) {
+            show(config, err ? null : status);
+        });
     });
 }
 
@@ -256,11 +349,20 @@ $(document).ready(function () {
         if (e.key === "Enter" && fiEnterDown) {
             fiEnterDown = false;
             fiSync();
+            // Leave the field first, as a click on the RUN button does. Otherwise the field
+            // still has the focus when the sheet closes: the Command Line cannot take it
+            // back, and the field's late "change" event writes the command, already run,
+            // onto the Command Line again.
+            $(this).blur();
             $("#btn_ok_run").click();
         }
     });
     $("#fi-modal form").on("submit", function (e) {
         e.preventDefault();
+    });
+    // Once the sheet starts to close, nothing written on it goes to the Command Line.
+    $(document).on("close.fndtn.reveal", "#fi-modal", function () {
+        fiCmd = null;
     });
     $("#fi_close_x").on("click", function () {
         $("#btn_cmd_quit").click();

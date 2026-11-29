@@ -475,7 +475,7 @@
             "abrev": "msXY",
             "typeext": 0,
             "default": "3",
-            "sysvar": 72,
+            "sysvar": 121,
             "range": [
                ".05",
                "12"
@@ -488,7 +488,7 @@
             "abrev": "msZ",
             "typeext": 0,
             "default": "1",
-            "sysvar": 73,
+            "sysvar": 123,
             "range": [
                ".05",
                "10"
@@ -501,7 +501,7 @@
             "abrev": "msA",
             "typeext": 0,
             "default": "",
-            "sysvar": 74,
+            "sysvar": 124,
             "range": [
                null,
                null
@@ -514,7 +514,7 @@
             "abrev": "msB",
             "typeext": 0,
             "default": "",
-            "sysvar": 75,
+            "sysvar": 125,
             "range": [
                null,
                null
@@ -527,7 +527,7 @@
             "abrev": "msC",
             "typeext": 0,
             "default": "",
-            "sysvar": 146,
+            "sysvar": 126,
             "range": [
                null,
                null
@@ -954,7 +954,7 @@
             "abrev": "jsXY",
             "typeext": 0,
             "default": "12",
-            "sysvar": 77,
+            "sysvar": 127,
             "range": [
                ".05",
                "30"
@@ -967,7 +967,7 @@
             "abrev": "jsZ",
             "typeext": 0,
             "default": "3",
-            "sysvar": 78,
+            "sysvar": 129,
             "range": [
                ".05",
                "20"
@@ -980,7 +980,7 @@
             "abrev": "jsA",
             "typeext": 0,
             "default": "",
-            "sysvar": 79,
+            "sysvar": 130,
             "range": [
                null,
                null
@@ -993,7 +993,7 @@
             "abrev": "jsB",
             "typeext": 0,
             "default": "",
-            "sysvar": 80,
+            "sysvar": 131,
             "range": [
                null,
                null
@@ -1006,7 +1006,7 @@
             "abrev": "jsC",
             "typeext": 0,
             "default": "",
-            "sysvar": 147,
+            "sysvar": 132,
             "range": [
                null,
                null
@@ -2216,6 +2216,55 @@
          }
       ]
    },
+   "TR": {
+      "cmd": "TR",
+      "name": "Tool for Spindle RPM Control",
+      "params": [
+         {
+            "name": "New RPM",
+            "desc": "New Spindle Speed in RPM",
+            "abrev": "spS",
+            "typeext": 2,
+            "default": "",
+            "sysvar": "31",
+            "range": [
+               "500",
+               "24,000"
+            ],
+            "type": "sng"
+         },
+         {
+            "name": "Spindle Number",
+            "desc": "If more than one spindle, specify spindle number",
+            "abrev": "sNum",
+            "typeext": 2,
+            "default": "1",
+            "sysvar": "0",
+            "range": [
+               "1"
+            ],
+            "type": "sng"
+         },
+         {
+            "name": "Spindle Option 1",
+            "desc": "Unused",
+            "abrev": "",
+            "typeext": 2,
+            "default": "",
+            "sysvar": "0",
+            "type": "opt"
+         },
+         {
+            "name": "Spindle Option 2",
+            "desc": "Unused",
+            "abrev": "sOpt",
+            "typeext": 2,
+            "default": "",
+            "sysvar": "0",
+            "type": "opt"
+         }
+      ]
+   },
    "PX": {
       "cmd": "PX",
       "name": "Probe X",
@@ -2840,7 +2889,7 @@
             "typeext": 0,
             "disptype": "1",
             "default": "10",
-            "sysvar": 0,
+            "sysvar": 26,
             "range": [
                "0",
                "100"
@@ -2880,7 +2929,7 @@
             "typeext": 0,
             "disptype": "1",
             "default": "",
-            "sysvar": 141,
+            "sysvar": 0,
             "range": [
                null,
                null
@@ -2894,7 +2943,7 @@
             "typeext": 0,
             "disptype": "1",
             "default": "",
-            "sysvar": 142,
+            "sysvar": 0,
             "range": [
                null,
                null
@@ -3105,6 +3154,29 @@
          }
       ]
    },
+   "VN": {
+      "cmd": "VN",
+      "name": "Limit switches ON/OFF",
+      "params": [
+         {
+            "name": "Limit Switches ON or OFF",
+            "desc": "Turn LIMIT Switches ON or OFF (for the file only, unless stored with SV)",
+            "abrev": "limON",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "1",
+            "default_desc": "Limits ON",
+            "opts": [
+               {
+                  "value": "0",
+                  "desc": "Limits OFF"
+               }
+            ],
+            "sysvar": 46,
+            "type": "opt"
+         }
+      ]
+   },
    "VR": {
       "cmd": "VR",
       "name": "Accel/Decel Ramp",
@@ -3125,7 +3197,7 @@
          },
          {
             "name": "Y Jerk Limit",
-            "desc": "Sets Jerk Limit in Current Units for Y motion (snappiness of accel/decel) ",
+            "desc": "Y Jerk Limit follows the X value (setting X sets both); kept as a separate value for future use ",
             "abrev": "mjY",
             "typeext": 0,
             "disptype": "1",
