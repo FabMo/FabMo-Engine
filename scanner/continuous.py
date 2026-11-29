@@ -309,6 +309,122 @@ def run_continuous(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
     return man
 
 
+def run_photo_sweep(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
+                    latency_ms=0.0, progress=None, abort=None, log=print, min_step_in=0.004):
+    """One constant-feed sweep with the LASER OFF, recording frames for the
+    texture (texture.py): same motion as run_continuous over origin+start ..
+    origin+end, head back at the origin afterwards. Frames are kept at most
+    every min_step_in. -> {"frames": [[position_in, file], ...], "fit": ...,
+    "missing": [[a, b], ...], "complete": bool}"""
+    ax = axis.lower()
+    s0 = fabmo.status()
+    if s0["state"] != "idle":
+        raise RuntimeError("machine is %s (must be idle)" % s0["state"])
+    origin = fabmo.pose()
+    a0, a1 = origin[ax] + start - RUN_IN, origin[ax] + end + RUN_IN
+    fabmo.check_envelope([(origin["x"], origin["y"]),
+                          (a0, origin["y"]) if ax == "x" else (origin["x"], a0),
+                          (a1, origin["y"]) if ax == "x" else (origin["x"], a1)])
+    os.makedirs(outdir, exist_ok=True)
+    out, A = "out%d" % laser_out, ax.upper()
+    prog = "\n".join(["G90", "M100 ({%s:0})" % out, "G0 %s%.4f" % (A, a0), "G4 P0.8",
+                      "G1 F%.2f %s%.4f" % (speed_ips * 60.0, A, a1),
+                      "G0 X%.4f Y%.4f" % (origin["x"], origin["y"])]) + "\n"
+    dur = (a1 - a0) / speed_ips
+    st = _StatusLog(fabmo)
+    st.out_key = out
+    fr = _FrameLog(cap, outdir)
+    fr.tag = "off"
+    st.start()
+    fr.start()
+    res = {"origin": origin, "axis": ax, "start": start, "end": end, "speed_ips": speed_ips,
+           "complete": False, "frames": [], "missing": [[origin[ax] + start, origin[ax] + end]]}
+    t0, win, phase, far, started = time.time(), [None, None], "to start", 0.0, False
+    try:
+        time.sleep(0.5)
+        fabmo.start_gcode(prog)
+        started = True
+        while True:
+            if abort is not None and abort.is_set():
+                raise _Abort()
+            s = st.last
+            if s is not None:
+                p = s["pos" + ax]
+                if phase == "to start":
+                    if abs(p - a0) < 0.01:
+                        phase = "at start"
+                elif phase == "at start":
+                    if p - a0 > 0.01:
+                        win[0] = time.monotonic()
+                        fr.record.set()
+                        phase = "sweeping"
+                elif phase == "sweeping":
+                    far = max(far, p - a0)
+                    if a1 - p < 0.01 or far - (p - a0) > 0.05:
+                        fr.record.clear()
+                        win[1] = time.monotonic()
+                        phase = "back"
+                    elif progress:
+                        progress(int(max(0.0, min(1.0, (p - a0) / (a1 - a0))) * 100), 100)
+                if s["state"] in ("idle", "stopped", "dead") and time.time() - t0 > 2:
+                    if phase == "back":
+                        break
+                    raise RuntimeError("job ended before the photo sweep (%s)" % s["state"])
+            if time.time() - t0 > dur + 60:
+                raise RuntimeError("photo sweep took too long")
+            time.sleep(0.03)
+        fabmo.wait_idle(timeout=60.0)
+        res["complete"] = True
+    finally:
+        fr.record.clear()
+        fr.stop.set()
+        st.stop.set()
+        fr.join(timeout=2)
+        st.join(timeout=2)
+        if started and not res["complete"]:
+            try:
+                for _ in range(3):
+                    if fabmo.status()["state"] == "idle":
+                        break
+                    fabmo.quit()
+                    try:
+                        fabmo.wait_idle(timeout=5.0)
+                        break
+                    except RuntimeError:
+                        pass
+            except Exception:
+                pass
+    k = {"x": 1, "y": 2}[ax]
+    lo, hi = origin[ax] + start - RUN_IN * 0.5, origin[ax] + end + RUN_IN * 0.5
+    fit = _fit_rows([r for r in st.rows if win[0] <= r[0] <= win[1]], k, lo, hi)
+    if isinstance(fit, str):
+        raise RuntimeError("photo sweep: " + fit)
+    v, c, rms, n = fit
+    res["fit"] = {"speed_ips": v, "rms_in": rms, "n": n}
+    lat = latency_ms / 1000.0
+    last = None
+    for ts, f in fr.frames_off:
+        p = v * (ts + lat) + c
+        keep = origin[ax] + start <= p <= origin[ax] + end and \
+            (last is None or p - last >= min_step_in)
+        if keep:
+            res["frames"].append([float(p), f])
+            last = p
+        else:
+            try:
+                os.remove(os.path.join(outdir, f))
+            except OSError:
+                pass
+    res["missing"] = missing_ranges([p for p, _ in res["frames"]],
+                                    origin[ax] + start, origin[ax] + end)
+    res["bad_frames"] = fr.bad
+    log("photo sweep: %s %+.3f..%+.3f in at %.2f in/s, %d frames kept (every %.3f in)%s"
+        % (A, start, end, speed_ips, len(res["frames"]),
+           (end - start) / max(1, len(res["frames"])),
+           ", MISSING %s" % res["missing"] if res["missing"] else ""))
+    return res
+
+
 GAP_MIN_IN = 0.03      # a stretch of sweep without frames counts as missing from here
 RESCAN_MIN_IN = 1.0    # shortest re-sweep (the position fit needs a few seconds of reports)
 RESCAN_PAD_IN = 0.1
@@ -911,13 +1027,14 @@ def _tri(args):
     import sweep
     i, path, R_cm, dp, band, colour = args[:6]
     off = args[6] if len(args) > 6 else None
+    pix = len(args) > 7 and args[7]         # also return each point's image row, column
     if "cal" not in _CAL:
         _CAL["cal"] = sweep.load_cal()
         cv2.setNumThreads(1)          # one process per core instead of oversubscribing
     cal = _CAL["cal"]
     img = cv2.imread(path)
     if img is None:
-        return i, np.zeros((0, 4))
+        return i, np.zeros((0, 6 if pix else 4))
     r0, r1 = band if band else (0, img.shape[0])
     ref = _off_image(off, r0, r1) if off else None
     if ref is not None:
@@ -928,7 +1045,7 @@ def _tri(args):
     if len(pts):
         pts[:, 0] += r0                       # back to full-image rows
     if len(pts) == 0:
-        return i, np.zeros((0, 4))
+        return i, np.zeros((0, 6 if pix else 4))
     u = cv2.undistortPoints(pts[:, [1, 0]].reshape(-1, 1, 2).astype(np.float64),
                             cal["K"], cal["D"]).reshape(-1, 2)
     r = np.c_[u, np.ones(len(u))]
@@ -937,6 +1054,8 @@ def _tri(args):
     if R_cm is not None:                                 # head turned: M from sweep.head_turn
         P = P @ R_cm.T
     P = P + dp
+    if pix:
+        return i, np.c_[P, pts[:, 2], pts[:, 0], pts[:, 1]]
     return i, np.c_[P, pts[:, 2]]
 
 
@@ -977,8 +1096,10 @@ def _stripe_band(jobs, pool, n_sample=24, margin=120, min_rows=240, colour="red"
 
 
 def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour="red",
-                       head=None):
+                       head=None, pix=False):
     """-> list of (N, 4) per used frame, list of shot indices used.
+    pix: (N, 6) instead, with each point's image row (sub-pixel) and column
+    appended (texture.py samples the photo pass at the same pixels).
     head: function heading_deg -> (M, c) for shots whose pose has a
     non-zero "b" (hand-turned head, sweep.head_turn)."""
     from multiprocessing import Pool
@@ -1004,7 +1125,7 @@ def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour=
     with Pool(workers) as pool:
         band = _stripe_band(jobs, pool, colour=colour)
         BAND[0] = band
-        jobs = [j[:4] + (band, colour, j[4]) for j in jobs]
+        jobs = [j[:4] + (band, colour, j[4], pix) for j in jobs]
         for n, (i, P) in enumerate(pool.imap_unordered(_tri, jobs, chunksize=4)):
             out[i] = P
             if progress:

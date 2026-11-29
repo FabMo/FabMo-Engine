@@ -60,6 +60,12 @@ DEFAULTS = {
     # tenths of a pixel with exposure, so the laser plane must be calibrated at
     # the scan exposure. Chessboard / table-photo work needs the long one.
     "camera_exposure_scan": 300,    # laser frames: sweeps, laser_plane (blue head: 75)
+    # laser-off photo pass for the texture (texture.py): long enough to see the
+    # part by room light, short enough not to smear at the sweep speed
+    "camera_exposure_texture": 300,
+    "texture_speed_ips": 0.3,       # head speed of the photo pass
+    "texture_texel_mm": 0.15,       # size of one texture pixel on the part
+    "texture_mesh_cell_mm": 0.5,    # grid of the textured mesh (OBJ)
     "camera_exposure_calib": 300,   # chessboard and reference photos
     # second, short laser exposure per stop (0 = off). Surfaces differ ~40x in
     # returned light (black plastic vs white PVC); where the line clips at the

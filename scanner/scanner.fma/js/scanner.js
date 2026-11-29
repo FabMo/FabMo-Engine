@@ -472,6 +472,16 @@ function renderSessions() {
                 '<a href="' + art + 'cloud.ply" download title="Raw point cloud (mm)">PLY</a>' : "") +
             (s.kind === "sweep" || s.stats ?
                 '<button class="small" data-act="process">Re-process</button>' : "") +
+            (s.stats && s.stats.texture && !s.stats.texture.error ?
+                '<a href="' + BASE + "/export/obj?session=" + encodeURIComponent(s.session) +
+                '" download title="Textured mesh (mm): model.obj, model.mtl and texture.jpg in one zip">OBJ</a>' +
+                '<a href="' + art + 'texture.jpg" target="_blank" title="Overhead photo-mosaic of the part (' +
+                s.stats.texture.texel_mm + ' mm per pixel)">Photo</a>' : "") +
+            (s.kind === "continuous" && s.stats ?
+                '<button class="small" data-act="texture" title="Sweep the scan again with the laser ' +
+                'off, as a photo pass, and map the colours onto the surface (textured OBJ, overhead ' +
+                'photo). The part must not have moved since the scan. The machine moves.">' +
+                (s.stats.texture ? "Redo texture" : "Add texture") + '</button>' : "") +
             ((s.kind === "sweep" || s.kind === "continuous") && s.stats && !s.stats.registration ?
                 '<button class="small" data-act="fillgaps" title="Sweep again what the scan is ' +
                 'missing and merge it in: first any stretches the camera gave no frames for ' +
@@ -486,6 +496,23 @@ function renderSessions() {
             if (e.target.dataset && e.target.dataset.act === "process") {
                 e.stopPropagation();
                 startOp("/process", { session: s.session }, "Re-processing " + s.session);
+                return;
+            }
+            if (e.target.dataset && e.target.dataset.act === "texture") {
+                e.stopPropagation();
+                var tb = e.target, tlabel = tb.textContent;
+                if (tb.dataset.armed !== "1") {       // two-step, as for Fill gaps
+                    tb.dataset.armed = "1";
+                    tb.textContent = "Machine will move — confirm";
+                    tb.className = "small danger";
+                    setTimeout(function () {
+                        tb.dataset.armed = "";
+                        tb.textContent = tlabel;
+                        tb.className = "small";
+                    }, 6000);
+                    return;
+                }
+                startOp("/texture", { session: s.session }, "Photo pass for " + s.session);
                 return;
             }
             if (e.target.dataset && e.target.dataset.act === "fillgaps") {
@@ -838,7 +865,7 @@ function poll() {
         if (prevBusy && !busy) {   // an operation just finished
             mapShown = null;       // force image reload (cache-bust)
             var done = st.last_sweep && st.last_sweep.session;
-            if (done && (prevOp === "sweep" || prevOp === "process" || prevOp === "fillgaps")) {
+            if (done && (prevOp === "sweep" || prevOp === "process" || prevOp === "fillgaps" || prevOp === "texture")) {
                 selected = null;   // reload even if it was already shown
                 refreshSessions(done);
             } else {

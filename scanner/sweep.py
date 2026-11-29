@@ -895,6 +895,9 @@ def _tri_pair(args):
 _POOL_CAL = {}
 
 
+_TEX_STASH = {}      # capdir -> (shots, shot index of each point), for texture.build
+
+
 def _gather_points(capdir, man, signal=None, log=print, progress=None, precomputed=None,
                    patch_precomputed=None, level=True):
     """All stripe points of one capture (manifest already loaded), in mm,
@@ -924,8 +927,10 @@ def _gather_points(capdir, man, signal=None, log=print, progress=None, precomput
         frame_step = float(np.median(np.abs(np.diff(sp)))) if len(sp) > 1 else 0.01
         want = float(man.get("line_step_in", 0.02))
         every = max(1, int(round(want / max(frame_step, 1e-6))))
+        import texture
         Ps, used = continuous.triangulate_frames(capdir, shots, every, progress,
-                                                 colour=colour, head=head_turn)
+                                                 colour=colour, head=head_turn,
+                                                 pix=texture.has_texture(capdir))
         allP = Ps
         shot_ids = [np.full(len(P_), i) for P_, i in zip(Ps, used)]
         man["step"] = frame_step * every          # for the neighbour-support filter
@@ -997,6 +1002,10 @@ def _gather_points(capdir, man, signal=None, log=print, progress=None, precomput
                 next_id += 1
         log("patch %s: %d shots merged (%d reused from the capture)"
             % (pdir, len(allP) - n_before, reused_p))
+    wide = max((a.shape[1] for a in allP), default=4)
+    if wide > 4:                                    # texture: points carry their source pixel
+        allP = [a if a.shape[1] == wide else
+                np.c_[a, np.full((len(a), wide - a.shape[1]), np.nan)] for a in allP]
     P = np.vstack(allP)
     sid = np.concatenate(shot_ids)
     rows_n = int(man.get("rows", 1) or 1)
@@ -1047,9 +1056,11 @@ def _gather_points(capdir, man, signal=None, log=print, progress=None, precomput
         P, registration = register_headings(P, hsid, shots, heading_of_shot, log)
     else:
         keep = drop_unsupported(P, sid, step_mm)
-        P = P[keep]
+        P, sid = P[keep], sid[keep]
         log("%d shots -> %d points (%d unsupported by neighbouring shots dropped)"
             % (len(shots), len(P), n_raw - len(P)))
+    if P.shape[1] > 4:
+        _TEX_STASH[capdir] = (shots, sid)
     return P, registration, multi, len(shots), signal, colour
 
 
@@ -1242,6 +1253,17 @@ def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
             lo, hi_ = ext[lab]
             log("  top extent %s: %.1f .. %.1f mm  -> %.1f mm (%.3f in)"
                 % (lab.upper(), lo, hi_, hi_ - lo, (hi_ - lo) / IN_TO_MM))
+
+    # texture: the photo pass sampled at the pixels the points were measured at
+    if P.shape[1] > 4:
+        import texture
+        shots_t, sid_t = _TEX_STASH.pop(capdir)
+        try:
+            stats["texture"] = texture.build(capdir, man, shots_t, P, sid_t, log, progress)
+        except Exception as e:
+            log("texture: not built (%s)" % e)
+            stats["texture"] = {"error": str(e)}
+        P = np.ascontiguousarray(P[:, :4])
 
     # outputs
     np.save(os.path.join(capdir, "points.npy"), P)

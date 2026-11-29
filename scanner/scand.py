@@ -486,6 +486,48 @@ def job_fillgaps(body):
     return result
 
 
+def job_texture(body):
+    """Photo pass (laser off, texture exposure) over a finished continuous
+    scan, then re-process: texture.jpg, model.obj, cloud_rgb.ply."""
+    import continuous
+    import texture
+    session = re.sub(r"[^A-Za-z0-9_.-]", "_", str(body.get("session", "")))
+    capdir = os.path.join(orbit.SCANS_DIR, session)
+    if not session or not os.path.isfile(os.path.join(capdir, "scan.json")):
+        raise RuntimeError("no processed scan %r" % session)
+    with open(os.path.join(capdir, "manifest.json")) as fh:
+        man = json.load(fh)
+    if man.get("kind") != "continuous":
+        raise RuntimeError("texture works on continuous scans (single sweep or rows)")
+    s = scan_settings.load()
+    if not s["use_pan"] and abs(float(s["pan_heading_deg"])) > 0.01:
+        turn_head(0.0)                      # the scan was made at the reference detent
+    set_state(phase="photo pass for the texture of " + session,
+              progress={"done": 0, "total": 100})
+    with _cap_lock:
+        if _cap[0] is not None:
+            _cap[0].release()
+            _cap[0] = None
+        box = [continuous.open_raw(), continuous.open_raw]
+        try:
+            tex = texture.capture(fabmo, box, capdir, progress_cb, ABORT)
+        finally:
+            box[0].release()
+    if not tex["complete"]:
+        return {"message": "photo pass stopped early", "session": session}
+    set_state(phase="mapping the texture onto " + session, progress={"done": 0, "total": 0})
+    stats = sweep.process_dir(capdir, progress=progress_cb)
+    t = stats.get("texture") or {}
+    result = {"session": session, "stats": stats,
+              "message": ("%s: texture NOT built (%s)" % (session, t["error"])) if "error" in t
+              else "%s: texture %d x %d px at %.2f mm/px, mesh of %d triangles%s"
+                   % (session, t["width"], t["height"], t["texel_mm"], t["mesh_triangles"],
+                      " — photo frames are very dark (%s / 255)" % tex["mean_level"]
+                      if tex.get("mean_level", 255) < 25 else "")}
+    set_state(last_sweep=result)
+    return result
+
+
 def job_process(body):
     session = re.sub(r"[^A-Za-z0-9_.-]", "_", str(body.get("session", "")))
     outdir = os.path.join(orbit.SCANS_DIR, session)
@@ -500,7 +542,8 @@ def job_process(body):
 
 
 JOBS = {"reference": job_reference, "locate": job_locate, "scan": job_scan,
-        "sweep": job_sweep, "process": job_process, "fillgaps": job_fillgaps}
+        "sweep": job_sweep, "process": job_process, "fillgaps": job_fillgaps,
+        "texture": job_texture}
 # jobs that never move the machine may start while it is busy elsewhere
 NO_MOTION = {"process"}
 COPY_LOCK = threading.Lock()
@@ -622,6 +665,23 @@ class Handler(BaseHTTPRequestHandler):
             fname = "%s%s.stl" % (session, "" if crop == "part" else "_all")
             return self._send(200, data, "model/stl", extra={
                 "Content-Disposition": 'attachment; filename="%s"' % fname})
+        if path == "/export/obj":
+            # textured mesh as one zip: model.obj + model.mtl + texture.jpg
+            import io
+            import zipfile
+            q = dict(kv.split("=", 1) for kv in self.path.split("?", 1)[-1].split("&")
+                     if "=" in kv) if "?" in self.path else {}
+            session = re.sub(r"[^A-Za-z0-9_.-]", "_", q.get("session", ""))
+            capdir = os.path.join(orbit.SCANS_DIR, session)
+            names = ("model.obj", "model.mtl", "texture.jpg")
+            if not session or not all(os.path.isfile(os.path.join(capdir, n)) for n in names):
+                return self._send(404, {"error": "no textured model for %r" % session})
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as z:
+                for n in names:
+                    z.write(os.path.join(capdir, n), n)
+            return self._send(200, buf.getvalue(), "application/zip", extra={
+                "Content-Disposition": 'attachment; filename="%s_textured.zip"' % session})
         if path == "/copy/file":
             q = dict(kv.split("=", 1) for kv in self.path.split("?", 1)[-1].split("&")
                      if "=" in kv) if "?" in self.path else {}
@@ -749,7 +809,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": str(e)})
             finally:
                 COPY_LOCK.release()
-        if path in ("/reference", "/locate", "/scan", "/sweep", "/process", "/fillgaps"):
+        if path in ("/reference", "/locate", "/scan", "/sweep", "/process", "/fillgaps",
+                    "/texture"):
             ok, err = start_job(path[1:], body)
             if ok:
                 return self._send(202, {"started": path[1:]})
