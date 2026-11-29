@@ -459,8 +459,10 @@ function renderSessions() {
             (s.kind === "sweep" || s.stats ?
                 '<button class="small" data-act="process">Re-process</button>' : "") +
             ((s.kind === "sweep" || s.kind === "continuous") && s.stats && !s.stats.registration ?
-                '<button class="small" data-act="fillgaps" title="Rescan (stop-and-go) the sweep ' +
-                'positions where the part has holes, and merge them in. The machine moves.">' +
+                '<button class="small" data-act="fillgaps" title="Sweep again what the scan is ' +
+                'missing and merge it in: first any stretches the camera gave no frames for ' +
+                '(camera drop-out, continuous scans), otherwise the positions where the part ' +
+                'has holes (stop-and-go). The machine moves.">' +
                 'Fill gaps</button>' : "") +
             "</div>";
         row.querySelector(".nm").textContent = s.session;

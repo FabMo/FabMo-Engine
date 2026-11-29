@@ -312,22 +312,30 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
         if _cap[0] is not None:
             _cap[0].release()
             _cap[0] = None
-        cap = continuous.open_raw()
+        # [camera, how to reopen it]: a drop-out of the camera mid-sweep (long
+        # USB cable) is repaired by reopening it and sweeping the stretches
+        # without frames again
+        box = [continuous.open_raw(), continuous.open_raw]
         try:
             def on_live(live):
                 LIVE.update(session=session, live=live)
             if rows > 1 or row_start:
                 man = continuous.run_continuous_rows(
-                    fabmo, cap, outdir, axis, start, end, speed, int(s["laser_output"]),
+                    fabmo, box, outdir, axis, start, end, speed, int(s["laser_output"]),
                     rows, row_spacing, row_start, float(s["continuous_latency_ms"]),
                     progress_cb, ABORT, on_live=on_live, two_pass=two_pass)
             else:
                 man = continuous.run_continuous(
-                    fabmo, cap, outdir, axis, start, end, speed, int(s["laser_output"]),
+                    fabmo, box[0], outdir, axis, start, end, speed, int(s["laser_output"]),
                     float(s["continuous_latency_ms"]), progress_cb, ABORT, on_live=on_live,
                     two_pass=two_pass)
+                if man["complete"] and man["missing"]:
+                    set_state(phase="camera dropped out — sweeping the missing part again",
+                              progress={"done": 0, "total": 100})
+                    continuous.fill_missing(fabmo, box, outdir, man, progress=progress_cb,
+                                            abort=ABORT, on_live=on_live)
         finally:
-            cap.release()
+            box[0].release()
     if not man["complete"]:
         return {"message": "sweep stopped early", "session": session}
     man["line_step_in"] = float(body.get("line_step") or s["continuous_line_step_in"])
@@ -335,10 +343,45 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
         json.dump(man, fh)
     set_state(phase="triangulating", progress={"done": 0, "total": 0})
     stats = sweep.process_dir(outdir, progress=progress_cb)
+    note = ""
+    if man.get("rescans"):
+        note += "; camera dropped out, %d stretch%s swept again" % (
+            len(man["rescans"]), "" if len(man["rescans"]) == 1 else "es")
+    if man.get("missing"):
+        note += ". WARNING: %s — use Fill gaps" % continuous.missing_text(man)
     result = {"session": session, "stats": stats,
-              "message": "continuous sweep %s: %d points%s" % (
+              "message": "continuous sweep %s: %d points%s%s" % (
                   session, stats["n_points"],
-                  ", top %.2f mm above table" % stats["top"]["height_mm"] if stats.get("top") else "")}
+                  ", top %.2f mm above table" % stats["top"]["height_mm"] if stats.get("top") else "",
+                  note)}
+    set_state(last_sweep=result)
+    return result
+
+
+def _fill_missing_frames(session, capdir, man):
+    """Fill gaps, first kind: stretches of a continuous scan the camera gave
+    no frames for (drop-out). Swept again in continuous mode, any rows."""
+    import continuous
+    n = len(man["missing"])
+    set_state(phase="sweeping %d stretch%s without camera frames again"
+              % (n, "" if n == 1 else "es"), progress={"done": 0, "total": 100})
+    with _cap_lock:
+        if _cap[0] is not None:
+            _cap[0].release()
+            _cap[0] = None
+        box = [continuous.open_raw(), continuous.open_raw]
+        try:
+            done = continuous.fill_missing(fabmo, box, capdir, man, progress=progress_cb,
+                                           abort=ABORT)
+        finally:
+            box[0].release()
+    set_state(phase="re-processing " + session, progress={"done": 0, "total": 0})
+    stats = sweep.process_dir(capdir, progress=progress_cb)
+    left = continuous.missing_text(man)
+    result = {"session": session, "stats": stats,
+              "message": "%s: %d stretch%s swept again, %d points%s"
+                         % (session, done, "" if done == 1 else "es", stats["n_points"],
+                            ". WARNING: still " + left if left else "; no frames missing now")}
     set_state(last_sweep=result)
     return result
 
@@ -354,8 +397,13 @@ def job_fillgaps(body):
         raise RuntimeError("no processed scan %r" % session)
     with open(os.path.join(capdir, "manifest.json")) as fh:
         man = json.load(fh)
+    if man.get("kind") == "continuous":
+        import continuous
+        if continuous.update_missing(man):
+            return _fill_missing_frames(session, capdir, man)
     if man.get("kind") == "multi" or int(man.get("rows", 1) or 1) > 1:
-        raise RuntimeError("gap filling works on single-heading, single-row scans")
+        raise RuntimeError("no stretches without camera frames in this scan; filling holes "
+                           "on the part works on single-heading, single-row scans only")
     set_state(phase="finding gaps in " + session, progress={"done": 0, "total": 0})
     g, _, _ = gaps._grid(capdir)
     holes_before = int(gaps.hole_mask(g).sum())

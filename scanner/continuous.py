@@ -78,6 +78,7 @@ class _FrameLog(threading.Thread):
         self.frames_off = []           # same, laser-off pass (two-pass sweeps)
         self.tag = "on"                # which pass is being recorded
         self.n = 0
+        self.bad = 0                   # damaged frames skipped
 
     def run(self):
         while not self.stop.is_set():
@@ -91,10 +92,17 @@ class _FrameLog(threading.Thread):
             ok, buf = self.cap.retrieve()
             if not ok or buf is None:
                 continue
+            data = buf.tobytes()
+            if data[-2:] != b"\xff\xd9":
+                # damaged in transit (no end-of-image marker; about 1 frame in
+                # 800 over the long USB cable). It would decode with its lower
+                # part missing, which is where the laser line is.
+                self.bad += 1
+                continue
             off = tag == "off"
             f = ("o_%05d.jpg" % len(self.frames_off)) if off else ("f_%05d.jpg" % self.n)
             with open(os.path.join(self.outdir, f), "wb") as fh:
-                fh.write(buf.tobytes())
+                fh.write(data)
             if off:
                 self.frames_off.append((ts, f))
             else:
@@ -283,37 +291,218 @@ def run_continuous(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
         % (len(man["frames"]),
            " (+ %d laser-off)" % len(man["frames_off"]) if two_pass else "",
            len(man["shots"]), man["duration_s"]))
-    if man["complete"]:
-        # The motion finished, but did the camera? A USB drop-out mid-sweep
-        # leaves a short or empty frame list and nothing else goes wrong
-        # (PRS, 2026-11-29: a 3-row scan "succeeded" with one third of a row).
-        got = [s["pose"][ax] for s in man["shots"]]
-        cover = (max(got) - min(got)) / (end - start) if got else 0.0
-        if cover < 0.95:
-            man["complete"] = False
-            with open(os.path.join(outdir, "manifest.json"), "w") as fh:
-                json.dump(man, fh)
-            raise RuntimeError(
-                "camera frames cover only %d%% of the sweep (%d frames) — the camera "
-                "stopped during the scan (USB cable?)" % (round(cover * 100), len(got)))
+    if fr.bad:
+        log("continuous: %d damaged frames skipped" % fr.bad)
+    man["bad_frames"] = fr.bad
+    # The motion finished, but did the camera? A USB drop-out mid-sweep leaves
+    # a short or empty frame list and nothing else goes wrong (PRS, 2026-11-29:
+    # a 3-row scan "succeeded" with one third of a row). The stretches without
+    # frames are listed in man["missing"]; fill_missing() sweeps them again.
+    man["missing"] = missing_ranges([s["pose"][ax] for s in man["shots"]],
+                                    origin[ax] + start, origin[ax] + end) \
+        if man["complete"] else []
+    if man["missing"]:
+        log("continuous: no camera frames for %s %s in"
+            % (A, ", ".join("%.2f..%.2f" % (a, b) for a, b in man["missing"])))
+    with open(os.path.join(outdir, "manifest.json"), "w") as fh:
+        json.dump(man, fh)
     return man
+
+
+GAP_MIN_IN = 0.03      # a stretch of sweep without frames counts as missing from here
+RESCAN_MIN_IN = 1.0    # shortest re-sweep (the position fit needs a few seconds of reports)
+RESCAN_PAD_IN = 0.1
+
+
+def missing_ranges(positions, lo, hi):
+    """Stretches of [lo, hi] (sweep axis, inches) with no frame: gaps
+    between neighbouring frame positions well above the normal spacing,
+    and whatever is uncovered at either end. -> [[a, b], ...]"""
+    p = np.sort(np.asarray(positions, float))
+    if len(p) < 2:
+        return [[float(lo), float(hi)]]
+    thr = max(GAP_MIN_IN, 4.0 * float(np.median(np.diff(p))))
+    out = []
+    if p[0] - lo > thr:
+        out.append([float(lo), float(p[0])])
+    for i in np.nonzero(np.diff(p) > thr)[0]:
+        out.append([float(p[i]), float(p[i + 1])])
+    if hi - p[-1] > thr:
+        out.append([float(p[-1]), float(hi)])
+    return out
+
+
+def _row_items(man):
+    """(row or None, row origin pose, sub-directory) for each row of a
+    continuous manifest (single sweeps are one row in the scan folder)."""
+    if "row_origins" in man:
+        return [(r, o, "row%d" % r) for r, o in enumerate(man["row_origins"])]
+    if int(man.get("rows", 1) or 1) > 1:        # row scans from before row_origins
+        ax = man["axis"]
+        out = []
+        for r in range(int(man["rows"])):
+            o = dict(next(s["pose"] for s in man["shots"] if s.get("row") == r))
+            o[ax] = man["origin"][ax]
+            out.append((r, o, "row%d" % r))
+        return out
+    return [(None, man["origin"], "")]
+
+
+def update_missing(man):
+    """Recompute man["missing"] from the shots now in the manifest:
+    [{"row": r or None, "lo": .., "hi": ..}, ...] in gantry inches."""
+    ax = man["axis"]
+    out = []
+    for r, o, _ in _row_items(man):
+        pos = [s["pose"][ax] for s in man["shots"] if r is None or s.get("row") == r]
+        for a, b in missing_ranges(pos, o[ax] + man["start"], o[ax] + man["end"]):
+            out.append({"row": r, "lo": a, "hi": b})
+    man["missing"] = out
+    return out
+
+
+def reopen_camera(cap_box, wait_s=30.0, abort=None, log=print):
+    """cap_box: [cap, open_fn]. Close the handle (dead after a USB drop-out
+    even though the camera itself is back within a second) and open the
+    camera again, waiting for it to reappear."""
+    try:
+        cap_box[0].release()
+    except Exception:
+        pass
+    t0, err = time.time(), None
+    while time.time() - t0 < wait_s:
+        if abort is not None and abort.is_set():
+            raise _Abort()
+        try:
+            cap = cap_box[1]()
+            for _ in range(40):                     # frames really arriving?
+                if cap.grab():
+                    cap_box[0] = cap
+                    log("continuous: camera reopened after %.1f s" % (time.time() - t0))
+                    return cap
+                time.sleep(0.05)
+            cap.release()
+            err = "camera opens but gives no frames"
+        except Exception as e:                      # not back yet
+            err = str(e)
+        time.sleep(1.0)
+    raise RuntimeError("camera did not come back within %d s (%s)" % (wait_s, err))
+
+
+def fill_missing(fabmo, cap_box, capdir, man, speed_ips=None, laser_out=None, latency_ms=None,
+                 max_tries=2, progress=None, abort=None, log=print, on_live=None):
+    """Sweep again the stretches a continuous scan has no frames for
+    (man["missing"], see update_missing) and add those frames to the scan.
+    Works on single sweeps and on rows; the manifest in capdir is rewritten.
+    Each stretch is widened to at least RESCAN_MIN_IN. The camera is reopened
+    first: what causes these gaps is the camera dropping off USB.
+    -> number of stretches swept again (man["missing"] holds what is left)."""
+    ax = man["axis"]
+    speed_ips = speed_ips or man["speed_ips"]
+    laser_out = man["laser_output"] if laser_out is None else laser_out
+    latency_ms = man.get("latency_ms", 0.0) if latency_ms is None else latency_ms
+    rows = {r: (o, sub) for r, o, sub in _row_items(man)}
+    done = 0
+    home = fabmo.pose()                 # the head is put back here afterwards
+    for attempt in range(max_tries):
+        todo = update_missing(man)
+        if not todo:
+            break
+        log("continuous: sweeping %d missing stretch%s again (try %d)"
+            % (len(todo), "" if len(todo) == 1 else "es", attempt + 1))
+        reopen_camera(cap_box, abort=abort, log=log)
+        n0 = len(man.setdefault("rescans", []))
+        for k, m in enumerate(todo):
+            if abort is not None and abort.is_set():
+                raise _Abort()
+            o, sub = rows[m["row"]]
+            lo, hi = o[ax] + man["start"], o[ax] + man["end"]
+            a, b = m["lo"] - RESCAN_PAD_IN, m["hi"] + RESCAN_PAD_IN
+            if b - a < RESCAN_MIN_IN:
+                mid = (a + b) / 2
+                a, b = mid - RESCAN_MIN_IN / 2, mid + RESCAN_MIN_IN / 2
+            if a < lo:
+                a, b = lo, min(hi, b + (lo - a))
+            if b > hi:
+                a, b = max(lo, a - (b - hi)), hi
+            cur = fabmo.pose()
+            if abs(cur["z"] - o["z"]) > 0.001:
+                fabmo.goto(z=o["z"])
+            if abs(cur["x"] - o["x"]) > 0.001 or abs(cur["y"] - o["y"]) > 0.001:
+                fabmo.goto(x=o["x"], y=o["y"])
+            name = os.path.join(sub, "rescan_%d" % (n0 + k + 1))
+
+            def sub_progress(i, n, k=k):
+                if progress:
+                    progress(int((k + i / float(max(n, 1))) * 100 / len(todo)), 100)
+            sm = run_continuous(fabmo, cap_box[0], os.path.join(capdir, name), ax,
+                                a - o[ax], b - o[ax], speed_ips, laser_out, latency_ms,
+                                sub_progress, abort, log, on_live=on_live,
+                                colour=man.get("laser_color"), two_pass=bool(man.get("two_pass")))
+            for s in sm["shots"]:
+                if m["row"] is not None:
+                    s["row"] = m["row"]
+                for key in ("img_on", "off_a", "off_b"):
+                    if s.get(key):
+                        s[key] = name + "/" + s[key]
+            man["shots"] += sm["shots"]
+            man["rescans"].append({"row": m["row"], "lo": round(a, 4), "hi": round(b, 4),
+                                   "dir": name, "frames": len(sm["shots"])})
+            done += 1
+            if sm["missing"]:                       # camera went again: reopen before the next
+                reopen_camera(cap_box, abort=abort, log=log)
+        # keep the shots of a row together and in sweep order
+        man["shots"].sort(key=lambda s: (s.get("row") or 0, s["pose"][ax]))
+        update_missing(man)
+        with open(os.path.join(capdir, "manifest.json"), "w") as fh:
+            json.dump(man, fh)
+    left = update_missing(man)
+    with open(os.path.join(capdir, "manifest.json"), "w") as fh:
+        json.dump(man, fh)
+    if done:
+        cur = fabmo.pose()
+        if abs(cur["x"] - home["x"]) > 0.001 or abs(cur["y"] - home["y"]) > 0.001:
+            fabmo.goto(x=home["x"], y=home["y"])
+    if left:
+        log("continuous: still no frames for %d stretch%s after %d tries"
+            % (len(left), "" if len(left) == 1 else "es", max_tries))
+    return done
+
+
+def missing_text(man):
+    """Short description of what is still missing, or ''."""
+    ms = man.get("missing") or []
+    if not ms:
+        return ""
+    A = man["axis"].upper()
+    total = sum((m["hi"] - m["lo"]) if isinstance(m, dict) else (m[1] - m[0]) for m in ms)
+    return "%d stretch%s of the sweep (%.1f in of %s) have no camera frames" % (
+        len(ms), "" if len(ms) == 1 else "es", total, A)
 
 
 def run_continuous_rows(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
                         rows, row_spacing, row_start=0.0, latency_ms=0.0, progress=None,
-                        abort=None, log=print, on_live=None, colour=None, two_pass=False):
+                        abort=None, log=print, on_live=None, colour=None, two_pass=False,
+                        max_rescans=2):
     """Several continuous sweeps side by side: row r is made with the other
     axis at origin + row_start + r * row_spacing (inches). Each row is an
     ordinary run_continuous capture in <outdir>/row<r>; the returned (and
     written) manifest lists all their shots with "row" set, which is what
     sweep.process_dir needs to split the overlaps between rows. The head
-    returns to where it started unless the scan was aborted or failed."""
+    returns to where it started unless the scan was aborted or failed.
+
+    cap: an open camera, or [camera, open_fn]. With an open_fn the camera
+    is reopened after a row it dropped out of, and the stretches without
+    frames are swept again at the end (fill_missing, up to max_rescans
+    tries); the list then holds the handle in use. Without one, the gaps
+    are only recorded in the manifest's "missing"."""
     ax = axis.lower()
     if ax not in ("x", "y"):
         raise ValueError("axis must be x or y")
     rows = int(rows)
     if rows < 1 or (rows > 1 and row_spacing <= 0):
         raise ValueError("need rows >= 1 and a row spacing > 0")
+    cap_box = cap if isinstance(cap, list) else [cap, None]
     other = "y" if ax == "x" else "x"
     if fabmo.status()["state"] != "idle":
         raise RuntimeError("machine is %s (must be idle)" % fabmo.status()["state"])
@@ -337,15 +526,17 @@ def run_continuous_rows(fabmo, cap, outdir, axis, start, end, speed_ips, laser_o
             def row_progress(k, n, r=r):
                 if progress:
                     progress(int((r + k / float(max(n, 1))) * 100 / rows), 100)
-            man = run_continuous(fabmo, cap, os.path.join(outdir, "row%d" % r), ax, start, end,
-                                 speed_ips, laser_out, latency_ms, row_progress, abort, log,
-                                 on_live=on_live, colour=colour, two_pass=two_pass)
+            man = run_continuous(fabmo, cap_box[0], os.path.join(outdir, "row%d" % r), ax,
+                                 start, end, speed_ips, laser_out, latency_ms, row_progress,
+                                 abort, log, on_live=on_live, colour=colour, two_pass=two_pass)
             if merged is None:
                 merged = {k: v for k, v in man.items()
-                          if k not in ("status_log", "frames", "frames_off", "shots")}
+                          if k not in ("status_log", "frames", "frames_off", "shots", "missing")}
                 merged.update(origin=origin, shots=[], rows=rows, row_spacing=row_spacing,
-                              row_start=row_start, row_fits=[])
+                              row_start=row_start, row_fits=[], row_origins=[], bad_frames=0)
             merged["row_fits"].append(man.get("fit"))
+            merged["row_origins"].append(man["origin"])
+            merged["bad_frames"] += man.get("bad_frames", 0)
             if not man["complete"]:
                 merged["complete"] = False
                 break
@@ -355,14 +546,23 @@ def run_continuous_rows(fabmo, cap, outdir, axis, start, end, speed_ips, laser_o
                     if s.get(k):
                         s[k] = "row%d/%s" % (r, s[k])
             merged["shots"] += man["shots"]
-        done = merged is not None and merged["complete"]
+            if man["missing"] and cap_box[1] is not None and r < rows - 1:
+                reopen_camera(cap_box, abort=abort, log=log)   # before the next row
+        done = merged is not None and merged["complete"] and len(merged["row_origins"]) == rows
+        if done:
+            update_missing(merged)
+            if merged["missing"] and cap_box[1] is not None:
+                fill_missing(fabmo, cap_box, outdir, merged, speed_ips, laser_out, latency_ms,
+                             max_rescans, None, abort, log, on_live)
     finally:
         if merged is not None:
             merged["complete"] = bool(done)
+            if not done:
+                merged.setdefault("missing", [])
             with open(os.path.join(outdir, "manifest.json"), "w") as fh:
                 json.dump(merged, fh)
     if done:
-        fabmo.goto(**{other: origin[other]})
+        fabmo.goto(**{"x": origin["x"], "y": origin["y"]})
     return merged
 
 
@@ -561,6 +761,16 @@ def _assign_poses(man, ax, a0, a1, latency_ms, log=print):
         w = 0.0 if ib == ia else float(np.clip((p - P[ia]) / (P[ib] - P[ia]), 0.0, 1.0))
         sh["off_a"], sh["off_b"], sh["off_w"] = F[ia], F[ib], round(w, 3)
         gaps.append(min(abs(p - P[ia]), abs(p - P[ib])))
+    # Where the laser-off pass has no frames (camera drop-out during it) the
+    # pairing would reach across the hole: drop those shots, so the stretch
+    # shows up as missing and is swept again.
+    far = max(GAP_MIN_IN, 4.0 * float(np.median(np.diff(P))))
+    keep = [g <= far for g in gaps]
+    if not all(keep):
+        log("continuous: %d laser-on frames have no laser-off frame nearby — left out"
+            % keep.count(False))
+        man["shots"] = shots = [s for s, k_ in zip(shots, keep) if k_]
+        gaps = [g for g, k_ in zip(gaps, keep) if k_] or [0.0]
     man["off_pair"] = {"n_off": int(len(P)), "frame_step_in": float(np.median(np.diff(P))),
                        "gap_med_in": float(np.median(gaps)), "gap_max_in": float(np.max(gaps))}
     log("continuous: laser-off pass %.4f in/s, residual %.4f in rms over %d reports; %d frames, "
@@ -707,24 +917,28 @@ if __name__ == "__main__":
     outdir = os.path.join(here, "data", "scans", a.name)
     import camera
     camera.EXPOSURE_KIND[0] = "scan"
-    cap = open_raw()
+    box = [open_raw(), open_raw]
     try:
         two = a.two_pass or bool(st["continuous_two_pass"])
         if a.rows > 1:
-            man = run_continuous_rows(fabmo, cap, outdir, a.axis, a.start, a.end,
+            man = run_continuous_rows(fabmo, box, outdir, a.axis, a.start, a.end,
                                       a.speed or st["continuous_speed_ips"],
                                       int(st["laser_output"]), a.rows, a.row_spacing,
                                       a.row_start, float(st["continuous_latency_ms"]),
                                       two_pass=two)
         else:
-            man = run_continuous(fabmo, cap, outdir, a.axis, a.start, a.end,
+            man = run_continuous(fabmo, box[0], outdir, a.axis, a.start, a.end,
                                  a.speed or st["continuous_speed_ips"], int(st["laser_output"]),
                                  float(st["continuous_latency_ms"]), reverse=a.reverse,
                                  two_pass=two)
+            if man["complete"]:
+                fill_missing(fabmo, box, outdir, man)
     finally:
-        cap.release()
+        box[0].release()
     if not man["complete"]:
         raise SystemExit("scan did not complete")
+    if man.get("missing"):
+        print("WARNING: " + missing_text(man))
     man["line_step_in"] = a.line_step or st["continuous_line_step_in"]
     with open(os.path.join(outdir, "manifest.json"), "w") as fh:
         json.dump(man, fh)
