@@ -281,21 +281,33 @@ function sweepEstimate() {
     Array.prototype.forEach.call(document.querySelectorAll(".cont-only"), function (el) {
         el.style.display = cont ? "" : "none";
     });
-    $("sw-rows").disabled = cont;
     if (cont) {
         if ([p.start, p.end].some(isNaN) || p.end <= p.start || !(p.speed > 0 && p.speed <= 2)) {
             $("sw-estimate").textContent = "Set From < To and a speed up to 2 in/s.";
             return null;
         }
+        if (p.rows < 1 || p.rows > 20 || (p.rows > 1 && p.row_spacing <= 0)) {
+            $("sw-estimate").textContent = "Rows: 1 to 20, with a row spacing above 0.";
+            return null;
+        }
         var A = p.axis.toUpperCase(), sg = function (v) { return (v >= 0 ? "+" : "") + v; };
-        var tmove = ((p.end - p.start + 0.6) / p.speed + 3) * (p.two_pass ? 2 : 1);
-        var nfr = (p.end - p.start) / 0.04;            // processed lines at the 0.04 in default
+        var OA = p.axis === "y" ? "X" : "Y";
+        var tmove = (((p.end - p.start + 0.6) / p.speed + 3) * (p.two_pass ? 2 : 1) + 4) * p.rows;
+        var nfr = (p.end - p.start) / 0.04 * p.rows;   // processed lines at the 0.04 in default
         var tproc = nfr * (p.two_pass ? 0.12 : 0.06) + 8;
+        var rowtxt = "";
+        if (p.rows > 1) {
+            var lastRow = p.row_start + (p.rows - 1) * p.row_spacing;
+            rowtxt = " " + p.rows + " rows at " + OA + " " + sg(p.row_start) + " … " +
+                sg(+lastRow.toFixed(3)) + " in.";
+        } else if (p.row_start) {
+            rowtxt = " Row at " + OA + " " + sg(p.row_start) + " in.";
+        }
         $("sw-estimate").textContent = "Continuous" +
             (p.two_pass ? ", two passes (laser off, then on): head moves " : ": laser on, head moves ") + A + " from " + sg(p.start) +
-            " to " + sg(p.end) + " in at " + p.speed + " in/s, relative to the current position: ~" +
-            Math.round(tmove) + " s of motion + ~" + Math.round(tproc) + " s processing. " +
-            "Head returns to its start; laser is switched off at the end.";
+            " to " + sg(p.end) + " in at " + p.speed + " in/s, relative to the current position." +
+            rowtxt + " ~" + Math.round(tmove) + " s of motion + ~" + Math.round(tproc) +
+            " s processing. Head returns to its start; laser is switched off at the end.";
         return p;
     }
     if (multi) {

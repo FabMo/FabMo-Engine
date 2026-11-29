@@ -213,7 +213,8 @@ def job_sweep(body):
             turn_head(0.0)                  # plain sweeps are made at the reference detent
             head_at = 0.0
     if mode == "continuous":
-        return job_continuous(body, s, axis, start, end, session, outdir)
+        return job_continuous(body, s, axis, start, end, session, outdir,
+                              rows, row_spacing, row_start)
     if multi:
         import pan as panmod
         if not panmod.Pan.available():
@@ -296,12 +297,16 @@ def job_sweep(body):
     return result
 
 
-def job_continuous(body, s, axis, start, end, session, outdir):
+def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spacing=0.0,
+                   row_start=0.0):
     import continuous
     speed = float(body.get("speed") or s["continuous_speed_ips"])
     two_pass = bool(body["two_pass"] if "two_pass" in body else s["continuous_two_pass"])
-    set_state(phase="continuous sweep %s at %.2f in/s%s"
-              % (axis.upper(), speed, " (two passes)" if two_pass else ""),
+    if rows > 1 and row_spacing <= 0:
+        raise RuntimeError("more than one row needs a row spacing")
+    set_state(phase="continuous sweep %s at %.2f in/s%s%s"
+              % (axis.upper(), speed, " (two passes)" if two_pass else "",
+                 ", %d rows" % rows if rows > 1 else ""),
               progress={"done": 0, "total": 100})
     with _cap_lock:              # raw-JPEG capture needs its own handle
         if _cap[0] is not None:
@@ -311,10 +316,16 @@ def job_continuous(body, s, axis, start, end, session, outdir):
         try:
             def on_live(live):
                 LIVE.update(session=session, live=live)
-            man = continuous.run_continuous(
-                fabmo, cap, outdir, axis, start, end, speed, int(s["laser_output"]),
-                float(s["continuous_latency_ms"]), progress_cb, ABORT, on_live=on_live,
-                two_pass=two_pass)
+            if rows > 1 or row_start:
+                man = continuous.run_continuous_rows(
+                    fabmo, cap, outdir, axis, start, end, speed, int(s["laser_output"]),
+                    rows, row_spacing, row_start, float(s["continuous_latency_ms"]),
+                    progress_cb, ABORT, on_live=on_live, two_pass=two_pass)
+            else:
+                man = continuous.run_continuous(
+                    fabmo, cap, outdir, axis, start, end, speed, int(s["laser_output"]),
+                    float(s["continuous_latency_ms"]), progress_cb, ABORT, on_live=on_live,
+                    two_pass=two_pass)
         finally:
             cap.release()
     if not man["complete"]:

@@ -196,6 +196,7 @@ def run_continuous(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
         # it, reach the end); the laser-on pass by the laser output, as before.
         phase = "off: to start" if two_pass else "to start"
         dirn = 1.0 if b1 > b0 else -1.0
+        far = 0.0                          # furthest reached in the laser-off pass
         off_win = [None, None]             # monotonic times of the laser-off pass
         man["off_window"] = off_win
         while True:
@@ -216,7 +217,10 @@ def run_continuous(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
                         fr.record.set()
                         phase = "off: sweeping"
                 elif phase == "off: sweeping":
-                    if (b1 - p) * dirn < 0.01:
+                    far = max(far, (p - b0) * dirn)
+                    # at the end, or already on the way back (the head sits
+                    # within 0.01 in of the end for only a few reports)
+                    if (b1 - p) * dirn < 0.01 or far - (p - b0) * dirn > 0.05:
                         fr.record.clear()
                         off_win[1] = time.monotonic()
                         fr.tag = "on"
@@ -279,7 +283,87 @@ def run_continuous(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
         % (len(man["frames"]),
            " (+ %d laser-off)" % len(man["frames_off"]) if two_pass else "",
            len(man["shots"]), man["duration_s"]))
+    if man["complete"]:
+        # The motion finished, but did the camera? A USB drop-out mid-sweep
+        # leaves a short or empty frame list and nothing else goes wrong
+        # (PRS, 2026-11-29: a 3-row scan "succeeded" with one third of a row).
+        got = [s["pose"][ax] for s in man["shots"]]
+        cover = (max(got) - min(got)) / (end - start) if got else 0.0
+        if cover < 0.95:
+            man["complete"] = False
+            with open(os.path.join(outdir, "manifest.json"), "w") as fh:
+                json.dump(man, fh)
+            raise RuntimeError(
+                "camera frames cover only %d%% of the sweep (%d frames) — the camera "
+                "stopped during the scan (USB cable?)" % (round(cover * 100), len(got)))
     return man
+
+
+def run_continuous_rows(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
+                        rows, row_spacing, row_start=0.0, latency_ms=0.0, progress=None,
+                        abort=None, log=print, on_live=None, colour=None, two_pass=False):
+    """Several continuous sweeps side by side: row r is made with the other
+    axis at origin + row_start + r * row_spacing (inches). Each row is an
+    ordinary run_continuous capture in <outdir>/row<r>; the returned (and
+    written) manifest lists all their shots with "row" set, which is what
+    sweep.process_dir needs to split the overlaps between rows. The head
+    returns to where it started unless the scan was aborted or failed."""
+    ax = axis.lower()
+    if ax not in ("x", "y"):
+        raise ValueError("axis must be x or y")
+    rows = int(rows)
+    if rows < 1 or (rows > 1 and row_spacing <= 0):
+        raise ValueError("need rows >= 1 and a row spacing > 0")
+    other = "y" if ax == "x" else "x"
+    if fabmo.status()["state"] != "idle":
+        raise RuntimeError("machine is %s (must be idle)" % fabmo.status()["state"])
+    origin = fabmo.pose()
+    offs = [row_start + r * row_spacing for r in range(rows)]
+    pts = []
+    for d in offs:                      # every row checked before anything moves
+        for a in (origin[ax] + start - RUN_IN, origin[ax] + end + RUN_IN):
+            pts.append((a, origin[other] + d) if ax == "x" else (origin[other] + d, a))
+    fabmo.check_envelope(pts)
+    os.makedirs(outdir, exist_ok=True)
+    log("continuous: %d rows at %s %s in from the start position"
+        % (rows, other.upper(), ", ".join("%+.3f" % d for d in offs)))
+    merged, done = None, False
+    try:
+        for r, d in enumerate(offs):
+            if abort is not None and abort.is_set():
+                raise _Abort()
+            fabmo.goto(**{other: origin[other] + d})
+
+            def row_progress(k, n, r=r):
+                if progress:
+                    progress(int((r + k / float(max(n, 1))) * 100 / rows), 100)
+            man = run_continuous(fabmo, cap, os.path.join(outdir, "row%d" % r), ax, start, end,
+                                 speed_ips, laser_out, latency_ms, row_progress, abort, log,
+                                 on_live=on_live, colour=colour, two_pass=two_pass)
+            if merged is None:
+                merged = {k: v for k, v in man.items()
+                          if k not in ("status_log", "frames", "frames_off", "shots")}
+                merged.update(origin=origin, shots=[], rows=rows, row_spacing=row_spacing,
+                              row_start=row_start, row_fits=[])
+            merged["row_fits"].append(man.get("fit"))
+            if not man["complete"]:
+                merged["complete"] = False
+                break
+            for s in man["shots"]:
+                s["row"] = r
+                for k in ("img_on", "off_a", "off_b"):
+                    if s.get(k):
+                        s[k] = "row%d/%s" % (r, s[k])
+            merged["shots"] += man["shots"]
+        done = merged is not None and merged["complete"]
+    finally:
+        if merged is not None:
+            merged["complete"] = bool(done)
+            with open(os.path.join(outdir, "manifest.json"), "w") as fh:
+                json.dump(merged, fh)
+    if done:
+        fabmo.goto(**{other: origin[other]})
+    return merged
 
 
 class _Abort(Exception):
@@ -613,6 +697,10 @@ if __name__ == "__main__":
     ap.add_argument("--two-pass", action="store_true",
                     help="laser-off pass first, then laser-on (off/on subtraction)")
     ap.add_argument("--line-step", type=float)
+    ap.add_argument("--rows", type=int, default=1, help="sweeps side by side")
+    ap.add_argument("--row-spacing", type=float, default=3.0, help="inches between rows")
+    ap.add_argument("--row-start", type=float, default=0.0,
+                    help="first row's offset from the current position, inches")
     a = ap.parse_args()
     st = scan_settings.load()
     here = os.path.dirname(os.path.abspath(__file__))
@@ -621,12 +709,22 @@ if __name__ == "__main__":
     camera.EXPOSURE_KIND[0] = "scan"
     cap = open_raw()
     try:
-        man = run_continuous(fabmo, cap, outdir, a.axis, a.start, a.end,
-                             a.speed or st["continuous_speed_ips"], int(st["laser_output"]),
-                             float(st["continuous_latency_ms"]), reverse=a.reverse,
-                             two_pass=a.two_pass or bool(st["continuous_two_pass"]))
+        two = a.two_pass or bool(st["continuous_two_pass"])
+        if a.rows > 1:
+            man = run_continuous_rows(fabmo, cap, outdir, a.axis, a.start, a.end,
+                                      a.speed or st["continuous_speed_ips"],
+                                      int(st["laser_output"]), a.rows, a.row_spacing,
+                                      a.row_start, float(st["continuous_latency_ms"]),
+                                      two_pass=two)
+        else:
+            man = run_continuous(fabmo, cap, outdir, a.axis, a.start, a.end,
+                                 a.speed or st["continuous_speed_ips"], int(st["laser_output"]),
+                                 float(st["continuous_latency_ms"]), reverse=a.reverse,
+                                 two_pass=two)
     finally:
         cap.release()
+    if not man["complete"]:
+        raise SystemExit("scan did not complete")
     man["line_step_in"] = a.line_step or st["continuous_line_step_in"]
     with open(os.path.join(outdir, "manifest.json"), "w") as fh:
         json.dump(man, fh)
