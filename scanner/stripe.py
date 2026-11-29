@@ -219,11 +219,16 @@ def drop_glow(pts, img_off, img_on, orientation="vertical", max_width=30, clip=2
 
 
 def drop_weak_runs(pts, orientation="vertical", min_run=15, max_gap=2, max_jump=3.0,
-                   rel_signal=0.2):
+                   rel_signal=0.2, ref_cap=None):
     """Keep only stripe pieces that look like laser line: continuous runs of
     at least min_run lines (gaps <= max_gap lines, steps <= max_jump px)
     whose median signal is at least rel_signal x the shot's strong-line
     level (90th percentile of signal).
+
+    ref_cap: upper limit on that strong-line level. Without it a white part
+    whose line saturates (255) next to a black one (signal ~22) puts the bar
+    at 25 and whole lines of the black part are lost (black block beside a
+    PVC fitting, 2026-11-29).
 
     Removes false stripe points from clutter outside the table: things whose
     colour shifts a little between the laser-off and laser-on frames (camera
@@ -241,6 +246,8 @@ def drop_weak_runs(pts, orientation="vertical", min_run=15, max_gap=2, max_jump=
     lab = np.cumsum(brk) - 1
     n = np.bincount(lab)
     ref = np.percentile(pts[:, 2], 90)
+    if ref_cap is not None:
+        ref = min(ref, ref_cap)
     order = np.argsort(lab, kind="stable")
     starts = np.r_[0, np.cumsum(n)[:-1]]
     med = np.array([np.median(pts[order[s:s + k], 2]) for s, k in zip(starts, n)])
@@ -298,7 +305,7 @@ def extract_on_only(img_on, min_signal=6.0, snr=3.5, half_window=12, win=31,
         mr, mb = np.median(R[s0:s0 + m]), np.median(B[s0:s0 + m])
         ok[k] = mr > 0 and abs(mb) <= max_blue * mr
     pts = pts[ok[lab]]
-    return drop_weak_runs(pts, orientation="horizontal", rel_signal=0.1)
+    return drop_weak_runs(pts, orientation="horizontal", rel_signal=0.1, ref_cap=150.0)
 
 
 def _extract_on_only_full(img_on, min_signal=6.0, snr=3.5, half_window=12, win=31,
@@ -351,7 +358,7 @@ def _extract_on_only_full(img_on, min_signal=6.0, snr=3.5, half_window=12, win=3
         mr, mb = np.median(R[idx]), np.median(B[idx])
         ok[k] = mr > 0 and abs(mb) <= max_blue * mr
     pts = pts[ok[lab]]
-    return drop_weak_runs(pts, orientation="horizontal", rel_signal=0.1)
+    return drop_weak_runs(pts, orientation="horizontal", rel_signal=0.1, ref_cap=150.0)
 
 
 
