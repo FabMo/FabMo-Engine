@@ -10,4 +10,5 @@ mount.json
 data/
 chessboard_*.pdf
 laser.json
+line_corr.json
 pan.json

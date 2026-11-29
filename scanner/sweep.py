@@ -617,9 +617,31 @@ def load_cal():
         with open(os.path.join(HERE, name)) as fh:
             return json.load(fh)
     cam, mount, las = rd("camera.json"), rd("mount.json"), rd("laser.json")
-    return {"K": np.array(cam["camera_matrix"]), "D": np.array(cam["dist_coeffs"]),
-            "R_mc": np.array(mount["R_machine_to_camera"]),
-            "m": np.array(las["plane_normal_cam"]), "c": float(las["plane_offset_mm"])}
+    cal = {"K": np.array(cam["camera_matrix"]), "D": np.array(cam["dist_coeffs"]),
+           "R_mc": np.array(mount["R_machine_to_camera"]),
+           "m": np.array(las["plane_normal_cam"]), "c": float(las["plane_offset_mm"])}
+    if USE_LINE_CORR[0] and os.path.exists(os.path.join(HERE, "line_corr.json")):
+        lc = rd("line_corr.json")
+        cal["corr"] = (np.array(lc["u_mm"], float), np.array(lc["dz_mm"], float))
+    return cal
+
+
+# line_corr.json (table_corr.py): height error along the laser line, measured
+# on the bare table — a tilt of about 1 deg plus a bow that the flat-sheet
+# model in laser.json leaves behind. Single sweeps hide the tilt by levelling
+# to the table; side-by-side rows showed it as ~1 mm steps at the seams
+# (2026-11-29). table_corr.py turns this off to measure the raw error.
+USE_LINE_CORR = [True]
+
+
+def line_correct(Pc, cal):
+    """Pc: (N, 3) points in machine axes relative to the camera (reference
+    heading). Subtracts the calibrated height error at each point's position
+    along the laser line (machine X), in place."""
+    corr = cal.get("corr")
+    if corr is not None and len(Pc):
+        Pc[:, 2] -= np.interp(Pc[:, 0], corr[0], corr[1])
+    return Pc
 
 
 def laser_colour():
@@ -673,7 +695,7 @@ def triangulate_shot(off, on, cal, dpose_mm, signal=None, R_cm=None, colour=None
     r = np.c_[u, np.ones(len(u))]                       # camera rays
     X = r * (cal["c"] / (r @ cal["m"]))[:, None]        # on the laser sheet, camera frame
     if R_cm is None:
-        P = X @ cal["R_mc"] + dpose_mm                  # R_mc^T X, machine axes, mm
+        P = line_correct(X @ cal["R_mc"], cal) + dpose_mm   # R_mc^T X, machine axes, mm
     else:
         P = X @ R_cm.T + dpose_mm
     return np.c_[P, pts[:, 2]]

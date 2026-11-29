@@ -532,7 +532,7 @@ def _tri(args):
                             cal["K"], cal["D"]).reshape(-1, 2)
     r = np.c_[u, np.ones(len(u))]
     X = r * (cal["c"] / (r @ cal["m"]))[:, None]
-    P = (X @ cal["R_mc"] + dp) if R_cm is None else (X @ R_cm.T + dp)
+    P = (sweep.line_correct(X @ cal["R_mc"], cal) + dp) if R_cm is None else (X @ R_cm.T + dp)
     return i, np.c_[P, pts[:, 2]]
 
 
