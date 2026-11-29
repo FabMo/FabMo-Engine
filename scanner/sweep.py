@@ -859,15 +859,12 @@ def _tri_pair(args):
 _POOL_CAL = {}
 
 
-def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
-                patch_precomputed=None):
-    """Triangulate a sweep capture directory. Returns the stats dict (also
-    written to scan.json).
-
-    precomputed: Live.raw from the capture — shots already triangulated
-    during the scan are reused instead of being recomputed."""
-    with open(os.path.join(capdir, "manifest.json")) as fh:
-        man = json.load(fh)
+def _gather_points(capdir, man, signal=None, log=print, progress=None, precomputed=None,
+                   patch_precomputed=None, level=True):
+    """All stripe points of one capture (manifest already loaded), in mm,
+    machine axes, relative to its first shot; rows split, unsupported
+    points dropped, headings registered. -> (P, registration, multi,
+    n_shots, signal, colour)"""
     # captures from before the blue laser (Nov 2026) carry no colour: red
     colour = man.get("laser_color") or "red"
     cal = dict(load_cal(), colour=colour)
@@ -892,7 +889,7 @@ def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
         want = float(man.get("line_step_in", 0.02))
         every = max(1, int(round(want / max(frame_step, 1e-6))))
         Ps, used = continuous.triangulate_frames(capdir, shots, every, progress,
-                                                 colour=colour)
+                                                 colour=colour, head=head_turn)
         allP = Ps
         shot_ids = [np.full(len(P_), i) for P_, i in zip(Ps, used)]
         man["step"] = frame_step * every          # for the neighbour-support filter
@@ -1004,6 +1001,145 @@ def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
         P = P[keep]
         log("%d shots -> %d points (%d unsupported by neighbouring shots dropped)"
             % (len(shots), len(P), n_raw - len(P)))
+    return P, registration, multi, len(shots), signal, colour
+
+
+def head_turn(b):
+    """Hand-turned head at heading b (deg, + = clockwise from above):
+    (M, c) with machine point = M @ (point at the reference heading) + c,
+    both relative to the gantry. From pan.json's pivot axis and offset
+    (the measured detent table there is from an older mount and is not
+    used); good to a few mm / degrees, which the registration of the two
+    passes takes out."""
+    import pan as panmod
+    # the detents sit within 0.2 deg of their nominal angle (pan7), and
+    # pan.json's turn table cannot be interpolated across +-180
+    ang = np.radians(-float(b))                  # + heading = clockwise = -Z turn
+    if panmod.Pan.available():
+        p = panmod.Pan()
+        M = panmod.rot(p.axis, ang)
+        return M, M @ p.v - p.v
+    M = panmod.rot([0, 0, 1.0], ang)
+    return M, np.zeros(3)
+
+
+CROSS_COARSE_OK_MM = 3.0     # coarse placement worse than this: try the other turn direction
+CROSS_FINE_OK_MM = 1.5       # fine alignment worse than this is not trusted
+
+
+def _cross_points(capdir, man, signal=None, log=print, progress=None):
+    """Cross scan (continuous.run_cross): rows swept along Y at the
+    reference heading, then rows along X with the head turned. Each pass is
+    processed like a row scan; the turned pass is then placed on the first
+    (register.coarse_align: turn about vertical + shift), refined
+    (register.align) and merged.
+
+    Which way the head was really turned is checked, not assumed: if the
+    pass does not fit at the heading it was asked for, the opposite one is
+    tried and the better fit kept (first cross scan, 2026-11-29: asked for
+    +90, the frames fit -90 to 2 mm and +90 not at all). The heading found
+    is written back to the manifest ("heading_found")."""
+    import register
+    out, report, n_shots, p_first = [], [], 0, None
+    signal_ = colour = None
+
+    def gather(ps, heading):
+        pdir = os.path.join(capdir, ps["dir"])
+        with open(os.path.join(pdir, "manifest.json")) as fh:
+            pm = json.load(fh)
+        pm["line_step_in"] = man.get("line_step_in", pm.get("line_step_in", 0.04))
+        for s in pm["shots"]:
+            s["pose"]["b"] = float(heading)
+        if not pm["shots"]:
+            return None, pm, 0, None, None
+        Q, _, _, n, sig, col = _gather_points(pdir, pm, signal, log, progress)
+        return Q, pm, n, sig, col
+
+    for k, ps in enumerate(man["passes"]):
+        asked = float(ps.get("heading") or 0.0)
+        heading = float(ps.get("heading_found", asked))
+        log("pass %s (sweeps along %s, head at %+g deg):" % (ps["dir"], ps["axis"].upper(), heading))
+        Q, pm, n, sig, col = gather(ps, heading)
+        if Q is None:
+            log("pass %s: no frames, skipped" % ps["dir"])
+            continue
+        signal_, colour = sig, col
+        n_shots += n
+        p0 = np.array([pm["shots"][0]["pose"][a] for a in AXES])
+        if p_first is None:
+            p_first = p0
+        Q[:, :3] += (p0 - p_first) * IN_TO_MM          # both passes in the first one's frame
+        entry = {"heading": k, "b": heading, "n_points": int(len(Q))}
+        if not out:
+            entry["reference"] = True
+            out.append(Q)
+            report.append(entry)
+            continue
+        ref = out[0][:, :3]
+        try:
+            R, t, ci = register.coarse_align(ref, Q[:, :3])
+            if ci["rms"] > CROSS_COARSE_OK_MM and abs(heading) > 0.01:
+                log("pass %s does not fit at %+g deg (%.1f mm) — trying %+g deg"
+                    % (ps["dir"], heading, ci["rms"], -heading))
+                Q2 = gather(ps, -heading)[0]
+                Q2[:, :3] += (p0 - p_first) * IN_TO_MM
+                R2, t2, ci2 = register.coarse_align(ref, Q2[:, :3])
+                if ci2["rms"] < ci["rms"]:
+                    Q, R, t, ci, heading = Q2, R2, t2, ci2, -heading
+                    log("pass %s: the head was at %+g deg, not %+g (fits to %.1f mm)"
+                        % (ps["dir"], heading, asked, ci["rms"]))
+            entry.update(b=heading, coarse_rms_mm=round(ci["rms"], 3),
+                         coarse_yaw_deg=ci["yaw_deg"], coarse_shift_mm=ci["shift_mm"])
+            if abs(heading - asked) > 0.01:
+                entry["asked_b"] = asked
+            Q[:, :3] = Q[:, :3] @ R.T + t
+            log("pass %s placed on the first: turn %+.0f deg, shift %s mm, %.2f mm rms"
+                % (ps["dir"], ci["yaw_deg"], ci["shift_mm"], ci["rms"]))
+            if ci["rms"] > CROSS_COARSE_OK_MM:
+                raise RuntimeError("the passes do not fit each other (%.1f mm at best)" % ci["rms"])
+            R, t, info = register.align(ref, Q[:, :3])
+            if info["rms_after"] > min(info["rms_before"], CROSS_FINE_OK_MM):
+                log("pass %s: fine alignment not trusted (%.2f -> %.2f mm), keeping the "
+                    "coarse placement" % (ps["dir"], info["rms_before"], info["rms_after"]))
+                entry.update(aligned=True, fine=False, rms_before=info["rms_before"],
+                             rms_after=info["rms_before"])
+            else:
+                Q[:, :3] = Q[:, :3] @ R.T + t
+                entry.update(info, aligned=True, fine=True)
+                log("pass %s -> aligned to the first: rms %.2f -> %.2f mm over %d pts, turn "
+                    "%.2f deg (yaw %+.2f), shift %s mm"
+                    % (ps["dir"], info["rms_before"], info["rms_after"], info["n_used"],
+                       info["rot_deg"], info["yaw_deg"], info["shift_mm"]))
+        except RuntimeError as e:
+            entry.update(aligned=False, error=str(e))
+            log("pass %s: NOT aligned (%s)" % (ps["dir"], e))
+        if ps.get("heading_found") != heading:
+            ps["heading_found"] = heading
+            with open(os.path.join(capdir, "manifest.json"), "w") as fh:
+                json.dump(man, fh)
+        out.append(Q)
+        report.append(entry)
+    if not out:
+        raise RuntimeError("no frames in %s" % capdir)
+    return np.vstack(out), report, n_shots, signal_, colour
+
+
+def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
+                patch_precomputed=None):
+    """Triangulate a sweep capture directory. Returns the stats dict (also
+    written to scan.json).
+
+    precomputed: Live.raw from the capture — shots already triangulated
+    during the scan are reused instead of being recomputed."""
+    with open(os.path.join(capdir, "manifest.json")) as fh:
+        man = json.load(fh)
+    if man.get("kind") == "cross":
+        P, registration, n_shots, signal, colour = _cross_points(capdir, man, signal, log,
+                                                                 progress)
+        multi = True                    # two viewing directions: median surface
+    else:
+        P, registration, multi, n_shots, signal, colour = _gather_points(
+            capdir, man, signal, log, progress, precomputed, patch_precomputed)
     if len(P) < 100:
         raise RuntimeError("only %d stripe points found" % len(P))
 
@@ -1017,7 +1153,7 @@ def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
     tab_co, tab_rms = plane_z(P[np.abs(z - zt) < 2.0])
     P[:, 2] -= P[:, 0] * tab_co[0] + P[:, 1] * tab_co[1] + tab_co[2]   # level to the table
     stats = {
-        "n_shots": len(shots), "n_points": int(len(P)), "signal": signal,
+        "n_shots": n_shots, "n_points": int(len(P)), "signal": signal,
         "laser_color": colour,
         "table": {"rms_mm": round(tab_rms, 3),
                   "tilt_x_deg": round(float(np.degrees(np.arctan(tab_co[0]))), 3),

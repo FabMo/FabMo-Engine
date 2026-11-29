@@ -471,10 +471,14 @@ def fill_missing(fabmo, cap_box, capdir, man, speed_ips=None, laser_out=None, la
 
 def missing_text(man):
     """Short description of what is still missing, or ''."""
-    ms = man.get("missing") or []
+    if man.get("kind") == "cross":
+        ms = [m for p in man.get("passes", []) for m in p.get("missing") or []]
+        A = "X/Y"
+    else:
+        ms = man.get("missing") or []
+        A = man["axis"].upper()
     if not ms:
         return ""
-    A = man["axis"].upper()
     total = sum((m["hi"] - m["lo"]) if isinstance(m, dict) else (m[1] - m[0]) for m in ms)
     return "%d stretch%s of the sweep (%.1f in of %s) have no camera frames" % (
         len(ms), "" if len(ms) == 1 else "es", total, A)
@@ -564,6 +568,108 @@ def run_continuous_rows(fabmo, cap, outdir, axis, start, end, speed_ips, laser_o
     if done:
         fabmo.goto(**{"x": origin["x"], "y": origin["y"]})
     return merged
+
+
+def line_position(capdir, man, n=8):
+    """Where the laser line lands relative to the gantry at the reference
+    heading: median (x, y, z) in mm of the stripe points of a few frames of
+    a finished pass, each taken relative to its own camera position."""
+    import sweep
+    shots = man["shots"]
+    some = [dict(s, pose=dict(shots[0]["pose"])) for s in shots[:: max(1, len(shots) // n)][:n]]
+    Ps, _ = triangulate_frames(capdir, some, 1, colour=man.get("laser_color") or "red")
+    P = np.vstack([p for p in Ps if len(p)] or [np.zeros((0, 4))])
+    if len(P) < 100:
+        raise RuntimeError("couldn't find the laser line in the first pass")
+    return np.median(P[:, :3], axis=0)
+
+
+CROSS_MARGIN_IN = 3.0   # room allowed for re-centring the turned pass (pre-check only)
+
+
+def run_cross(fabmo, cap_box, outdir, start, end, speed_ips, laser_out, rows, row_spacing,
+              turn_head, heading=90.0, latency_ms=0.0, progress=None, abort=None, log=print,
+              on_live=None, colour=None, two_pass=False):
+    """Cross scan: `rows` continuous sweeps along Y (rows side by side in X,
+    centred on the current position), then the operator turns the camera
+    head to `heading` (turn_head(heading) must block until that is done),
+    and the same pattern is swept along X (rows side by side in Y) over the
+    same spot. The turned head looks at a different place relative to the
+    gantry, so the second pass is re-centred from where the first pass saw
+    the laser line (line_position) and the head model (sweep.head_turn).
+
+    Each pass is a run_continuous_rows capture (pass_y/, pass_x/) with its
+    own drop-out repair; the manifest written to outdir (kind "cross")
+    lists the passes, and sweep.process_dir registers the second onto the
+    first. The head returns to where it started; it is left TURNED."""
+    import sweep
+    rows = int(rows)
+    row_start = -(rows - 1) / 2.0 * row_spacing
+    if fabmo.status()["state"] != "idle":
+        raise RuntimeError("machine is %s (must be idle)" % fabmo.status()["state"])
+    origin = fabmo.pose()
+    # both passes must fit before anything moves; the second one's exact
+    # centre is only known after the first, so allow CROSS_MARGIN_IN around it
+    half = (rows - 1) / 2.0 * row_spacing
+    a0, a1 = start - RUN_IN - CROSS_MARGIN_IN, end + RUN_IN + CROSS_MARGIN_IN
+    fabmo.check_envelope(
+        [(origin["x"] + dx, origin["y"] + dy) for dx in (-half, half)
+         for dy in (start - RUN_IN, end + RUN_IN)] +
+        [(origin["x"] + dx, origin["y"] + dy) for dx in (a0, a1)
+         for dy in (-half - CROSS_MARGIN_IN, half + CROSS_MARGIN_IN)])
+    os.makedirs(outdir, exist_ok=True)
+    man = {"kind": "cross", "units": "inches", "origin": origin, "axis": "both",
+           "start": start, "end": end, "speed_ips": speed_ips, "rows": rows,
+           "row_spacing": row_spacing, "laser_output": laser_out, "two_pass": bool(two_pass),
+           "created": time.strftime("%Y-%m-%d %H:%M:%S"), "complete": False,
+           "passes": [], "shots": [], "missing": []}
+
+    def save():
+        with open(os.path.join(outdir, "manifest.json"), "w") as fh:
+            json.dump(man, fh)
+
+    def one_pass(name, axis, head_at, k):
+        def pass_progress(i, n):
+            if progress:
+                progress(int((k + i / float(max(n, 1))) * 50), 100)
+        pm = run_continuous_rows(fabmo, cap_box, os.path.join(outdir, name), axis, start, end,
+                                 speed_ips, laser_out, rows, row_spacing, row_start,
+                                 latency_ms, pass_progress, abort, log, on_live=on_live,
+                                 colour=colour, two_pass=two_pass)
+        man["passes"].append({"dir": name, "axis": axis, "heading": float(head_at),
+                              "frames": len(pm["shots"]), "complete": bool(pm["complete"]),
+                              "missing": pm.get("missing") or []})
+        man["laser_color"] = pm.get("laser_color")
+        save()
+        return pm
+    try:
+        log("cross scan, pass 1 of 2: %d rows along Y" % rows)
+        py = one_pass("pass_y", "y", 0.0, 0)
+        if not py["complete"]:
+            return man
+        L = line_position(os.path.join(outdir, "pass_y"), py)
+        M, c = sweep.head_turn(heading)
+        Lt = M @ L + c                               # the line with the head turned
+        shift = (L[:2] - Lt[:2]) / IN_TO_MM          # gantry move that puts it back
+        log("cross scan: laser line %.0f, %.0f mm from the gantry; turned to %+g deg it is at "
+            "%.0f, %.0f -> second pass centred %+.2f, %+.2f in from the start"
+            % (L[0], L[1], heading, Lt[0], Lt[1], shift[0], shift[1]))
+        man["pass_x_shift_in"] = [round(float(v), 4) for v in shift]
+        fabmo.check_envelope(
+            [(origin["x"] + shift[0] + dx, origin["y"] + shift[1] + dy)
+             for dx in (start - RUN_IN, end + RUN_IN) for dy in (-half, half)])
+        turn_head(heading)                           # blocks until the operator is done
+        if abort is not None and abort.is_set():
+            raise _Abort()
+        fabmo.goto(x=origin["x"] + shift[0], y=origin["y"] + shift[1])
+        log("cross scan, pass 2 of 2: %d rows along X, head at %+g deg" % (rows, heading))
+        px = one_pass("pass_x", "x", heading, 1)
+        man["complete"] = bool(px["complete"])
+    finally:
+        save()
+    if man["complete"]:
+        fabmo.goto(x=origin["x"], y=origin["y"])
+    return man
 
 
 class _Abort(Exception):
@@ -800,7 +906,8 @@ def _off_image(off, r0, r1):
 
 def _tri(args):
     """Worker: one frame -> (index, (N, 4) points). A 7th element
-    (off_a path, off_b path, weight) selects the off/on method."""
+    (off_a path, off_b path, weight) selects the off/on method. The third
+    element is the head's turn (3x3, machine frame) or None."""
     import sweep
     i, path, R_cm, dp, band, colour = args[:6]
     off = args[6] if len(args) > 6 else None
@@ -826,7 +933,10 @@ def _tri(args):
                             cal["K"], cal["D"]).reshape(-1, 2)
     r = np.c_[u, np.ones(len(u))]
     X = r * (cal["c"] / (r @ cal["m"]))[:, None]
-    P = (sweep.line_correct(X @ cal["R_mc"], cal) + dp) if R_cm is None else (X @ R_cm.T + dp)
+    P = sweep.line_correct(X @ cal["R_mc"], cal)         # at the reference heading
+    if R_cm is not None:                                 # head turned: M from sweep.head_turn
+        P = P @ R_cm.T
+    P = P + dp
     return i, np.c_[P, pts[:, 2]]
 
 
@@ -866,19 +976,30 @@ def _stripe_band(jobs, pool, n_sample=24, margin=120, min_rows=240, colour="red"
     return (r0, r1)
 
 
-def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour="red"):
-    """-> list of (N, 4) per used frame, list of shot indices used."""
+def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour="red",
+                       head=None):
+    """-> list of (N, 4) per used frame, list of shot indices used.
+    head: function heading_deg -> (M, c) for shots whose pose has a
+    non-zero "b" (hand-turned head, sweep.head_turn)."""
     from multiprocessing import Pool
     p0 = np.array([shots[0]["pose"][a] for a in AXES])
+    turned = {}
     jobs = []
     for i in range(0, len(shots), max(1, every)):
         s = shots[i]
         dp = (np.array([s["pose"][a] for a in AXES]) - p0) * IN_TO_MM
+        b = float(s["pose"].get("b") or 0.0)
+        M = None
+        if head is not None and abs(b) > 0.01:
+            if b not in turned:
+                turned[b] = head(b)
+            M = turned[b][0]
+            dp = dp + turned[b][1]
         off = None
         if s.get("off_a"):
             off = (os.path.join(capdir, s["off_a"]), os.path.join(capdir, s["off_b"]),
                    float(s.get("off_w", 0.0)))
-        jobs.append((i, os.path.join(capdir, s["img_on"]), None, dp, off))
+        jobs.append((i, os.path.join(capdir, s["img_on"]), M, dp, off))
     out = {}
     with Pool(workers) as pool:
         band = _stripe_band(jobs, pool, colour=colour)
@@ -911,6 +1032,10 @@ if __name__ == "__main__":
     ap.add_argument("--row-spacing", type=float, default=3.0, help="inches between rows")
     ap.add_argument("--row-start", type=float, default=0.0,
                     help="first row's offset from the current position, inches")
+    ap.add_argument("--cross", action="store_true",
+                    help="rows along Y, then (after you turn the head) rows along X, "
+                         "both centred on the current position")
+    ap.add_argument("--cross-heading", type=float, default=90.0)
     a = ap.parse_args()
     st = scan_settings.load()
     here = os.path.dirname(os.path.abspath(__file__))
@@ -920,7 +1045,15 @@ if __name__ == "__main__":
     box = [open_raw(), open_raw]
     try:
         two = a.two_pass or bool(st["continuous_two_pass"])
-        if a.rows > 1:
+        if a.cross:
+            def turn(h):
+                input("Turn the camera head to %+g deg, stand clear, then press Enter: " % h)
+                scan_settings.update({"pan_heading_deg": h})
+            man = run_cross(fabmo, box, outdir, a.start, a.end,
+                            a.speed or st["continuous_speed_ips"], int(st["laser_output"]),
+                            a.rows, a.row_spacing, turn, a.cross_heading,
+                            float(st["continuous_latency_ms"]), two_pass=two)
+        elif a.rows > 1:
             man = run_continuous_rows(fabmo, box, outdir, a.axis, a.start, a.end,
                                       a.speed or st["continuous_speed_ips"],
                                       int(st["laser_output"]), a.rows, a.row_spacing,

@@ -132,3 +132,68 @@ def align(ref, mov, iters=40, cell=1.0, max_slope=2.5, sample=40000, log=None):
     t_full = c + t - R @ c
     info["shift_mm"] = [round(float(v), 3) for v in t_full]
     return R, t_full, info
+
+
+def coarse_align(ref, mov, cell=2.0, max_shift=120.0, yaws=None, clip=15.0, min_overlap=0.25):
+    """Rough placement of mov on ref before align(): a turn about vertical
+    (through mov's centroid) and an XY shift, found by sliding mov's height
+    map over ref's and taking the smallest rms height difference (clipped
+    at `clip` mm) over the cells both have; then the median height offset.
+    Needed for passes made with the head turned by hand: the head model
+    is only good to centimetres there, and align() started that far off
+    runs away (cross scan of 2026-11-29: 3 mm -> 14 mm, 21 deg of tilt).
+    -> (R, t, info) with  mov @ R.T + t  on ref; info["rms"] in mm."""
+    yaws = np.arange(-6.0, 6.01, 2.0) if yaws is None else yaws
+    lo = np.minimum(ref[:, :2].min(0), mov[:, :2].min(0)) - max_shift - 10
+    hi = np.maximum(ref[:, :2].max(0), mov[:, :2].max(0)) + max_shift + 10
+    shape = (int((hi[1] - lo[1]) / cell) + 1, int((hi[0] - lo[0]) / cell) + 1)
+
+    def hmap(P):
+        ij = np.floor((P[:, :2] - lo) / cell).astype(int)
+        g = np.full(shape, -np.inf)
+        np.maximum.at(g, (ij[:, 1], ij[:, 0]), P[:, 2])
+        g[~np.isfinite(g)] = np.nan
+        return g
+    ga = hmap(ref)
+    c = mov[:, :2].mean(0)
+    n_mov = None
+
+    def score(gb, dx, dy):
+        d = ga - np.roll(np.roll(gb, dy, 0), dx, 1)
+        f = np.isfinite(d)
+        if f.sum() < min_overlap * n_mov:
+            return 1e9
+        d = d[f]
+        d = d - np.median(d)
+        return float(np.sqrt(np.mean(np.clip(d, -clip, clip) ** 2)))
+
+    def search(yaw_list, shifts, around=(0, 0)):
+        nonlocal n_mov
+        best = None
+        for yaw in yaw_list:
+            a = np.radians(yaw)
+            Rz = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+            Q = mov.copy()
+            Q[:, :2] = (mov[:, :2] - c) @ Rz.T + c
+            gb = hmap(Q)
+            n_mov = int(np.isfinite(gb).sum())
+            for dx in shifts:
+                for dy in shifts:
+                    s = score(gb, around[0] + dx, around[1] + dy)
+                    if best is None or s < best[0]:
+                        best = (s, float(yaw), around[0] + dx, around[1] + dy)
+        return best
+    m = int(max_shift / cell)
+    b = search(yaws, range(-m, m + 1, 4))
+    b = search([b[1] - 1.0, b[1], b[1] + 1.0], range(-4, 5), (b[2], b[3]))
+    s, yaw, dx, dy = b
+    if s >= 1e9:
+        raise RuntimeError("the two passes do not overlap enough to place one on the other")
+    a = np.radians(yaw)
+    R = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1.0]])
+    c3 = np.r_[c, 0.0]
+    t = c3 - R @ c3 + np.array([dx * cell, dy * cell, 0.0])
+    Q = mov @ R.T + t
+    d = ga - hmap(Q)
+    t[2] = float(np.nanmedian(d))
+    return R, t, {"rms": s, "yaw_deg": yaw, "shift_mm": [dx * cell, dy * cell, round(t[2], 3)]}

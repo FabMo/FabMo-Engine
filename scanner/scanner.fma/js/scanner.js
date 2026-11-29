@@ -254,11 +254,14 @@ function sweepParams() {
     if (p.mode === "continuous") {
         p.speed = parseFloat($("sw-speed").value);
         p.two_pass = $("sw-twopass").checked;
+        if ($("sw-cross").checked) { p.cross = true; p.cross_heading = 90; }
     }
     if (isMulti(hs)) {
         p.mode = "stops";                 // multi-heading scans are stop-and-go
         delete p.speed;
         delete p.two_pass;
+        delete p.cross;
+        delete p.cross_heading;
         p.headings = hs;
         p.length = parseFloat($("sw-length").value);
         p.rows = 1;
@@ -296,6 +299,17 @@ function sweepEstimate() {
         var nfr = (p.end - p.start) / 0.04 * p.rows;   // processed lines at the 0.04 in default
         var tproc = nfr * (p.two_pass ? 0.12 : 0.06) + 8;
         var rowtxt = "";
+        if (p.cross) {
+            var half = (p.rows - 1) / 2 * p.row_spacing;
+            $("sw-estimate").textContent = "Cross scan" + (p.two_pass ? " (laser-off pass too)" : "") +
+                ": " + p.rows + " row" + (p.rows > 1 ? "s" : "") + " along Y from " + sg(p.start) +
+                " to " + sg(p.end) + " in (rows at X " + sg(-half) + " … " + sg(half) +
+                "), centred on the current position. Then a prompt to turn the camera head to +90° " +
+                "(clockwise from above), and the same rows along X. ~" + Math.round(2 * tmove) +
+                " s of motion + ~" + Math.round(2 * tproc) + " s processing, plus your turn of " +
+                "the head. Axis and First row at are not used.";
+            return p;
+        }
         if (p.rows > 1) {
             var lastRow = p.row_start + (p.rows - 1) * p.row_spacing;
             rowtxt = " " + p.rows + " rows at " + OA + " " + sg(p.row_start) + " … " +
@@ -376,7 +390,7 @@ function sweepEstimate() {
         ". Head returns to its start; laser is switched off at the end.";
     return p;
 }
-["sw-axis", "sw-start", "sw-end", "sw-step", "sw-rows", "sw-rowsp", "sw-row0",
+["sw-axis", "sw-start", "sw-end", "sw-step", "sw-cross", "sw-rows", "sw-rowsp", "sw-row0",
     "sw-headings", "sw-length", "sw-mode", "sw-speed", "sw-twopass"].forEach(function (id) {
     $(id).oninput = sweepEstimate;
     $(id).onchange = sweepEstimate;

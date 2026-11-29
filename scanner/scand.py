@@ -304,8 +304,18 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
     two_pass = bool(body["two_pass"] if "two_pass" in body else s["continuous_two_pass"])
     if rows > 1 and row_spacing <= 0:
         raise RuntimeError("more than one row needs a row spacing")
-    set_state(phase="continuous sweep %s at %.2f in/s%s%s"
-              % (axis.upper(), speed, " (two passes)" if two_pass else "",
+    cross = bool(body.get("cross"))
+    cross_heading = float(body.get("cross_heading") or 90.0)
+    if cross:
+        if s["use_pan"]:
+            raise RuntimeError("cross scans are for the hand-turned head")
+        idx = float(s["pan_index_deg"])
+        if abs(cross_heading / idx - round(cross_heading / idx)) > 1e-6:
+            raise RuntimeError("the head indexes in %g° steps" % idx)
+    set_state(phase="%s %s at %.2f in/s%s%s"
+              % ("cross scan" if cross else "continuous sweep",
+                 "Y then X" if cross else axis.upper(), speed,
+                 " (two passes)" if two_pass else "",
                  ", %d rows" % rows if rows > 1 else ""),
               progress={"done": 0, "total": 100})
     with _cap_lock:              # raw-JPEG capture needs its own handle
@@ -319,7 +329,12 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
         try:
             def on_live(live):
                 LIVE.update(session=session, live=live)
-            if rows > 1 or row_start:
+            if cross:
+                man = continuous.run_cross(
+                    fabmo, box, outdir, start, end, speed, int(s["laser_output"]), rows,
+                    row_spacing, turn_head, cross_heading, float(s["continuous_latency_ms"]),
+                    progress_cb, ABORT, on_live=on_live, two_pass=two_pass)
+            elif rows > 1 or row_start:
                 man = continuous.run_continuous_rows(
                     fabmo, box, outdir, axis, start, end, speed, int(s["laser_output"]),
                     rows, row_spacing, row_start, float(s["continuous_latency_ms"]),
@@ -347,8 +362,16 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
     if man.get("rescans"):
         note += "; camera dropped out, %d stretch%s swept again" % (
             len(man["rescans"]), "" if len(man["rescans"]) == 1 else "es")
-    if man.get("missing"):
-        note += ". WARNING: %s — use Fill gaps" % continuous.missing_text(man)
+    if continuous.missing_text(man):
+        note += ". WARNING: %s%s" % (continuous.missing_text(man),
+                                     "" if cross else " — use Fill gaps")
+    for r in stats.get("registration") or []:
+        if r.get("aligned") is False:
+            note += ". WARNING: the X pass could not be aligned to the Y pass (%s)" % r["error"]
+        elif r.get("aligned"):
+            note += "; passes aligned to %.2f mm" % r["rms_after"]
+            if "asked_b" in r:
+                note += " (the head was at %+g°, not %+g°)" % (r["b"], r["asked_b"])
     result = {"session": session, "stats": stats,
               "message": "continuous sweep %s: %d points%s%s" % (
                   session, stats["n_points"],
@@ -397,6 +420,8 @@ def job_fillgaps(body):
         raise RuntimeError("no processed scan %r" % session)
     with open(os.path.join(capdir, "manifest.json")) as fh:
         man = json.load(fh)
+    if man.get("kind") == "cross":
+        raise RuntimeError("Fill gaps does not work on cross scans yet")
     if man.get("kind") == "continuous":
         import continuous
         if continuous.update_missing(man):
