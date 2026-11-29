@@ -298,8 +298,9 @@ function sweepEstimate() {
         var A = p.axis.toUpperCase(), sg = function (v) { return (v >= 0 ? "+" : "") + v; };
         var OA = p.axis === "y" ? "X" : "Y";
         var tmove = (((p.end - p.start + 0.6) / p.speed + 3) * (p.two_pass ? 2 : 1) + 4) * p.rows;
-        var lstep = p.detail === "fine" ? 0.01 : 0.04;  // processed lines: 0.04 in default
-        var nfr = (p.end - p.start) / lstep * p.rows;
+        var lstep = p.detail === "standard" ? 0.04 : 0.01;  // processed lines: 0.04 in default
+        var nfr = (p.end - p.start) / lstep * p.rows *
+            (p.detail === "best" ? Math.max(1, 0.01 * 62 / p.speed) : 1);  // every frame is read
         var tproc = nfr * (p.two_pass ? 0.12 : 0.06) + 8;
         var rowtxt = "";
         if (p.cross) {
@@ -446,7 +447,7 @@ function sessionMeta(s) {
     var st = s.stats;
     if (st) {
         bits.push(Math.round(st.n_points / 1000) + "k pts");
-        if (st.detail === "fine") { bits.push("fine"); }
+        if (st.detail && st.detail !== "standard") { bits.push(st.detail); }
         if (st.top) { bits.push("top " + fmt(st.top.height_mm, 2) + " mm"); }
     } else if (s.kind === "sweep") {
         bits.push(s.complete === false ? "incomplete" : "not processed");
@@ -477,12 +478,16 @@ function renderSessions() {
             (s.kind === "sweep" || s.stats ?
                 '<button class="small" data-act="process">Re-process</button>' : "") +
             ((s.kind === "continuous" || s.kind === "cross") && s.stats ?
-                '<button class="small" data-act="process" data-detail="' +
-                (s.stats.detail === "fine" ? "standard" : "fine") + '" title="' +
-                (s.stats.detail === "fine" ?
-                    "Process again at standard detail: a line about every millimetre, 1 mm surface. Smaller and quicker." :
-                    "Process again at fine detail from the same frames: a line every 0.25 mm and a 0.25 mm surface. Keeps small holes and edges; about four times the time and much larger files.") +
-                '">' + (s.stats.detail === "fine" ? "Make standard" : "Make fine") + '</button>' : "") +
+                '<select class="small" data-act="detail" title="Process this scan again from its ' +
+                'stored frames at another detail. Standard: a line about every millimetre, 1 mm ' +
+                'surface. Fine: a line every 0.25 mm, 0.25 mm surface. Best: as Fine, with the ' +
+                'frames in between averaged in and the surface smoothed (edges kept). No machine ' +
+                'motion; Fine and Best take several minutes and make large files.">' +
+                ["standard", "fine", "best"].map(function (dv) {
+                    return '<option value="' + dv + '"' +
+                        ((s.stats.detail || "standard") === dv ? " selected" : "") + '>' +
+                        dv.charAt(0).toUpperCase() + dv.slice(1) + '</option>';
+                }).join("") + '</select>' : "") +
             (s.stats && s.stats.texture && !s.stats.texture.error ?
                 '<a href="' + BASE + "/export/obj?session=" + encodeURIComponent(s.session) +
                 '" download title="Textured mesh (mm): model.obj, model.mtl and texture.jpg in one zip">OBJ</a>' +
@@ -502,8 +507,18 @@ function renderSessions() {
             "</div>";
         row.querySelector(".nm").textContent = s.session;
         row.querySelector(".meta").textContent = sessionMeta(s);
+        var dsel = row.querySelector('select[data-act="detail"]');
+        if (dsel) {
+            dsel.onclick = function (e) { e.stopPropagation(); };
+            dsel.onchange = function (e) {
+                e.stopPropagation();
+                startOp("/process", { session: s.session, detail: dsel.value },
+                    "Re-processing " + s.session + " at " + dsel.value + " detail");
+            };
+        }
         row.onclick = function (e) {
-            if (e.target.tagName === "A") { return; }
+            if (e.target.tagName === "A" || e.target.tagName === "SELECT" ||
+                e.target.tagName === "OPTION") { return; }
             if (e.target.dataset && e.target.dataset.act === "process") {
                 e.stopPropagation();
                 var pb = { session: s.session };

@@ -32,6 +32,7 @@ on all cores.
 import json
 import os
 import threading
+import warnings
 import time
 
 import cv2
@@ -585,6 +586,62 @@ def fill_missing(fabmo, cap_box, capdir, man, speed_ips=None, laser_out=None, la
     return done
 
 
+def repeat_sweeps(fabmo, cap_box, capdir, man, repeats, speed_ips=None, laser_out=None,
+                  latency_ms=None, progress=None, abort=None, log=print, on_live=None):
+    """Sweep a finished continuous scan (single sweep or rows) again, in the
+    same direction, until every row has been swept `repeats` times, and add
+    the frames to the scan (repeat_<k>/ folders, manifest "repeats"). The
+    extra frames only pay off with frame averaging ("best" detail): each
+    processed line then averages the frames of all the sweeps near it.
+    The head ends where it was. -> the manifest"""
+    ax = man["axis"]
+    speed_ips = speed_ips or man["speed_ips"]
+    laser_out = man["laser_output"] if laser_out is None else laser_out
+    latency_ms = man.get("latency_ms", 0.0) if latency_ms is None else latency_ms
+    have = int(man.get("repeats", 1) or 1)
+    rows = _row_items(man)
+    home = fabmo.pose()
+    todo = [(k, r, o, sub) for k in range(have + 1, int(repeats) + 1) for r, o, sub in rows]
+    for n, (k, r, o, sub) in enumerate(todo):
+        if abort is not None and abort.is_set():
+            raise _Abort()
+        cur = fabmo.pose()
+        if abs(cur["z"] - o["z"]) > 0.001:
+            fabmo.goto(z=o["z"])
+        if abs(cur["x"] - o["x"]) > 0.001 or abs(cur["y"] - o["y"]) > 0.001:
+            fabmo.goto(x=o["x"], y=o["y"])
+        name = os.path.join(sub, "repeat_%d" % k)
+
+        def sub_progress(i, m, n=n):
+            if progress:
+                progress(int((n + i / float(max(m, 1))) * 100 / len(todo)), 100)
+        log("continuous: sweep %d of %d%s" % (k, repeats, "" if r is None else ", row %d" % r))
+        sm = run_continuous(fabmo, cap_box[0], os.path.join(capdir, name), ax, man["start"],
+                            man["end"], speed_ips, laser_out, latency_ms, sub_progress, abort,
+                            log, on_live=on_live, colour=man.get("laser_color"),
+                            two_pass=bool(man.get("two_pass")))
+        if not sm["complete"]:
+            break
+        if sm["missing"] and cap_box[1] is not None:
+            reopen_camera(cap_box, abort=abort, log=log)   # a drop-out: the first sweep covers it
+        for s in sm["shots"]:
+            if r is not None:
+                s["row"] = r
+            for key in ("img_on", "off_a", "off_b"):
+                if s.get(key):
+                    s[key] = name + "/" + s[key]
+        man["shots"] += sm["shots"]
+        if r is None or r == rows[-1][0]:
+            man["repeats"] = k
+    man["shots"].sort(key=lambda s: (s.get("row") or 0, s["pose"][ax]))
+    with open(os.path.join(capdir, "manifest.json"), "w") as fh:
+        json.dump(man, fh)
+    cur = fabmo.pose()
+    if abs(cur["x"] - home["x"]) > 0.001 or abs(cur["y"] - home["y"]) > 0.001:
+        fabmo.goto(x=home["x"], y=home["y"])
+    return man
+
+
 def missing_text(man):
     """Short description of what is still missing, or ''."""
     if man.get("kind") == "cross":
@@ -1028,22 +1085,31 @@ def _tri(args):
     i, path, R_cm, dp, band, colour = args[:6]
     off = args[6] if len(args) > 6 else None
     pix = len(args) > 7 and args[7]         # also return each point's image row, column
+    group = args[8] if len(args) > 8 else None      # neighbouring frames to average in
     if "cal" not in _CAL:
         _CAL["cal"] = sweep.load_cal()
         cv2.setNumThreads(1)          # one process per core instead of oversubscribing
     cal = _CAL["cal"]
-    img = cv2.imread(path)
-    if img is None:
+
+    def stripe_of(path, off):
+        img = cv2.imread(path)
+        if img is None:
+            return None
+        r0, r1 = band if band else (0, img.shape[0])
+        ref = _off_image(off, r0, r1) if off else None
+        if ref is not None:
+            pts = sweep._stripe_points(ref, np.ascontiguousarray(img[r0:r1]),
+                                       stripe.default_signal(colour), colour)
+        else:
+            pts = stripe.extract_on_only(np.ascontiguousarray(img[r0:r1]), colour=colour)
+        if len(pts):
+            pts[:, 0] += r0                   # back to full-image rows
+        return pts
+    pts = stripe_of(path, off)
+    if pts is None:
         return i, np.zeros((0, 6 if pix else 4))
-    r0, r1 = band if band else (0, img.shape[0])
-    ref = _off_image(off, r0, r1) if off else None
-    if ref is not None:
-        pts = sweep._stripe_points(ref, np.ascontiguousarray(img[r0:r1]),
-                                   stripe.default_signal(colour), colour)
-    else:
-        pts = stripe.extract_on_only(np.ascontiguousarray(img[r0:r1]), colour=colour)
-    if len(pts):
-        pts[:, 0] += r0                       # back to full-image rows
+    if group:
+        pts = average_stripes(pts, [stripe_of(p, o) for p, o in group])
     if len(pts) == 0:
         return i, np.zeros((0, 6 if pix else 4))
     u = cv2.undistortPoints(pts[:, [1, 0]].reshape(-1, 1, 2).astype(np.float64),
@@ -1057,6 +1123,50 @@ def _tri(args):
     if pix:
         return i, np.c_[P, pts[:, 2], pts[:, 0], pts[:, 1]]
     return i, np.c_[P, pts[:, 2]]
+
+
+AVG_AGREE_PX = 1.5     # frames whose line is this close to the centre frame's are averaged
+
+
+def average_stripes(centre, others):
+    """The line of one frame averaged with its neighbours' (frames between
+    this processed line and the next, otherwise unused), column by column.
+    A neighbour counts where its line is within AVG_AGREE_PX of the centre
+    frame's: on flat or gently sloping surface that is all of them and the
+    noise drops; across a step or on a steep wall they disagree and the
+    centre frame's own value stands, so nothing is lost or smeared. Columns
+    the centre frame missed are filled from the neighbours' median when at
+    least half of them have the line there. -> [row, col, signal]"""
+    others = [o for o in others if o is not None and len(o)]
+    if not others:
+        return centre
+    W = int(max([centre[:, 1].max() if len(centre) else 0] +
+                [o[:, 1].max() for o in others])) + 1
+    n = len(others)
+    R = np.full((n, W), np.nan, np.float32)
+    S = np.full((n, W), np.nan, np.float32)
+    for k, o in enumerate(others):
+        c = o[:, 1].astype(int)
+        R[k, c] = o[:, 0]
+        S[k, c] = o[:, 2]
+    rc = np.full(W, np.nan, np.float32)
+    sc = np.full(W, np.nan, np.float32)
+    if len(centre):
+        cc = centre[:, 1].astype(int)
+        rc[cc] = centre[:, 0]
+        sc[cc] = centre[:, 2]
+    with np.errstate(invalid="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        med = np.nanmedian(R, axis=0)
+        have = np.isfinite(R).sum(0)
+        ref = np.where(np.isfinite(rc), rc, np.where(have * 2 >= n, med, np.nan))
+        ok = np.abs(R - ref[None, :]) <= AVG_AGREE_PX
+        cnt = ok.sum(0) + np.isfinite(rc)
+        row = (np.where(ok, R, 0).sum(0) + np.nan_to_num(rc)) / np.maximum(cnt, 1)
+        sig = (np.where(ok, S, 0).sum(0) + np.nan_to_num(sc)) / np.maximum(cnt, 1)
+    keep = np.isfinite(ref) & (cnt > 0)
+    cols = np.nonzero(keep)[0]
+    return np.c_[row[cols], cols, sig[cols]].astype(np.float64)
 
 
 def _band_rows(args):
@@ -1096,8 +1206,10 @@ def _stripe_band(jobs, pool, n_sample=24, margin=120, min_rows=240, colour="red"
 
 
 def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour="red",
-                       head=None, pix=False):
+                       head=None, pix=False, average=False):
     """-> list of (N, 4) per used frame, list of shot indices used.
+    average: the frames between the used ones are not skipped but averaged
+    into the nearest used frame's line (average_stripes).
     pix: (N, 6) instead, with each point's image row (sub-pixel) and column
     appended (texture.py samples the photo pass at the same pixels).
     head: function heading_deg -> (M, c) for shots whose pose has a
@@ -1106,6 +1218,13 @@ def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour=
     p0 = np.array([shots[0]["pose"][a] for a in AXES])
     turned = {}
     jobs = []
+    d01 = [abs(shots[1]["pose"][a] - shots[0]["pose"][a]) for a in ("x", "y")] \
+        if len(shots) > 1 else [0.01]
+    step_guess = max(max(d01), 1e-4)                 # frame spacing along the sweep, inches
+    if len(shots) > 20:
+        ka = "x" if d01[0] > d01[1] else "y"
+        step_guess = float(np.median(np.abs(np.diff([s["pose"][ka] for s in shots[:400]])))) \
+            or step_guess
     for i in range(0, len(shots), max(1, every)):
         s = shots[i]
         dp = (np.array([s["pose"][a] for a in AXES]) - p0) * IN_TO_MM
@@ -1120,12 +1239,30 @@ def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour=
         if s.get("off_a"):
             off = (os.path.join(capdir, s["off_a"]), os.path.join(capdir, s["off_b"]),
                    float(s.get("off_w", 0.0)))
-        jobs.append((i, os.path.join(capdir, s["img_on"]), M, dp, off))
+        group = []
+        if average and every > 1:
+            ax_ = None
+            for a in ("x", "y"):                     # the sweep axis: the one that changes
+                if i + 1 < len(shots) and abs(shots[i + 1]["pose"][a] - s["pose"][a]) > 1e-6:
+                    ax_ = a
+            h0, h1 = (every - 1) // 2, every // 2    # frames before / after the used one
+            for j in range(max(0, i - h0), min(len(shots), i + h1 + 1)):
+                t = shots[j]
+                if j == i or t.get("row") != s.get("row") or ax_ is None:
+                    continue
+                if abs(t["pose"][ax_] - s["pose"][ax_]) > 0.75 * every * step_guess:
+                    continue                         # not a neighbour in position (rescan seams)
+                o = None
+                if t.get("off_a"):
+                    o = (os.path.join(capdir, t["off_a"]), os.path.join(capdir, t["off_b"]),
+                         float(t.get("off_w", 0.0)))
+                group.append((os.path.join(capdir, t["img_on"]), o))
+        jobs.append((i, os.path.join(capdir, s["img_on"]), M, dp, off, group))
     out = {}
     with Pool(workers) as pool:
         band = _stripe_band(jobs, pool, colour=colour)
         BAND[0] = band
-        jobs = [j[:4] + (band, colour, j[4], pix) for j in jobs]
+        jobs = [j[:4] + (band, colour, j[4], pix, j[5]) for j in jobs]
         for n, (i, P) in enumerate(pool.imap_unordered(_tri, jobs, chunksize=4)):
             out[i] = P
             if progress:
@@ -1153,6 +1290,9 @@ if __name__ == "__main__":
     ap.add_argument("--row-spacing", type=float, default=3.0, help="inches between rows")
     ap.add_argument("--row-start", type=float, default=0.0,
                     help="first row's offset from the current position, inches")
+    ap.add_argument("--repeats", type=int, default=1,
+                    help="sweep each row this many times (frames averaged at best detail)")
+    ap.add_argument("--detail", choices=["standard", "fine", "best"])
     ap.add_argument("--cross", action="store_true",
                     help="rows along Y, then (after you turn the head) rows along X, "
                          "both centred on the current position")
@@ -1187,6 +1327,8 @@ if __name__ == "__main__":
                                  two_pass=two)
             if man["complete"]:
                 fill_missing(fabmo, box, outdir, man)
+        if man["complete"] and a.repeats > 1 and not a.cross:
+            repeat_sweeps(fabmo, box, outdir, man, a.repeats)
     finally:
         box[0].release()
     if not man["complete"]:
@@ -1197,5 +1339,5 @@ if __name__ == "__main__":
     with open(os.path.join(outdir, "manifest.json"), "w") as fh:
         json.dump(man, fh)
     t = time.time()
-    sweep.process_dir(outdir)
+    sweep.process_dir(outdir, detail=a.detail)
     print("processed in %.0f s" % (time.time() - t))

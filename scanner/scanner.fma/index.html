@@ -157,10 +157,11 @@
             </select></span>
           <span class="param cont-only" style="display:none"><label>Speed (in/s)</label><input type="number" step="0.05" min="0.05" max="2" id="sw-speed" value="0.2"></span>
           <span class="param cont-only" style="display:none" title="Makes the sweep twice: first with the laser off, then with it on. Each laser-on frame is compared with the laser-off frame taken at the same place, as in stop-and-go. Better against room light and coloured surfaces; twice the motion time."><label>Laser-off pass</label><input type="checkbox" id="sw-twopass"></span>
-          <span class="param cont-only" style="display:none" title="How much of the scan is kept. Standard: a laser line about every millimetre and a 1 mm surface. Fine: a line every 0.25 mm and a 0.25 mm surface, from the same camera frames: small holes and edges survive, at about four times the processing time and much larger files. Any continuous scan can be switched later from the scan list."><label>Detail</label>
+          <span class="param cont-only" style="display:none" title="How much of the scan is kept. Standard: a laser line about every millimetre and a 1 mm surface. Fine: a line every 0.25 mm and a 0.25 mm surface, from the same camera frames: small holes and edges survive, at about four times the processing time and much larger files. Best: as Fine, and the camera frames between the lines are averaged in instead of skipped (less noise, more so at slow speeds) and the surface is smoothed with edges kept; about twice the processing time of Fine. Any continuous scan can be switched later from the scan list."><label>Detail</label>
             <select id="sw-detail" style="width:110px">
               <option value="standard">Standard</option>
               <option value="fine">Fine</option>
+              <option value="best">Best</option>
             </select></span>
           <span class="param cont-only" style="display:none" title="Scans the part from two directions: the rows are swept along Y, then you are asked to turn the camera head a quarter turn (+90°, clockwise seen from above) and the same rows are swept along X. Both sets are centred on the current position and merged. Needs room to move about 8 in each way."><label>Cross scan (Y, then X)</label><input type="checkbox" id="sw-cross"></span>
           <span class="param single-only"><label>Axis</label>

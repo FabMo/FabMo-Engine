@@ -59,6 +59,14 @@ DETAIL = {
     "standard": {"line_step_in": None, "cell_mm": SURFACE_CELL_MM, "agg": None,
                  "max_gap_mm": 4.0},
     "fine": {"line_step_in": 0.01, "cell_mm": 0.25, "agg": "median", "max_gap_mm": 0.75},
+    # fine, and the frames between the lines are averaged into them instead
+    # of being skipped (continuous.average_stripes): lower noise the slower
+    # the sweep and the more repeat sweeps, for more processing time. The
+    # surface (not the points) is also smoothed, edges kept (smooth_surface).
+    # Circuit board at 0.2 in/s, table line-to-line noise: fine 0.135 mm,
+    # averaged 0.085, averaged + smoothed surface 0.026 (2026-11-29).
+    "best": {"line_step_in": 0.01, "cell_mm": 0.25, "agg": "median", "max_gap_mm": 0.75,
+             "average": True, "smooth": True},
 }
 
 
@@ -857,6 +865,37 @@ def height_grid(P, cell, sweep_axis="y", max_gap_mm=4.0, agg="max"):
     return grid, lo
 
 
+def smooth_surface(grid, cell, sigma_mm=0.4, sigma_z=0.12, iters=2):
+    """Edge-preserving smoothing of a height grid (bilateral filter that
+    skips empty cells): each cell becomes the mean of its neighbours within
+    ~2 sigma_mm, weighted by distance and by how close their height is to
+    its own (sigma_z, mm). Ripples of a few hundredths of a millimetre are
+    flattened; a step much taller than sigma_z is left standing because the
+    cells across it get no weight. Empty cells stay empty. Cosmetic: it
+    changes the surface (viewer, STL), not the measured points."""
+    r = max(1, int(np.ceil(2.0 * sigma_mm / cell)))
+    g = grid.astype(np.float32).copy()
+    H, W = g.shape
+    for _ in range(iters):
+        pad = np.pad(g, r, constant_values=np.nan)
+        num = np.zeros_like(g)
+        den = np.zeros_like(g)
+        for dy in range(-r, r + 1):
+            for dx in range(-r, r + 1):
+                w_s = np.exp(-(dx * dx + dy * dy) * cell * cell / (2 * sigma_mm ** 2))
+                if w_s < 0.02:
+                    continue
+                nb = pad[r + dy:r + dy + H, r + dx:r + dx + W]
+                with np.errstate(invalid="ignore"):
+                    w = w_s * np.exp(-((nb - g) ** 2) / (2 * sigma_z ** 2))
+                ok = np.isfinite(w)
+                num[ok] += (w * nb)[ok]
+                den[ok] += w[ok]
+        out = np.where(den > 0, num / np.maximum(den, 1e-9), np.nan)
+        g = np.where(np.isfinite(g), out, np.nan).astype(np.float32)
+    return g
+
+
 def register_headings(P, hsid, shots, heading_of_shot, log=print):
     """Align every heading's points to the reference heading (B closest to
     0, whose pose is mount.json's) by surface registration; returns the
@@ -943,11 +982,14 @@ def _gather_points(capdir, man, signal=None, log=print, progress=None, precomput
         sp = np.array([s["pose"][man["axis"]] for s in shots])
         frame_step = float(np.median(np.abs(np.diff(sp)))) if len(sp) > 1 else 0.01
         want = float(man.get("line_step_in", 0.02))
-        every = max(1, int(round(want / max(frame_step, 1e-6))))
+        # never coarser than asked: with rounding, three merged sweeps came
+        # out at 0.2515 mm lines on a 0.25 mm grid (empty rows of cells)
+        every = max(1, int(want / max(frame_step, 1e-6) + 0.2))
         import texture
         Ps, used = continuous.triangulate_frames(capdir, shots, every, progress,
                                                  colour=colour, head=head_turn,
-                                                 pix=texture.has_texture(capdir))
+                                                 pix=texture.has_texture(capdir),
+                                                 average=bool(man.get("_average")))
         allP = Ps
         shot_ids = [np.full(len(P_), i) for P_, i in zip(Ps, used)]
         man["step"] = frame_step * every          # for the neighbour-support filter
@@ -1125,6 +1167,7 @@ def _cross_points(capdir, man, signal=None, log=print, progress=None):
         with open(os.path.join(pdir, "manifest.json")) as fh:
             pm = json.load(fh)
         pm["line_step_in"] = man.get("line_step_in", pm.get("line_step_in", 0.04))
+        pm["_average"] = bool(man.get("_average"))
         for s in pm["shots"]:
             s["pose"]["b"] = float(heading)
         if not pm["shots"]:
@@ -1226,6 +1269,7 @@ def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
     if dcfg["line_step_in"]:                 # in memory only: the manifest keeps its own
         man = dict(man, line_step_in=min(float(man.get("line_step_in") or 1.0),
                                          dcfg["line_step_in"]))
+    man = dict(man, _average=bool(dcfg.get("average")))
     if man.get("kind") == "cross":
         P, registration, n_shots, signal, colour = _cross_points(capdir, man, signal, log,
                                                                  progress)
@@ -1305,6 +1349,8 @@ def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
     grid, lo = height_grid(P, dcfg["cell_mm"], "both" if multi else man.get("axis", "y"),
                            max_gap_mm=dcfg["max_gap_mm"],
                            agg=dcfg["agg"] or ("median" if multi else "max"))
+    if dcfg.get("smooth"):
+        grid = smooth_surface(grid, dcfg["cell_mm"])
     stats["detail"] = detail
     grid.astype("<f4").tofile(os.path.join(capdir, "surface.bin"))
     stats["surface"] = {"cell_mm": dcfg["cell_mm"], "origin_mm": lo.tolist(),

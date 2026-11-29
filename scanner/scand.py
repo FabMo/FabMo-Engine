@@ -349,6 +349,12 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
                               progress={"done": 0, "total": 100})
                     continuous.fill_missing(fabmo, box, outdir, man, progress=progress_cb,
                                             abort=ABORT, on_live=on_live)
+            repeats = int(body.get("repeats") or 1)
+            if man["complete"] and repeats > 1 and not cross:
+                set_state(phase="sweeping again (%d sweeps in all)" % repeats,
+                          progress={"done": 0, "total": 100})
+                continuous.repeat_sweeps(fabmo, box, outdir, man, repeats, progress=progress_cb,
+                                         abort=ABORT, on_live=on_live)
         finally:
             box[0].release()
     if not man["complete"]:
