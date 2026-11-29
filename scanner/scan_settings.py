@@ -63,6 +63,11 @@ DEFAULTS = {
     # laser-off photo pass for the texture (texture.py): long enough to see the
     # part by room light, short enough not to smear at the sweep speed
     "camera_exposure_texture": 300,
+    # shop light is warm and dim: at gain 0 / 5000 K the photo pass came out
+    # at 36/255 and orange. 20 / 2800 K gave a neutral white with no clipping
+    # (PRS, 2026-11-29); other lighting will want other values.
+    "camera_gain_texture": 20,
+    "camera_wb_texture": 2800,
     "texture_speed_ips": 0.3,       # head speed of the photo pass
     "texture_texel_mm": 0.15,       # size of one texture pixel on the part
     "texture_mesh_cell_mm": 0.5,    # grid of the textured mesh (OBJ)

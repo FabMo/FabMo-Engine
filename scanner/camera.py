@@ -95,6 +95,19 @@ def apply_exposure(dev, cap=None):
     for v in (val + 1, val):
         subprocess.run(["v4l2-ctl", "-d", dev, "--set-ctrl",
                         "exposure_time_absolute=%d" % v], capture_output=True)
+    # gain and white balance go with the kind of picture: none / 5000 K for
+    # laser and calibration frames (what the calibrations were made with),
+    # the texture pass has its own (camera_gain_texture, camera_wb_texture)
+    try:
+        import scan_settings
+        st = scan_settings.load()
+        kind = EXPOSURE_KIND[0]
+        gain = int(st.get("camera_gain_%s" % kind) or 0)
+        wb = int(st.get("camera_wb_%s" % kind) or 5000)
+    except Exception:
+        gain, wb = 0, 5000
+    subprocess.run(["v4l2-ctl", "-d", dev, "--set-ctrl",
+                    "gain=%d,white_balance_temperature=%d" % (gain, wb)], capture_output=True)
 
 
 def lock_controls(dev):

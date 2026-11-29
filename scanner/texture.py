@@ -27,6 +27,7 @@ points). The part and the work zero must not have moved since the scan.
 
 import json
 import os
+import shutil
 import sys
 import time
 
@@ -80,6 +81,7 @@ def capture(fabmo, cap_box, capdir, progress=None, abort=None, log=print, settin
             name = "row%d" % (r or 0)
             res = None
             for attempt in range(3):                 # a drop-out: reopen and sweep it again
+                shutil.rmtree(os.path.join(tdir, name), ignore_errors=True)   # no stale frames
 
                 def row_progress(i, k, n=n):
                     if progress:
