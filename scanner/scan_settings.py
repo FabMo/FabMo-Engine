@@ -46,7 +46,11 @@ DEFAULTS = {
     "table_ref_z_in": 5.21988,
 
     # --- continuous (laser-on, constant feed) sweeps ---
-    "continuous_speed_ips": 0.3,     # head speed during the sweep
+    # head speed during the sweep. Not 0.3 on the PRS: a height ripple that
+    # repeats every 2.71 mm of Y travel then passes at 2.8 Hz, where the head
+    # resonates, and grows from 0.03 to 0.29 mm (speed test 2026-11-29: ripple
+    # 0.05 / 0.05 / 0.06 / 0.07 / 0.22 mm rms at 0.05 / 0.1 / 0.15 / 0.2 / 0.3).
+    "continuous_speed_ips": 0.2,
     "continuous_line_step_in": 0.04,  # process a frame every this many inches (~1 mm)
     "continuous_latency_ms": 0.0,     # frame-time vs position-report offset (calibrate)
     # laser-off pass before the laser-on one; frames are paired by position
@@ -68,7 +72,7 @@ DEFAULTS = {
     # (PRS, 2026-11-29); other lighting will want other values.
     "camera_gain_texture": 20,
     "camera_wb_texture": 2800,
-    "texture_speed_ips": 0.3,       # head speed of the photo pass
+    "texture_speed_ips": 0.2,       # head speed of the photo pass (see continuous_speed_ips)
     "texture_texel_mm": 0.15,       # size of one texture pixel on the part
     "texture_mesh_cell_mm": 0.5,    # grid of the textured mesh (OBJ)
     "camera_exposure_calib": 300,   # chessboard and reference photos
