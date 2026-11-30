@@ -726,6 +726,30 @@ def triangulate_shot(off, on, cal, dpose_mm, signal=None, R_cm=None, colour=None
     return np.c_[P, pts[:, 2]]
 
 
+THIN_ABOVE_MM = 1.5        # height_grid: a cell's top points count over its median from here
+RESCUE_CELL_MM = 0.5
+RESCUE_ABOVE_MM = 1.5
+
+
+def rescue_from_neighbours(P, keep, cell=RESCUE_CELL_MM, above=RESCUE_ABOVE_MM):
+    """Points of an overlap that the nearest-row rule drops (keep False) but
+    that add something: there is no kept point in their cell or the eight
+    around it, or they are more than `above` mm higher than the highest kept
+    point there. -> boolean mask over P"""
+    lo = np.floor(P[:, :2].min(0) / cell)
+    ij = (np.floor(P[:, :2] / cell) - lo).astype(np.int64)
+    W, H = int(ij[:, 0].max()) + 1, int(ij[:, 1].max()) + 1
+    top = np.full((H, W), -np.inf, np.float32)
+    np.maximum.at(top, (ij[keep, 1], ij[keep, 0]), P[keep, 2])
+    pad = np.pad(top, 1, constant_values=-np.inf)
+    nb = np.full_like(top, -np.inf)
+    for dy in (0, 1, 2):
+        for dx in (0, 1, 2):
+            np.maximum(nb, pad[dy:dy + H, dx:dx + W], out=nb)
+    ref = nb[ij[:, 1], ij[:, 0]]                    # highest kept point around each point
+    return (~keep) & (P[:, 2] > ref + above)        # -inf where nothing is kept: always true
+
+
 def row_tilt(P, prow, other, centres, cell=2.0, min_cells=500):
     """Height error per mm along the laser line, from where neighbouring
     rows overlap: for the cells (cell mm) two adjacent rows both cover,
@@ -848,7 +872,16 @@ def height_grid(P, cell, sweep_axis="y", max_gap_mm=4.0, agg="max"):
         k, z = key[order], P[order, 2]
         starts = np.r_[0, np.nonzero(np.diff(k))[0] + 1]
         counts = np.diff(np.r_[starts, len(k)])
-        grid.ravel()[k[starts]] = z[starts + counts // 2]
+        val = z[starts + counts // 2]
+        # A thin upright thing (a header pin) puts a few points high above
+        # the many of the surface around it in the same cell; the median
+        # would hide it. Seen from above the top is what is there: where the
+        # two highest points agree and stand clear of the median, use them.
+        top = z[starts + counts - 1]
+        second = z[starts + np.maximum(counts - 2, 0)]
+        tall = (counts >= 3) & (top - val > THIN_ABOVE_MM) & (top - second < 0.75)
+        val = np.where(tall, 0.5 * (top + second), val)
+        grid.ravel()[k[starts]] = val
     else:
         order = np.argsort(P[:, 2])                   # last write wins -> max
         grid[ij[order, 1], ij[order, 0]] = P[order, 2]
@@ -1097,8 +1130,17 @@ def _gather_points(capdir, man, signal=None, log=print, progress=None, precomput
         d = np.abs(P[:, other][:, None] - centres[None, :])
         d[:, np.isnan(centres)] = np.inf
         keep = np.argmin(d, axis=1) == prow
-        log("multi-row: %d rows, kept %d of %d points nearest their own row"
-            % (rows_n, keep.sum(), len(P)))
+        # ... except what only the OTHER row saw. A row looks at thin upright
+        # things under its own line centre almost end-on (a header pin is a
+        # few pixels of line there) while its neighbour sees them from the
+        # side: the edge header of a circuit board vanished from a 3-row scan
+        # that way (2026-11-29). So a neighbour's point is also kept where the
+        # nearest row has nothing within ~0.75 mm, or stands well above
+        # everything the nearest row has there.
+        extra = rescue_from_neighbours(P, keep)
+        log("multi-row: %d rows, kept %d of %d points nearest their own row, plus %d that "
+            "only a neighbouring row saw" % (rows_n, keep.sum(), len(P), extra.sum()))
+        keep |= extra
         P, sid = P[keep], sid[keep]
     n_raw = len(P)
     step_mm = abs(float(man.get("step", 0.1))) * IN_TO_MM
