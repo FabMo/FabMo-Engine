@@ -38,6 +38,7 @@ import time
 import cv2
 import numpy as np
 
+import jpegband
 import stripe
 
 IN_TO_MM = 25.4
@@ -1096,15 +1097,14 @@ def _off_image(off, r0, r1):
     """Laser-off reference for one frame: the two laser-off frames either
     side of its position, blended by distance (rows r0..r1)."""
     pa, pb, w = off
-    a = cv2.imread(pa)
+    a = jpegband.read(pa, r0, r1)
     if a is None:
         return None
-    a = a[r0:r1]
     if pb != pa and w > 0.01:
-        b = cv2.imread(pb)
+        b = jpegband.read(pb, r0, r1)
         if b is not None:
-            a = b[r0:r1] if w > 0.99 else cv2.addWeighted(a, 1.0 - w, b[r0:r1], w, 0)
-    return np.ascontiguousarray(a)
+            a = b if w > 0.99 else cv2.addWeighted(a, 1.0 - w, b, w, 0)
+    return a
 
 
 def _tri(args):
@@ -1122,16 +1122,15 @@ def _tri(args):
     cal = _CAL["cal"]
 
     def stripe_of(path, off):
-        img = cv2.imread(path)
+        r0, r1 = band if band else (0, None)
+        img = jpegband.read(path, r0, r1)     # only the band is decoded
         if img is None:
             return None
-        r0, r1 = band if band else (0, img.shape[0])
         ref = _off_image(off, r0, r1) if off else None
         if ref is not None:
-            pts = sweep._stripe_points(ref, np.ascontiguousarray(img[r0:r1]),
-                                       stripe.default_signal(colour), colour)
+            pts = sweep._stripe_points(ref, img, stripe.default_signal(colour), colour)
         else:
-            pts = stripe.extract_on_only(np.ascontiguousarray(img[r0:r1]), colour=colour)
+            pts = stripe.extract_on_only(img, colour=colour)
         if len(pts):
             pts[:, 0] += r0                   # back to full-image rows
         return pts

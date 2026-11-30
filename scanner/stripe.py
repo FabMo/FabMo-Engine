@@ -124,8 +124,10 @@ def clean(pts, max_jump=3.0, max_line_dev=None, orientation="vertical"):
     # running median over +-3 neighbours (window truncated at the ends)
     win = np.lib.stride_tricks.sliding_window_view(
         np.pad(c, 3, constant_values=np.nan), 7)
-    with np.errstate(all="ignore"):
-        med = np.nanmedian(win, axis=1)
+    srt = np.sort(win, axis=1)                      # NaN (the padding) sorts last
+    kv = 7 - np.isnan(win).sum(1)                   # valid samples: 4..7
+    ar = np.arange(len(c))
+    med = 0.5 * (srt[ar, (kv - 1) // 2] + srt[ar, kv // 2])    # = nanmedian, 15x quicker
     pts = pts[np.abs(c - med) <= max_jump]
     if max_line_dev is not None and len(pts) > 10:
         keep = np.ones(len(pts), bool)
@@ -137,6 +139,57 @@ def clean(pts, max_jump=3.0, max_line_dev=None, orientation="vertical"):
             keep &= dev <= 5 * max_line_dev
         pts = pts[keep]
     return pts
+
+
+def _run_medians(values, lab, n):
+    """np.median of `values` within each run (lab: run index of each point,
+    non-decreasing; n: points per run) without a Python loop over the runs
+    (27 np.median calls per frame were a sixth of the line finder's time)."""
+    order = np.lexsort((values, lab))
+    v = values[order]
+    starts = np.r_[0, np.cumsum(n)[:-1]]
+    return 0.5 * (v[starts + (n - 1) // 2] + v[starts + n // 2])
+
+
+def _median_rows(a):
+    """np.median(a, axis=1) for a C-contiguous 2-D array, by partition."""
+    k = a.shape[1]
+    if k % 2:
+        return np.partition(a, k // 2, axis=1)[:, k // 2]
+    p = np.partition(a, (k // 2 - 1, k // 2), axis=1)
+    return 0.5 * (p[:, k // 2 - 1] + p[:, k // 2])
+
+
+def _extract_horizontal(d, min_signal, snr, half_window, sub=1):
+    """_extract_vertical for a stripe running left-to-right, searched down
+    each column, without transposing the image (two 3 MB copies per frame).
+    Same arithmetic, same result. -> [row, col, sig]"""
+    d = cv2.GaussianBlur(d, (1, 5), 0)              # smooth along the search line only
+    samp = np.ascontiguousarray(d[::sub, :].T)      # (cols, rows/sub): small, contiguous
+    med = _median_rows(samp)
+    d = d - med[None, :]                            # cancel AE brightness drift
+    noise = 1.4826 * _median_rows(np.abs(samp - med[:, None])) + 1e-3
+    h, w = d.shape
+    rpk = cv2.reduceArgMax(d, 0).ravel() if hasattr(cv2, "reduceArgMax") \
+        else np.argmax(d, axis=0)                  # same result, half the time
+    ca = np.arange(w)
+    peak = d[rpk, ca]
+    cols = np.nonzero((peak > min_signal) & (peak > snr * noise))[0]
+    if len(cols) == 0:
+        return np.zeros((0, 3))
+    off = np.arange(-half_window, half_window + 1)
+    xs = rpk[cols, None] + off[None, :]                        # (C, k) row indices
+    inside = (xs >= 0) & (xs < h)
+    seg = d[np.clip(xs, 0, h - 1), cols[:, None]]
+    pk = peak[cols, None]
+    m = inside & (seg > 0.5 * pk)
+    c = half_window
+    right = np.cumprod(m[:, c:], axis=1).astype(bool)
+    left = np.cumprod(m[:, c::-1], axis=1).astype(bool)[:, ::-1]
+    run = np.concatenate([left[:, :-1], right], axis=1)
+    wts = np.where(run, seg, 0.0)
+    pos = (wts * xs).sum(1) / wts.sum(1)
+    return np.c_[pos, cols, peak[cols]].astype(np.float64)
 
 
 def _runs(pts, al, ac, max_gap, max_jump):
@@ -248,13 +301,16 @@ def drop_weak_runs(pts, orientation="vertical", min_run=15, max_gap=2, max_jump=
     ref = np.percentile(pts[:, 2], 90)
     if ref_cap is not None:
         ref = min(ref, ref_cap)
-    order = np.argsort(lab, kind="stable")
-    starts = np.r_[0, np.cumsum(n)[:-1]]
-    med = np.array([np.median(pts[order[s:s + k], 2]) for s, k in zip(starts, n)])
+    med = _run_medians(pts[:, 2], lab, n)
     return pts[(n[lab] >= min_run) & (med[lab] >= rel_signal * ref)]
 
 
 # ------------------------------------------------------- laser-on frame only
+# Background of the laser-on fast path: a median filter on a reduced copy of
+# the frame, about 36-40 px wide at full size either way.
+BG_SCALE, BG_KSIZE, BG_INTERP = 4, 9, cv2.INTER_AREA
+
+
 def extract_on_only(img_on, min_signal=6.0, snr=3.5, half_window=12, win=31,
                     max_blue=0.15, fast_bg=True, colour="red"):
     """Horizontal stripe from a single laser-ON frame (continuous scans:
@@ -275,14 +331,15 @@ def extract_on_only(img_on, min_signal=6.0, snr=3.5, half_window=12, win=31,
         return _extract_on_only_full(img_on, min_signal, snr, half_window, win, max_blue,
                                      colour=colour)
     cm, cf = channels(colour)
-    sw, sh = w0 // 4, h0 // 4
-    small = cv2.resize(img_on, (sw, sh), interpolation=cv2.INTER_AREA)
-    bgs = [cv2.medianBlur(np.ascontiguousarray(small[..., k]), 9) for k in range(3)]
+    BG = BG_SCALE
+    sw, sh = w0 // BG, h0 // BG
+    small = cv2.resize(img_on, (sw, sh), interpolation=BG_INTERP)
+    bgs = [cv2.medianBlur(np.ascontiguousarray(small[..., k]), BG_KSIZE) for k in range(3)]
     bg_rg = bgs[cm].astype(np.float32) - bgs[1].astype(np.float32)
     rg = cv2.subtract(img_on[..., cm], img_on[..., 1], dtype=cv2.CV_32F)
     d = rg - cv2.resize(bg_rg, (w0, h0), interpolation=cv2.INTER_LINEAR)
-    t = _extract_vertical(np.ascontiguousarray(d.T), min_signal, snr, half_window, sub=4)
-    pts = clean(t[:, [1, 0, 2]], orientation="horizontal")
+    pts = clean(_extract_horizontal(d, min_signal, snr, half_window, sub=4),
+                orientation="horizontal")
     if len(pts) < 3:
         return pts
     pts = pts[np.argsort(pts[:, 1])]
@@ -293,17 +350,14 @@ def extract_on_only(img_on, min_signal=6.0, snr=3.5, half_window=12, win=31,
     o = np.arange(-2, 3)
     rr = r[:, None, None] + o[None, :, None]
     cc = c[:, None, None] + o[None, None, :]
-    rs = np.clip(r // 4, 0, sh - 1)
-    cs = np.clip(c // 4, 0, sw - 1)
+    rs = np.clip(r // BG, 0, sh - 1)
+    cs = np.clip(c // BG, 0, sw - 1)
     R = img_on[rr, cc, cm].reshape(len(r), -1).mean(1) - bgs[cm][rs, cs]
     B = img_on[rr, cc, cf].reshape(len(r), -1).mean(1) - bgs[cf][rs, cs]
     lab = _runs(pts, 1, 0, 2, 3.0)
     n = np.bincount(lab)
-    starts = np.r_[0, np.cumsum(n)[:-1]]
-    ok = np.zeros(len(n), bool)
-    for k, (s0, m) in enumerate(zip(starts, n)):
-        mr, mb = np.median(R[s0:s0 + m]), np.median(B[s0:s0 + m])
-        ok[k] = mr > 0 and abs(mb) <= max_blue * mr
+    mr, mb = _run_medians(R, lab, n), _run_medians(B, lab, n)
+    ok = (mr > 0) & (np.abs(mb) <= max_blue * mr)
     pts = pts[ok[lab]]
     return drop_weak_runs(pts, orientation="horizontal", rel_signal=0.1, ref_cap=150.0)
 

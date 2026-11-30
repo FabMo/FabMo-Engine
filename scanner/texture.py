@@ -34,6 +34,9 @@ import time
 import cv2
 import numpy as np
 
+import camera
+import jpegband
+
 IN_TO_MM = 25.4
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEX_DIR = "texture"
@@ -228,13 +231,15 @@ def dense_points(capdir, man, shots, P, sid, log=print, progress=None):
                 xyz = XYZ[i0] * (1 - w) + XYZ[i1] * w
             if not good.any():
                 continue
-            img = cv2.imread(os.path.join(tdir, f))
-            if img is None:
-                continue
             c = cols[good]
-            rf = np.clip(rr[good], 0, img.shape[0] - 1.001)
+            rf = np.clip(rr[good], 0, camera.HEIGHT - 1.001)
             r0 = np.floor(rf).astype(int)
-            fr = (rf - r0)[:, None]
+            top = int(r0.min())               # decode only the rows the line is on
+            img = jpegband.read(os.path.join(tdir, f), top, int(r0.max()) + 2)
+            if img is None or len(img) < int(r0.max()) + 2 - top:
+                continue
+            r0 -= top
+            fr = (rf - top - r0)[:, None]
             col = img[r0, c].astype(np.float32) * (1 - fr) + img[r0 + 1, c].astype(np.float32) * fr
             out_xyz.append(xyz[good])
             out_bgr.append(np.clip(col + 0.5, 0, 255).astype(np.uint8))
