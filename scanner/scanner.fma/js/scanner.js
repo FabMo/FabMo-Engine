@@ -255,13 +255,15 @@ function sweepParams() {
         p.speed = parseFloat($("sw-speed").value);
         p.two_pass = $("sw-twopass").checked;
         p.detail = $("sw-detail").value;
-        if ($("sw-cross").checked) { p.cross = true; p.cross_heading = 90; }
+        if ($("sw-texture").checked) { p.texture = true; }
+        if ($("sw-cross").checked) { p.cross = true; p.cross_heading = 90; delete p.texture; }
     }
     if (isMulti(hs)) {
         p.mode = "stops";                 // multi-heading scans are stop-and-go
         delete p.speed;
         delete p.two_pass;
         delete p.detail;
+        delete p.texture;
         delete p.cross;
         delete p.cross_heading;
         p.headings = hs;
@@ -311,7 +313,8 @@ function sweepEstimate() {
                 "), centred on the current position. Then a prompt to turn the camera head to +90° " +
                 "(clockwise from above), and the same rows along X. ~" + Math.round(2 * tmove) +
                 " s of motion + ~" + Math.round(2 * tproc) + " s processing, plus your turn of " +
-                "the head. Axis and First row at are not used.";
+                "the head. Axis and First row at are not used." +
+                ($("sw-texture").checked ? " Texture is not recorded on cross scans." : "");
             return p;
         }
         if (p.rows > 1) {
@@ -321,10 +324,13 @@ function sweepEstimate() {
         } else if (p.row_start) {
             rowtxt = " Row at " + OA + " " + sg(p.row_start) + " in.";
         }
+        var ttex = p.texture ? ((p.end - p.start + 0.6) / 0.2 + 8) * p.rows : 0;   // photo pass at 0.2 in/s
         $("sw-estimate").textContent = "Continuous" +
             (p.two_pass ? ", two passes (laser off, then on): head moves " : ": laser on, head moves ") + A + " from " + sg(p.start) +
             " to " + sg(p.end) + " in at " + p.speed + " in/s, relative to the current position." +
-            rowtxt + " ~" + Math.round(tmove) + " s of motion + ~" + Math.round(tproc) +
+            rowtxt + (p.texture ? " A photo pass with the laser off is made first (~" + Math.round(ttex) +
+                " s); the preview is painted with it." : "") +
+            " ~" + Math.round(tmove) + " s of motion + ~" + Math.round(tproc + (p.texture ? 70 : 0)) +
             " s processing. Head returns to its start; laser is switched off at the end.";
         return p;
     }
@@ -394,7 +400,7 @@ function sweepEstimate() {
         ". Head returns to its start; laser is switched off at the end.";
     return p;
 }
-["sw-axis", "sw-start", "sw-end", "sw-step", "sw-cross", "sw-detail", "sw-rows", "sw-rowsp", "sw-row0",
+["sw-axis", "sw-start", "sw-end", "sw-step", "sw-cross", "sw-detail", "sw-texture", "sw-rows", "sw-rowsp", "sw-row0",
     "sw-headings", "sw-length", "sw-mode", "sw-speed", "sw-twopass"].forEach(function (id) {
     $(id).oninput = sweepEstimate;
     $(id).onchange = sweepEstimate;
@@ -802,16 +808,25 @@ function pollLive(st) {
     fetch(BASE + "/live/points?from=" + live.from).then(function (r) {
         if (!r.ok) { throw new Error("HTTP " + r.status); }
         var done = parseInt(r.headers.get("X-Shots-Done"), 10);
-        return r.arrayBuffer().then(function (b) { return [new Float32Array(b), done]; });
+        var npts = parseInt(r.headers.get("X-Points"), 10);
+        var rgb = r.headers.get("X-Rgb") === "1";
+        return r.arrayBuffer().then(function (b) {
+            // with a photo pass made first: xyz floats, then one RGB byte triple per point
+            if (rgb && !isNaN(npts) && b.byteLength >= npts * 15) {
+                return [new Float32Array(b, 0, npts * 3), done, new Uint8Array(b, npts * 12, npts * 3)];
+            }
+            return [new Float32Array(b, 0, Math.floor(b.byteLength / 12) * 3), done, null];
+        });
     }).then(function (res) {
         if (live.session !== L.session || !viewer || !viewer.live) { return; }
-        viewer.appendLive(res[0]);
+        viewer.appendLive(res[0], res[2]);
         if (!isNaN(res[1])) { live.from = res[1]; }
         $("v-info").innerHTML = "<b>Scanning</b> · " + live.from + " / " + L.total +
             " lines · " + viewer.live.n.toLocaleString() + " points<br>" +
+            (res[2] ? "painted from the photo pass · " : "") +
             "heights provisional until the scan finishes";
         $("v-info").style.display = "block";
-        showLegend();
+        if (viewer.live.painted) { $("v-legend").style.display = "none"; } else { showLegend(); }
     }).catch(function () { /* next poll retries */ }).then(function () {
         live.busy = false;
     });

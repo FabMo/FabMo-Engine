@@ -47,25 +47,45 @@ def has_texture(capdir):
 
 
 # ------------------------------------------------------------------ capture
-def capture(fabmo, cap_box, capdir, progress=None, abort=None, log=print, settings=None):
-    """Photo pass over a finished continuous scan (single sweep or rows).
-    cap_box = [camera, open_fn]; the camera is reopened at the texture
-    exposure and again at the scan exposure afterwards. Writes
+def plan_rows(origin, axis, start, end, rows=1, row_spacing=0.0, row_start=0.0,
+              laser_output=9, latency_ms=0.0, as_rows=None):
+    """The sweeps a continuous scan is about to make from `origin`, in the
+    form capture() takes as `plan` — for a photo pass BEFORE the scan."""
+    other = "y" if axis == "x" else "x"
+    as_rows = (rows > 1 or bool(row_start)) if as_rows is None else as_rows
+    items = []
+    for r in range(int(rows)):
+        o = dict(origin)
+        o[other] = origin[other] + row_start + r * row_spacing
+        items.append((r if as_rows else None, o, "row%d" % r if as_rows else ""))
+    return {"axis": axis, "start": start, "end": end, "laser_output": laser_output,
+            "latency_ms": latency_ms, "rows": items}
+
+
+def capture(fabmo, cap_box, capdir, progress=None, abort=None, log=print, settings=None,
+            plan=None):
+    """Photo pass over a continuous scan (single sweep or rows): a finished
+    one (read from its manifest), or one about to be made (`plan`, see
+    plan_rows). cap_box = [camera, open_fn]; the camera is reopened at the
+    texture exposure and again at the scan exposure afterwards. Writes
     <capdir>/texture/texture.json and returns it."""
     import camera
     import continuous
     import scan_settings
     st = settings or scan_settings.load()
-    with open(os.path.join(capdir, "manifest.json")) as fh:
-        man = json.load(fh)
-    if man.get("kind") != "continuous":
-        raise RuntimeError("texture works on continuous scans (single sweep or rows)")
+    if plan is None:
+        with open(os.path.join(capdir, "manifest.json")) as fh:
+            man = json.load(fh)
+        if man.get("kind") != "continuous":
+            raise RuntimeError("texture works on continuous scans (single sweep or rows)")
+        rows = continuous._row_items(man)
+    else:
+        man, rows = plan, plan["rows"]
     ax = man["axis"]
     speed = float(st["texture_speed_ips"])
     tdir = os.path.join(capdir, TEX_DIR)
     os.makedirs(tdir, exist_ok=True)
     home = fabmo.pose()
-    rows = continuous._row_items(man)
     out = {"exposure": int(st["camera_exposure_texture"]), "speed_ips": speed, "axis": ax,
            "created": time.strftime("%Y-%m-%d %H:%M:%S"), "rows": [], "complete": False}
     camera.EXPOSURE_KIND[0] = "texture"
@@ -125,6 +145,29 @@ def capture(fabmo, cap_box, capdir, progress=None, abort=None, log=print, settin
     except Exception:
         pass
     return out
+
+
+def live_lookup(capdir, tex):
+    """For the live preview of a scan whose photo pass was made first:
+    (row, position_in) -> path of the photo frame taken nearest that head
+    position on that row, or None."""
+    table = {}
+    for tr in tex.get("rows", []):
+        fr = sorted(tr["frames"])
+        if fr:
+            table[tr["row"]] = (np.array([p for p, _ in fr]),
+                                [os.path.join(capdir, TEX_DIR, tr["dir"], f) for _, f in fr])
+
+    def find(row, pos):
+        e = table.get(row)
+        if e is None:
+            return None
+        j = int(np.searchsorted(e[0], pos))
+        j = min(max(j, 0), len(e[1]) - 1)
+        if j > 0 and abs(e[0][j - 1] - pos) < abs(e[0][j] - pos):
+            j -= 1
+        return e[1][j] if abs(e[0][j] - pos) < 0.02 else None
+    return find
 
 
 # ---------------------------------------------------------------- mapping

@@ -430,9 +430,12 @@ var ScanViewer = (function () {
         }
     };
 
-    ScanViewer.prototype.appendLive = function (pts) {
+    /* pts: x, y, z triples; rgb (optional): one byte triple per point, the
+       photo-pass colour (scan made with "Record texture") */
+    ScanViewer.prototype.appendLive = function (pts, rgb) {
         var L = this.live;
         if (!L || !pts.length) { return; }
+        if (rgb && rgb.length >= pts.length) { L.painted = true; }
         var k = Math.min(pts.length / 3, L.cap - L.n), i, j, a, recolor = false;
         L.pos.set(pts.subarray(0, k * 3), L.n * 3);
         for (i = 0; i < k; i++) {
@@ -446,8 +449,16 @@ var ScanViewer = (function () {
         var top = Math.max(10, L.max[2]);
         if (top > this.zRange[1] * 1.05) { this.zRange = [Math.min(0, L.min[2]), top]; recolor = true; }
         var from = recolor ? 0 : L.n;
-        L.n += k;
-        this._colors(L.pos.subarray(from * 3, L.n * 3), L.n - from, L.col.subarray(from * 3, L.n * 3));
+        if (L.painted && rgb) {
+            for (i = 0; i < k * 3; i++) { L.col[L.n * 3 + i] = rgb[i] / 255; }
+            L.n += k;
+        } else {
+            L.n += k;
+            if (!L.painted) {
+                this._colors(L.pos.subarray(from * 3, L.n * 3), L.n - from,
+                    L.col.subarray(from * 3, L.n * 3));
+            }
+        }
         var pa = L.geom.attributes.position, ca = L.geom.attributes.color;
         pa.needsUpdate = true;
         ca.needsUpdate = true;

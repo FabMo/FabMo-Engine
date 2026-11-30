@@ -32,6 +32,8 @@ API (all JSON; CORS open so the dashboard app can call cross-port):
 
 import argparse
 import json
+
+import numpy as np
 import os
 import re
 import threading
@@ -329,6 +331,24 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
         try:
             def on_live(live):
                 LIVE.update(session=session, live=live)
+            live_photo = None
+            if body.get("texture") and not cross:
+                # photo pass FIRST: the scan's live preview is then painted
+                # with it, and the texture is built with the scan
+                import texture
+                set_state(phase="photo pass for the texture (laser off)",
+                          progress={"done": 0, "total": 100})
+                plan = texture.plan_rows(fabmo.pose(), axis, start, end, rows, row_spacing,
+                                         row_start, int(s["laser_output"]),
+                                         float(s["continuous_latency_ms"]))
+                tex = texture.capture(fabmo, box, outdir, progress_cb, ABORT, plan=plan)
+                if not tex["complete"]:
+                    return {"message": "photo pass stopped early", "session": session}
+                lookup = texture.live_lookup(outdir, tex)
+                live_photo = lookup
+                set_state(phase="continuous sweep %s at %.2f in/s%s"
+                          % (axis.upper(), speed, ", %d rows" % rows if rows > 1 else ""),
+                          progress={"done": 0, "total": 100})
             if cross:
                 man = continuous.run_cross(
                     fabmo, box, outdir, start, end, speed, int(s["laser_output"]), rows,
@@ -338,12 +358,15 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
                 man = continuous.run_continuous_rows(
                     fabmo, box, outdir, axis, start, end, speed, int(s["laser_output"]),
                     rows, row_spacing, row_start, float(s["continuous_latency_ms"]),
-                    progress_cb, ABORT, on_live=on_live, two_pass=two_pass)
+                    progress_cb, ABORT, on_live=on_live, two_pass=two_pass,
+                    live_photo=live_photo)
             else:
                 man = continuous.run_continuous(
                     fabmo, box[0], outdir, axis, start, end, speed, int(s["laser_output"]),
                     float(s["continuous_latency_ms"]), progress_cb, ABORT, on_live=on_live,
-                    two_pass=two_pass)
+                    two_pass=two_pass,
+                    live_photo=None if live_photo is None
+                    else (lambda p: live_photo(None, p)))
                 if man["complete"] and man["missing"]:
                     set_state(phase="camera dropped out — sweeping the missing part again",
                               progress={"done": 0, "total": 100})
@@ -373,6 +396,10 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
     if continuous.missing_text(man):
         note += ". WARNING: %s%s" % (continuous.missing_text(man),
                                      "" if cross else " — use Fill gaps")
+    tx = stats.get("texture")
+    if tx:
+        note += ("; texture NOT built (%s)" % tx["error"]) if "error" in tx \
+            else "; texture %d x %d px" % (tx["width"], tx["height"])
     for r in stats.get("registration") or []:
         if r.get("aligned") is False:
             note += ". WARNING: the X pass could not be aligned to the Y pass (%s)" % r["error"]
@@ -719,10 +746,19 @@ class Handler(BaseHTTPRequestHandler):
                 frm = 0
             if live is None:
                 return self._send(404, {"error": "no live sweep"})
-            P, done = live.snapshot(frm)
-            return self._send(200, P.astype("<f4").tobytes(), "application/octet-stream",
-                              extra={"X-Shots-Done": str(done),
-                                     "X-Live-Session": LIVE["session"] or ""})
+            # with a photo pass made first (LiveCont.photo): the points'
+            # colours follow the coordinates, one RGB byte triple per point
+            # (X-Rgb: 1; the client splits at X-Points * 12 bytes)
+            if hasattr(live, "snapshot_rgb"):
+                P, C, done = live.snapshot_rgb(frm)
+            else:
+                (P, done), C = live.snapshot(frm), None
+            data = P.astype("<f4").tobytes()
+            extra = {"X-Shots-Done": str(done), "X-Live-Session": LIVE["session"] or "",
+                     "X-Points": str(len(P)), "X-Rgb": "1" if C is not None else "0"}
+            if C is not None:
+                data += np.ascontiguousarray(C[:len(P)], dtype=np.uint8).tobytes()
+            return self._send(200, data, "application/octet-stream", extra=extra)
         if path == "/plan":
             return self._send(200, LAST_PLAN["plan"] or {})
         if path == "/sessions":

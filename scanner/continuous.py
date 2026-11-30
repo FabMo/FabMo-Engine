@@ -135,7 +135,7 @@ def open_raw(dev=None, fps=60):
 
 def run_continuous(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
                    latency_ms=0.0, progress=None, abort=None, log=print, reverse=False,
-                   on_live=None, colour=None, two_pass=False):
+                   on_live=None, colour=None, two_pass=False, live_photo=None):
     """Laser-on constant-feed sweep of `axis` from origin+start to
     origin+end (inches). Returns the manifest. Laser off and the job
     stopped on error/abort; the head returns to the start only on success.
@@ -191,7 +191,8 @@ def run_continuous(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
     if on_live is not None:
         live = LiveCont(outdir, fr.frames, st.rows, ax, origin[ax] + start,
                         origin[ax] + start, origin[ax] + end, latency_ms,
-                        est_lines=(end - start) / speed_ips * 6.5, colour=colour)
+                        est_lines=(end - start) / speed_ips * 6.5, colour=colour,
+                        photo=live_photo)
         live.start()
         on_live(live)
     t0 = time.time()
@@ -660,7 +661,7 @@ def missing_text(man):
 def run_continuous_rows(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
                         rows, row_spacing, row_start=0.0, latency_ms=0.0, progress=None,
                         abort=None, log=print, on_live=None, colour=None, two_pass=False,
-                        max_rescans=2):
+                        max_rescans=2, live_photo=None):
     """Several continuous sweeps side by side: row r is made with the other
     axis at origin + row_start + r * row_spacing (inches). Each row is an
     ordinary run_continuous capture in <outdir>/row<r>; the returned (and
@@ -705,7 +706,9 @@ def run_continuous_rows(fabmo, cap, outdir, axis, start, end, speed_ips, laser_o
                     progress(int((r + k / float(max(n, 1))) * 100 / rows), 100)
             man = run_continuous(fabmo, cap_box[0], os.path.join(outdir, "row%d" % r), ax,
                                  start, end, speed_ips, laser_out, latency_ms, row_progress,
-                                 abort, log, on_live=on_live, colour=colour, two_pass=two_pass)
+                                 abort, log, on_live=on_live, colour=colour, two_pass=two_pass,
+                                 live_photo=None if live_photo is None
+                                 else (lambda p, r=r: live_photo(r, p)))
             if merged is None:
                 merged = {k: v for k, v in man.items()
                           if k not in ("status_log", "frames", "frames_off", "shots", "missing")}
@@ -860,9 +863,12 @@ class LiveCont(threading.Thread):
     replaces the preview."""
 
     def __init__(self, outdir, frames, status_rows, ax, ref_pos, lo, hi, latency_ms,
-                 workers=2, period=0.15, min_gap_in=0.015, est_lines=None, colour="red"):
+                 workers=2, period=0.15, min_gap_in=0.015, est_lines=None, colour="red",
+                 photo=None):
         threading.Thread.__init__(self, daemon=True)
         self.colour = colour
+        self.photo = photo           # position_in -> photo frame path (photo pass made first)
+        self.colors = []             # uint8 (N, 3) RGB per shot, when photo is given
         from multiprocessing import Pool
         self.outdir, self.frames, self.rows = outdir, frames, status_rows
         self.ax, self.ref, self.lo, self.hi = ax, ref_pos, lo, hi
@@ -912,20 +918,29 @@ class LiveCont(threading.Thread):
             dp = np.zeros(3)
             dp[AXES.index(self.ax)] = (p - self.ref) * IN_TO_MM
             self.pending += 1
+            ph = self.photo(p) if self.photo is not None else None
             try:
-                self.pool.apply_async(_tri, ((0, os.path.join(self.outdir, f), None, dp, None,
-                                              self.colour),),
+                self.pool.apply_async(_tri_live, (((0, os.path.join(self.outdir, f), None, dp,
+                                                    None, self.colour, None,
+                                                    self.photo is not None), ph),),
                                       callback=self._done, error_callback=self._err)
             except ValueError:            # pool closed
                 return
 
     def _err(self, e):
         self.pending -= 1
+        if not getattr(self, "_err_shown", False):      # once: a broken preview is silent otherwise
+            self._err_shown = True
+            print("live preview: %s: %s" % (type(e).__name__, e))
 
     def _done(self, res):
         self.pending -= 1
         P = res[1][:, :3].astype(np.float32)
+        C = res[2] if len(res) > 2 else None
         with self.lock:
+            if self.photo is not None:
+                self.colors.append(C if C is not None and len(C) == len(P)
+                                   else np.full((len(P), 3), 90, np.uint8))
             if self.z_ref is None:
                 if len(P):
                     self._early.append(P[:, 2])
@@ -951,6 +966,21 @@ class LiveCont(threading.Thread):
             parts = self.shots[from_shot:done]
         P = np.vstack(parts) if parts else np.zeros((0, 3), np.float32)
         return P, done
+
+    def snapshot_rgb(self, from_shot=0):
+        """snapshot() plus the points' photo colours (uint8 RGB), or None
+        when this sweep has no photo pass."""
+        with self.lock:
+            done = len(self.shots)
+            if self.z_ref is None:
+                return np.zeros((0, 3), np.float32), None, 0
+            parts = self.shots[from_shot:done]
+            cols = self.colors[from_shot:done] if self.photo is not None else None
+        P = np.vstack(parts) if parts else np.zeros((0, 3), np.float32)
+        C = None
+        if cols is not None:
+            C = np.vstack(cols) if cols else np.zeros((0, 3), np.uint8)
+        return P, C, done
 
     def info(self):
         with self.lock:
@@ -1167,6 +1197,24 @@ def average_stripes(centre, others):
     keep = np.isfinite(ref) & (cnt > 0)
     cols = np.nonzero(keep)[0]
     return np.c_[row[cols], cols, sig[cols]].astype(np.float64)
+
+
+def _tri_live(args):
+    """Live-preview worker: _tri, and with a photo frame of the same head
+    position the points' colours read from it at the pixels they were
+    measured at (-> index, points, uint8 RGB or None). The photo frame is
+    the nearest one, up to ~0.08 mm of travel away (under a pixel row):
+    good for a preview; the final texture interpolates."""
+    tri_args, photo = args
+    i, P = _tri(tri_args)
+    if photo is None or len(P) == 0 or P.shape[1] < 6:
+        return i, P, None
+    img = cv2.imread(photo)
+    if img is None:
+        return i, P, None
+    r = np.clip(np.round(P[:, 4]).astype(int), 0, img.shape[0] - 1)
+    c = np.clip(np.round(P[:, 5]).astype(int), 0, img.shape[1] - 1)
+    return i, P, np.ascontiguousarray(img[r, c, ::-1])
 
 
 def _band_rows(args):
