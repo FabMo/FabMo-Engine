@@ -45,7 +45,7 @@ var NUM_KEYS = ["part_zmax_in", "scan_step_mm", "survey_z_in", "safe_z_in",
     "clearance_in", "cam_z_at_zero_in", "laser_output", "diff_threshold",
     "lane_width_mm"];
 var LIST_KEYS = ["survey_region_in", "headings_deg"];
-var BOOL_KEYS = ["use_laser", "use_pan", "pan_prompt"];
+var BOOL_KEYS = ["use_laser", "use_pan", "pan_prompt", "surface_smooth_strong"];
 var settings = {};
 
 function settingsToUI() {
@@ -454,6 +454,7 @@ function sessionMeta(s) {
     if (st) {
         bits.push(Math.round(st.n_points / 1000) + "k pts");
         if (st.detail && st.detail !== "standard") { bits.push(st.detail); }
+        if (st.smooth === "strong") { bits.push("stronger smoothing"); }
         if (st.top) { bits.push("top " + fmt(st.top.height_mm, 2) + " mm"); }
     } else if (s.kind === "sweep") {
         bits.push(s.complete === false ? "incomplete" : "not processed");

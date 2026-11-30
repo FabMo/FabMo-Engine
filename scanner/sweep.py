@@ -1069,6 +1069,28 @@ def smooth_surface(grid, cell, sigma_mm=0.4, sigma_z=0.12, iters=2):
     return g
 
 
+STRONG_SIGMA_MM = 1.0      # smooth_surface_strong: reach ...
+STRONG_SIGMA_Z = 0.5       # ... and the height difference it still smooths across
+
+
+def smooth_surface_strong(grid, cell, sigma_mm=STRONG_SIGMA_MM, sigma_z=STRONG_SIGMA_Z, iters=2):
+    """smooth_surface with a longer reach and a higher step limit (the
+    surface_smooth_strong setting): flat areas come out flat — bare-board
+    roughness on a circuit board fell to a third — and part outlines stay,
+    but real relief lower than about sigma_z goes too (solder pads, print).
+    OpenCV's bilateral filter: the Python loop above would take minutes at
+    this reach. Empty cells stay empty and count for nothing: they are set
+    far below everything, where the height weight is zero."""
+    ok = np.isfinite(grid)
+    if not ok.any():
+        return grid
+    g = np.where(ok, grid, np.nanmin(grid) - 20.0 * sigma_z - 5.0).astype(np.float32)
+    d = 2 * int(np.ceil(2.0 * sigma_mm / cell)) + 1
+    for _ in range(iters):
+        g = cv2.bilateralFilter(g, d, sigma_z, sigma_mm / cell)
+    return np.where(ok, g, np.nan).astype(np.float32)
+
+
 def register_headings(P, hsid, shots, heading_of_shot, log=print):
     """Align every heading's points to the reference heading (B closest to
     0, whose pose is mount.json's) by surface registration; returns the
@@ -1564,7 +1586,10 @@ def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
         log("surface: %d cells in the shadow of drop-offs closed with vertical faces "
             "(%.0f mm2)" % (n_fill, n_fill * dcfg["cell_mm"] ** 2))
     if dcfg.get("smooth"):
-        grid = smooth_surface(grid, dcfg["cell_mm"])
+        import scan_settings
+        strong = bool(scan_settings.load().get("surface_smooth_strong"))
+        grid = (smooth_surface_strong if strong else smooth_surface)(grid, dcfg["cell_mm"])
+        stats["smooth"] = "strong" if strong else "standard"
     stats["detail"] = detail
     grid.astype("<f4").tofile(os.path.join(capdir, "surface.bin"))
     stats["surface"] = {"cell_mm": dcfg["cell_mm"], "origin_mm": lo.tolist(),

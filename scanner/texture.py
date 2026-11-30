@@ -43,6 +43,9 @@ TEX_DIR = "texture"
 MAX_ROW_JUMP_PX = 14.0      # neighbouring scan lines further apart in the image: a step in
 #                             the surface, not interpolated across
 MAX_LINE_GAP = 3.5          # ... or further apart along the sweep than this many line steps
+BORROW_GAP_STEPS = 3.0      # photo frames further apart than this many frame steps: a gap
+#                             (camera stall) — filled from the frames on either side
+MAX_BORROW_MM = 5.0         # ... up to this far away
 
 
 def has_texture(capdir):
@@ -209,7 +212,9 @@ def dense_points(capdir, man, shots, P, sid, log=print, progress=None):
         step = float(np.median(np.diff(S))) if len(S) > 1 else 0.04
         tdir = os.path.join(capdir, TEX_DIR, tr["dir"])
         cols = np.arange(W)
-        for p, f in tr["frames"]:
+        frames = [(p, f, p) for p, f in sorted(tr["frames"])]
+        frames += _borrowed(frames, log, tr["dir"])
+        for p, f, p_at in frames:
             done += 1
             if progress and done % 20 == 0:
                 progress(done, n_frames)
@@ -232,6 +237,27 @@ def dense_points(capdir, man, shots, P, sid, log=print, progress=None):
             if not good.any():
                 continue
             c = cols[good]
+            if p_at != p:
+                # no photo at this head position: the frame f was taken
+                # (p_at - p) further along. Where the spot is in THAT image
+                # follows from its pixel here, see _pixel_from
+                rw, cw = _pixel_from(rr[good], c, (p_at - p) * IN_TO_MM, ax)
+                inside = (rw >= 0) & (rw < camera.HEIGHT - 1.001) & (cw >= 0) & \
+                    (cw < camera.WIDTH - 1.001)
+                if not inside.any():
+                    continue
+                rw, cw = rw[inside], cw[inside]
+                top = int(np.floor(rw.min()))
+                bot = int(np.floor(rw.max())) + 2
+                img = jpegband.read(os.path.join(tdir, f), top, bot)
+                if img is None or len(img) < bot - top:
+                    continue
+                col = cv2.remap(img, cw.astype(np.float32).reshape(-1, 1),
+                                (rw - top).astype(np.float32).reshape(-1, 1),
+                                cv2.INTER_LINEAR).reshape(-1, 3)
+                out_xyz.append(xyz[good][inside])
+                out_bgr.append(col)
+                continue
             rf = np.clip(rr[good], 0, camera.HEIGHT - 1.001)
             r0 = np.floor(rf).astype(int)
             top = int(r0.min())               # decode only the rows the line is on
@@ -246,6 +272,53 @@ def dense_points(capdir, man, shots, P, sid, log=print, progress=None):
     if not out_xyz:
         raise RuntimeError("the photo pass and the scan lines do not overlap")
     return np.vstack(out_xyz), np.vstack(out_bgr)
+
+
+def _borrowed(frames, log=print, name=""):
+    """Stand-ins for the photo frames a camera stall left out: head positions
+    one frame step apart across each gap, each paired with the nearest frame
+    that exists (within MAX_BORROW_MM). frames: [(position_in, file,
+    position_in)], sorted. -> [(position_in, file, position_in of the file)]"""
+    if len(frames) < 3:
+        return []
+    p = np.array([f[0] for f in frames])
+    d = np.diff(p)
+    step = float(np.median(d))
+    out = []
+    for i in np.nonzero(d > BORROW_GAP_STEPS * step)[0]:
+        n = 0
+        for q in np.arange(p[i] + step, p[i + 1] - 0.5 * step, step):
+            j = i if q - p[i] <= p[i + 1] - q else i + 1
+            if abs(p[j] - q) * IN_TO_MM <= MAX_BORROW_MM:
+                out.append((float(q), frames[j][1], frames[j][0]))
+                n += 1
+        log("texture: no photo frames between %.3f and %.3f in (%s, %.1f mm) — %d positions "
+            "coloured from the frames either side"
+            % (p[i], p[i + 1], name, (p[i + 1] - p[i]) * IN_TO_MM, n))
+    return out
+
+
+_CAL = {}
+
+
+def _pixel_from(rows, cols, shift_mm, axis):
+    """Where the laser-line spots seen at image (rows, cols) appear in a
+    frame taken with the head shift_mm further along the sweep axis. The
+    pixel fixes the spot in space (it is on the laser sheet), so this is one
+    projection through the camera model, exact but for the lens model's
+    error over a few millimetres of travel. -> rows, cols (float)"""
+    import sweep
+    if "cal" not in _CAL:
+        _CAL["cal"] = sweep.load_cal()
+    cal = _CAL["cal"]
+    px = np.c_[cols, rows].reshape(-1, 1, 2).astype(np.float64)
+    u = cv2.undistortPoints(px, cal["K"], cal["D"]).reshape(-1, 2)
+    r = np.c_[u, np.ones(len(u))]
+    X = r * (cal["c"] / (r @ cal["m"]))[:, None]              # camera frame, mm
+    X = X - shift_mm * cal["R_mc"][:, 0 if axis == "x" else 1]
+    uv = cv2.projectPoints(X.reshape(-1, 1, 3), np.zeros(3), np.zeros(3),
+                           cal["K"], cal["D"])[0].reshape(-1, 2)
+    return uv[:, 1], uv[:, 0]
 
 
 def _fill_small(img, mask, n=2):

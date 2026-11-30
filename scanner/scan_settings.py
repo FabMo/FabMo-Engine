@@ -75,6 +75,9 @@ DEFAULTS = {
     "texture_speed_ips": 0.2,       # head speed of the photo pass (see continuous_speed_ips)
     "texture_texel_mm": 0.15,       # size of one texture pixel on the part
     "texture_mesh_cell_mm": 0.5,    # grid of the textured mesh (OBJ)
+    # Best detail: smooth the surface harder (sweep.smooth_surface_strong).
+    # Flat areas come out flat; real relief under ~0.5 mm is lost with the noise.
+    "surface_smooth_strong": False,
     "camera_exposure_calib": 300,   # chessboard and reference photos
     # second, short laser exposure per stop (0 = off). Surfaces differ ~40x in
     # returned light (black plastic vs white PVC); where the line clips at the
