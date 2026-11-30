@@ -308,6 +308,8 @@ def drop_weak_runs(pts, orientation="vertical", min_run=15, max_gap=2, max_jump=
 # ------------------------------------------------------- laser-on frame only
 # Background of the laser-on fast path: a median filter on a reduced copy of
 # the frame, about 36-40 px wide at full size either way.
+CLIP_LEVEL = 245.0      # laser channel (5x5 mean at the line) from here on counts as clipped
+CLIP_RELAX = 2.5        # ... and gets this much more room in the colour test
 BG_SCALE, BG_KSIZE, BG_INTERP = 4, 9, cv2.INTER_AREA
 
 
@@ -352,12 +354,19 @@ def extract_on_only(img_on, min_signal=6.0, snr=3.5, half_window=12, win=31,
     cc = c[:, None, None] + o[None, None, :]
     rs = np.clip(r // BG, 0, sh - 1)
     cs = np.clip(c // BG, 0, sw - 1)
-    R = img_on[rr, cc, cm].reshape(len(r), -1).mean(1) - bgs[cm][rs, cs]
+    Rraw = img_on[rr, cc, cm].reshape(len(r), -1).mean(1)
+    R = Rraw - bgs[cm][rs, cs]
     B = img_on[rr, cc, cf].reshape(len(r), -1).mean(1) - bgs[cf][rs, cs]
     lab = _runs(pts, 1, 0, 2, 3.0)
     n = np.bincount(lab)
     mr, mb = _run_medians(R, lab, n), _run_medians(B, lab, n)
-    ok = (mr > 0) & (np.abs(mb) <= max_blue * mr)
+    # A clipped line (shiny metal: capacitor cans, 2026-11-30) cannot rise any
+    # further in the laser's channel while its spill into the other one keeps
+    # growing, so the ratio creeps over the limit and whole lines came and
+    # went (0.13 kept, 0.16-0.22 dropped, stripes of holes on the can tops).
+    # Clipped runs get a wider limit; a white glint is ~1.0 and still fails.
+    limit = np.where(_run_medians(Rraw, lab, n) >= CLIP_LEVEL, max_blue * CLIP_RELAX, max_blue)
+    ok = (mr > 0) & (np.abs(mb) <= limit * mr)
     pts = pts[ok[lab]]
     return drop_weak_runs(pts, orientation="horizontal", rel_signal=0.1, ref_cap=150.0)
 

@@ -302,6 +302,9 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
     gc = np.bincount(gk[nearg], minlength=Wm * Hm)
     gz = np.bincount(gk[nearg], xyz[nearg, 2], minlength=Wm * Hm) / np.maximum(gc, 1)
     Z = np.where(gc > 0, gz, np.nan).reshape(Hm, Wm)
+    import sweep
+    if sweep.FILL_SHADOWS[0]:
+        sweep.fill_shadows(Z, cell, man.get("axis", "y"))
     n_tri = write_obj(capdir, Z, lo, cell, (W * texel, H * texel))
     # ---- coloured cloud
     with open(os.path.join(capdir, "cloud_rgb.ply"), "wb") as fh:
@@ -338,10 +341,8 @@ def write_obj(capdir, Z, lo, cell, tex_size_mm):
     V = (Y - lo[1]) / tex_size_mm[1]
     a, b, c, d = vid[:-1, :-1], vid[:-1, 1:], vid[1:, 1:], vid[1:, :-1]
     q = (a > 0) & (b > 0) & (c > 0) & (d > 0)
-    # no faces across a cliff taller than a few cells: they would smear the texture
-    zq = np.stack([Z[:-1, :-1], Z[:-1, 1:], Z[1:, 1:], Z[1:, :-1]])
-    with np.errstate(invalid="ignore"):
-        q &= (np.nanmax(zq, 0) - np.nanmin(zq, 0)) < 8 * cell
+    # faces across cliffs are kept: they are the vertical walls of the model
+    # (their texture is the texel at the edge, stretched down the wall)
     a, b, c, d = a[q], b[q], c[q], d[q]
     with open(os.path.join(capdir, "model.mtl"), "w") as fh:
         fh.write("newmtl scan\nKa 1 1 1\nKd 1 1 1\nKs 0 0 0\nillum 1\nmap_Kd texture.jpg\n")

@@ -657,6 +657,7 @@ def load_cal():
 # to the table; side-by-side rows showed it as ~1 mm steps at the seams
 # (2026-11-29). table_corr.py turns this off to measure the raw error.
 USE_LINE_CORR = [True]
+USE_SEEN_THROUGH = [True]   # drop_seen_through (reflection check) on / off
 
 
 def line_correct(Pc, cal):
@@ -748,6 +749,95 @@ def rescue_from_neighbours(P, keep, cell=RESCUE_CELL_MM, above=RESCUE_ABOVE_MM):
             np.maximum(nb, pad[dy:dy + H, dx:dx + W], out=nb)
     ref = nb[ij[:, 1], ij[:, 0]]                    # highest kept point around each point
     return (~keep) & (P[:, 2] > ref + above)        # -inf where nothing is kept: always true
+
+
+SEEN_TOL_MM = 2.0          # drop_seen_through: a sight line must pass this far under a point
+SEEN_MIN_HITS = 4          # ... from this many places behind it
+
+
+def camera_centres(shots, p0):
+    """Camera centre of each shot, in the frame the points are in (mm,
+    relative to the first shot) — where every sight line of that shot starts."""
+    C = (np.array([[s["pose"][a] for a in AXES] for s in shots], float) - p0) * IN_TO_MM
+    for k, s in enumerate(shots):
+        b = float(s["pose"].get("b") or 0.0)
+        if abs(b) > 0.01:
+            C[k] += head_turn(b)[1]
+    return C
+
+
+def drop_seen_through(P, C, step_mm, tol=SEEN_TOL_MM, min_hits=SEEN_MIN_HITS, log=print):
+    """Keep-mask: False for points that cannot be solid, because the camera
+    saw the surface BEHIND them through the place they claim to be.
+
+    A glint or a mirror image of the laser line (glossy relay cases, 2026-11-29:
+    two resistors in front of them came out 36 mm tall) is brighter than the
+    real line in its columns, gets picked, and triangulates to a point
+    floating in the air. Nothing in one frame gives it away, but the scan as
+    a whole does: every measured point proves the straight line from its
+    camera to it was empty. So for the highest point Q of each cell, walk
+    away from the camera along Q's own line of sight: a surface point found
+    d behind it was seen along a line that passes Q's place at a known
+    height. If that is well under Q (tol), from several places (min_hits),
+    Q is not there. A real tall thing never fails this — what is behind it
+    is in its shadow and was not measured at all.
+
+    Guard: the cell behind counts only if its 8 neighbours were measured
+    too and are as low (a thin pin has measured board right beside its
+    shadow). C: camera centre of each point's shot (camera_centres()[sid])."""
+    xyz = P[:, :3]
+    ok = np.isfinite(C).all(1)
+    if ok.sum() < 100:
+        return np.ones(len(P), bool)
+    cell = max(0.25, 1.5 * step_mm)
+    lo = xyz[:, :2].min(0) - cell
+    ij = np.floor((xyz[:, :2] - lo) / cell).astype(np.int64)
+    nx, ny = (ij.max(0) + 2).tolist()
+    flat = ij[:, 0] * ny + ij[:, 1]
+    order = np.argsort(xyz[:, 2], kind="stable")
+    top = np.full(nx * ny, -1, np.int64)
+    top[flat[order]] = order                           # highest point of each cell
+    cells = np.flatnonzero(top >= 0)
+    H = np.full(nx * ny, np.inf, np.float32)
+    H[cells] = xyz[top[cells], 2]
+    Hg = cv2.dilate(H.reshape(nx, ny), np.ones((3, 3), np.uint8)).ravel().astype(np.float64)
+    Hg[~np.isfinite(Hg)] = np.nan                      # a neighbour not measured: no evidence
+    q = top[cells]
+    D = C[q] - xyz[q]
+    L = np.hypot(D[:, 0], D[:, 1])
+    g = np.isfinite(L) & (L > 1.0)
+    cells, q, D, L = cells[g], q[g], D[g], L[g]
+    Q = xyz[q]
+    away = -D[:, :2] / L[:, None]                      # level direction, from the camera
+    Cz = Q[:, 2] + D[:, 2]
+    zfloor = np.nanpercentile(Hg, 0.5) if np.isfinite(Hg).any() else Q[:, 2].min()
+    # how far behind Q a sight line passing tol under it can end
+    reach = (Q[:, 2] - tol - zfloor) * L / np.maximum(Cz - zfloor, 1.0)
+    hits = np.zeros(len(Q), np.int32)
+    ceil = np.full(len(Q), np.inf)
+    act = np.flatnonzero(reach > cell)
+    k = 1
+    while len(act):
+        d = k * cell
+        act = act[reach[act] >= d]
+        if not len(act):
+            break
+        b = Q[act, :2] + away[act] * d
+        i = np.floor((b[:, 0] - lo[0]) / cell).astype(np.int64)
+        j = np.floor((b[:, 1] - lo[1]) / cell).astype(np.int64)
+        ins = (i >= 0) & (i < nx) & (j >= 0) & (j < ny)
+        zb = np.full(len(act), np.nan)
+        zb[ins] = Hg[i[ins] * ny + j[ins]]
+        zray = zb + (Cz[act] - zb) * d / (L[act] + d)  # that sight line's height where Q stands
+        with np.errstate(invalid="ignore"):
+            bad = zray < Q[act, 2] - tol
+        hits[act[bad]] += 1
+        ceil[act[bad]] = np.minimum(ceil[act[bad]], zray[bad])
+        k += 1
+    flagged = hits >= min_hits
+    cut = np.full(nx * ny, np.inf)
+    cut[cells[flagged]] = ceil[flagged] + tol
+    return ~(xyz[:, 2] > cut[flat])
 
 
 def row_tilt(P, prow, other, centres, cell=2.0, min_cells=500):
@@ -896,6 +986,56 @@ def height_grid(P, cell, sweep_axis="y", max_gap_mm=4.0, agg="max"):
     for row in range(H):
         _fill_runs(grid[row, :], 1)
     return grid, lo
+
+
+FILL_SHADOWS = [True]
+SHADOW_REACH = 0.7         # a shadow is at most this long per mm of drop (camera ~30 deg off vertical)
+SHADOW_MARGIN_MM = 1.5
+
+
+def _fill_shadow_runs(line, cell):
+    """One grid line: NaN runs with a measured cell on both sides, no longer
+    than the shadow a step of that height can cast, take the LOWER side's
+    height (in place). -> cells filled"""
+    ok = np.isfinite(line)
+    idx = np.nonzero(ok)[0]
+    if len(idx) < 2:
+        return 0
+    gaps = np.diff(idx)
+    n = 0
+    for k in np.nonzero(gaps > 1)[0]:
+        a, b = idx[k], idx[k + 1]
+        za, zb = float(line[a]), float(line[b])
+        if (b - a - 1) * cell <= SHADOW_REACH * abs(za - zb) + SHADOW_MARGIN_MM:
+            line[a + 1:b] = min(za, zb)
+            n += b - a - 1
+    return n
+
+
+def fill_shadows(grid, cell, sweep_axis="y"):
+    """Close the holes beside tall things with a vertical face (in place).
+
+    Beside a drop the camera cannot see the foot of the wall: the cells in
+    the wall's shadow have no data and the model had a slot there. What is
+    in a shadow is not known, but it is bounded: lower than the sight line
+    that grazed the top edge, and the simplest surface that fits is the
+    lower level carried up to the edge, i.e. a vertical wall where the
+    drop was seen. Only holes short enough to BE the shadow of the step
+    across them are filled (SHADOW_REACH per mm of drop); other holes
+    (drop-outs, unscanned areas) stay holes. Along the sweep first (the
+    camera looks that way), then across it (lines seen from the side).
+    -> cells filled"""
+    H, W = grid.shape
+    n = 0
+    order = ("x", "y") if sweep_axis == "x" else ("y", "x")
+    for ax in order:
+        if ax == "y":
+            for col in np.nonzero(np.isnan(grid).any(0))[0]:
+                n += _fill_shadow_runs(grid[:, col], cell)
+        else:
+            for row in np.nonzero(np.isnan(grid).any(1))[0]:
+                n += _fill_shadow_runs(grid[row, :], cell)
+    return n
 
 
 def smooth_surface(grid, cell, sigma_mm=0.4, sigma_z=0.12, iters=2):
@@ -1101,6 +1241,33 @@ def _gather_points(capdir, man, signal=None, log=print, progress=None, precomput
     P = np.vstack(allP)
     sid = np.concatenate(shot_ids)
     rows_n = int(man.get("rows", 1) or 1)
+    n_seen = 0
+    if USE_SEEN_THROUGH[0] and len(P) and not multi:
+        # Reflections (drop_seen_through), one camera track at a time and
+        # BEFORE the rows are trimmed to their own strips: a neighbouring row
+        # saw the surface from somewhere else, so its points say nothing
+        # about this row's sight lines (3-row scan, 2026-11-30: 11,544 points
+        # dropped at the seams when rows were mixed), and a trimmed row has
+        # no surface left behind the stray points it contributes at the
+        # seams (streaks beside the resistors survived).
+        C = np.full((int(sid.max()) + 1, 3), np.nan)       # patch shots: unknown
+        n_c = min(len(C), len(shots))
+        C[:n_c] = camera_centres(shots, p0)[:n_c]
+        grp = np.zeros(len(P), np.int64)
+        if rows_n > 1:
+            row_of = np.array([s.get("row", 0) for s in shots] + [-1])
+            grp = row_of[np.minimum(sid, len(shots))]
+        keep = np.ones(len(P), bool)
+        step_seen = abs(float(man.get("step", 0.1))) * IN_TO_MM
+        for g_ in np.unique(grp):
+            m_ = grp == g_
+            keep[m_] = drop_seen_through(P[m_], C[sid[m_]], step_seen, log=log)
+        n_seen = int((~keep).sum())
+        if n_seen:
+            man["seen_through_dropped"] = n_seen
+            log("%d points dropped as reflections: the camera saw the surface behind "
+                "them through where they would be" % n_seen)
+            P, sid = P[keep], sid[keep]
     if rows_n > 1 and len(P):
         # Multi-row: rows overlap along the laser line. Keep each point only
         # if it is nearest to its OWN row's stripe centre, so overlaps are
@@ -1391,6 +1558,11 @@ def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
     grid, lo = height_grid(P, dcfg["cell_mm"], "both" if multi else man.get("axis", "y"),
                            max_gap_mm=dcfg["max_gap_mm"],
                            agg=dcfg["agg"] or ("median" if multi else "max"))
+    if FILL_SHADOWS[0]:
+        n_fill = fill_shadows(grid, dcfg["cell_mm"], man.get("axis", "y"))
+        stats["shadow_cells_filled"] = int(n_fill)
+        log("surface: %d cells in the shadow of drop-offs closed with vertical faces "
+            "(%.0f mm2)" % (n_fill, n_fill * dcfg["cell_mm"] ** 2))
     if dcfg.get("smooth"):
         grid = smooth_surface(grid, dcfg["cell_mm"])
     stats["detail"] = detail
