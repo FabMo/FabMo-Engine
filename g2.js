@@ -2157,17 +2157,54 @@ G2.prototype.sendMore = function () {
     }
 };
 
+// Scale factor for sending one axis of a saved machine position back to G2 with G28.3.
+// The saved position is G2's "mpo": always mm for linear axes, degrees for rotary ones.
+// G2 reads a G28.3 value in the current units for X/Y/Z, so mm must become inches on an
+// inch machine. For A/B/C it takes the value as-is (degrees) unless the axis is in linear
+// mode (2) - see cm_set_absolute_origin in FabMo-G2-Core, v101.57.52 and later. Scaling a
+// rotary axis here shrank its table base position by 25.4 on every restart or reconnect.
+//       axis - "x".."c"
+//       unit - current units, "in" or "mm"
+//   axisMode - G2 axis mode for a/b/c (aam/bam/cam): 1 rotary, 2 linear, 3 radius
+function positionRestoreScale(axis, unit, axisMode) {
+    if (unit === "mm") {
+        return 1;
+    }
+    if ((axis === "a" || axis === "b" || axis === "c") && Number(axisMode) !== 2) {
+        return 1;
+    }
+    return 1 / 25.4;
+}
+
+// Current G2 axis modes for A/B/C, from the driver config (aam/bam/cam).
+// Required at call time: config loads this module.
+G2.prototype._axisModes = function () {
+    try {
+        var driverConfig = require("./config").driver;
+        return {
+            a: driverConfig.get("aam"),
+            b: driverConfig.get("bam"),
+            c: driverConfig.get("cam"),
+        };
+    } catch (e) {
+        log.warn("Axis modes unavailable for position restore; treating A/B/C as rotary. (" + e.message + ")");
+        return {};
+    }
+};
+
 // Set the position of the motion system using the G28.3 code (on start)
 // position - An object mapping axes to position values. Axes that are not included will not be updated.
 G2.prototype.setMachinePosition = function (position, callback) {
     var axes = ["x", "y", "z", "a", "b", "c"];
     var gcodes = new stream.Readable();
-    let mult = this.status.unit === "mm" ? 1 : 1 / 25.4; // Convert saved position from mm to current for restore
+    var unit = this.status.unit;
+    var modes = this._axisModes();
     // ** UPDATE INITIAL LOCATION (offsets + values) **
     gcodes.push("G55 \n"); // Set coordinate system to G55 to match FabMo
     axes.forEach(function (axis) {
         // For each axis, if it is in the position object, add a G28.3 command to the stream
         if (position[axis] != undefined) {
+            var mult = positionRestoreScale(axis, unit, modes[axis]);
             gcodes.push("G28.3 " + axis + (position[axis] * mult).toFixed(5) + "\n");
         }
     });
@@ -2249,6 +2286,7 @@ var states = {
 
 // export the class
 exports.G2 = G2;
+exports.positionRestoreScale = positionRestoreScale;
 
 // Convenient names for states
 exports.STAT_INIT = STAT_INIT;
