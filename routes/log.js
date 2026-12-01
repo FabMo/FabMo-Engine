@@ -215,6 +215,13 @@ var getLogBundle = function (req, res, next) {
             } catch (e) {
                 skipped.push("manual-gestures.txt (" + e.message + ")");
             }
+            // Pi supply dips and engine/Pi restarts; the history across
+            // reboots is power-events.log, picked up from the log dir above.
+            try {
+                zip.addFile("power-events.txt", Buffer.from(require("../power_log").summary()));
+            } catch (e) {
+                skipped.push("power-events.txt (" + e.message + ")");
+            }
             if (skipped.length) {
                 zip.addFile("bundle-warnings.txt", Buffer.from("Files skipped:\n" + skipped.join("\n")));
             }

@@ -899,6 +899,17 @@ Engine.prototype.start = function (callback) {
                 callback();
             }.bind(this),
 
+            // Record this engine start, and watch the Pi's under-voltage alarm, in a log
+            // that survives a reboot (power-events.log; goes out in the diagnostic bundle).
+            function start_power_log(callback) {
+                try {
+                    require("./power_log").start();
+                } catch (e) {
+                    log.warn("Power log not started: " + e.message);
+                }
+                callback(null);
+            },
+
             // Start the USB-drive manager to track whether there is a USB drive inserted;
             // ... presence or absence will be used to set the search location for job file loading.
             function start_usb_drive_manager(callback) {

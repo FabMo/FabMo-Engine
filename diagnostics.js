@@ -27,6 +27,13 @@ var CMD_TIMEOUT_MS = 10000;
 var SNAPSHOT_COMMANDS = [
     { title: "Date / uptime", cmd: "date -u '+%Y-%m-%d %H:%M:%S UTC'; uptime" },
     { title: "Throttle flags (vcgencmd get_throttled)", cmd: "vcgencmd get_throttled" },
+    {
+        // The throttle flags above reset at boot. The kernel logs each dip itself, and the
+        // journal keeps earlier boots, so this is the history a reboot would otherwise erase.
+        title: "Under-voltage events in the kernel journal (last 30 days, all boots)",
+        cmd: "journalctl _TRANSPORT=kernel --no-pager -o short-iso --since '-30 days' -g 'undervoltage|under-voltage|voltage normalised' 2>&1 | tail -n 60",
+    },
+    { title: "Recent boots (journal)", cmd: "journalctl --list-boots --no-pager 2>&1 | tail -n 20" },
     { title: "Core temperature", cmd: "vcgencmd measure_temp" },
     { title: "Core voltage", cmd: "vcgencmd measure_volts core" },
     { title: "USB devices (lsusb)", cmd: "lsusb" },
