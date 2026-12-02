@@ -24,6 +24,23 @@ PATH = os.path.join(HERE, "line_corr.json")
 IN_TO_MM = 25.4
 
 
+# The real error along the line (sheet tilt and bow) is smooth. The raw 3 mm
+# bin medians zig-zag by ~0.06 mm rms about it (up to 0.35 mm p-p, 2026-12-02:
+# the camera's 16-px JPEG sawtooth sampled by 3 mm bins) and, interpolated,
+# stamped ridges along the sweep into every scan. So the curve that is used is
+# a local straight-line fit (Gaussian weights) through the bins.
+SMOOTH_MM = 9.0
+
+
+def _smooth(u, f, sigma=None):
+    sigma = sigma or SMOOTH_MM
+    out = np.empty(len(u))
+    for i, u0 in enumerate(u):
+        w = np.exp(-0.5 * ((u - u0) / sigma) ** 2)
+        out[i] = np.polyval(np.polyfit(u - u0, f, 1, w=np.sqrt(w)), 0.0)
+    return out
+
+
 def fit(scan_dir, bin_mm=3.0, every=24):
     import sweep, continuous
     with open(os.path.join(scan_dir, "manifest.json")) as fh:
@@ -62,11 +79,15 @@ def fit(scan_dir, bin_mm=3.0, every=24):
     off = np.median(pr - pr[0], axis=1)             # row offsets = real table slope x row shift
     slope = np.polyfit(np.array(cam) - cam[0], off, 1)[0]
     shape = pr - off[:, None]
-    f = shape.mean(0) - slope * ub
+    raw = shape.mean(0) - slope * ub
+    f = _smooth(ub, raw)
+    raw -= np.interp(0.0, ub, f)
     f -= np.interp(0.0, ub, f)
     agree = float((shape - shape.mean(0)).std())
     lin = np.polyfit(ub, f, 1)
     out = {"u_mm": np.round(ub, 2).tolist(), "dz_mm": np.round(f, 4).tolist(),
+           "dz_raw_mm": np.round(raw, 4).tolist(),
+           "zigzag_removed_rms_mm": round(float((raw - f).std()), 4),
            "table_slope_x_deg": round(float(np.degrees(np.arctan(slope))), 4),
            "tilt_deg": round(float(np.degrees(np.arctan(lin[0]))), 4),
            "bow_rms_mm": round(float((f - np.polyval(lin, ub)).std()), 4),
@@ -80,6 +101,8 @@ def fit(scan_dir, bin_mm=3.0, every=24):
     print("line correction: %d points over %.0f..%.0f mm along the line; tilt %.3f deg, "
           "bow %.2f mm rms, range %.2f..%.2f mm" % (len(ub), ub[0], ub[-1], out["tilt_deg"],
                                                     out["bow_rms_mm"], f.min(), f.max()))
+    print("smoothed over %.0f mm: %.3f mm rms of bin-to-bin zig-zag left out"
+          % (SMOOTH_MM, out["zigzag_removed_rms_mm"]))
     print("rows agree to %.3f mm rms; real table slope in X %.3f deg (left in the data)"
           % (agree, out["table_slope_x_deg"]))
     print("wrote", PATH)

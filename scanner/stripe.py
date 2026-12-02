@@ -313,6 +313,54 @@ CLIP_RELAX = 2.5        # ... and gets this much more room in the colour test
 BG_SCALE, BG_KSIZE, BG_INTERP = 4, 9, cv2.INTER_AREA
 
 
+# The camera's MJPEG flattens a sloping line inside each 16-px block: on the
+# bare table (line at 0.034 px/col) the mean line row per column was a
+# sawtooth of period exactly 16 columns, up to 0.3 px start to end of a block
+# = ridges ALONG the sweep, 2.1 mm apart, ~0.1 mm high (2026-12-02). The
+# fraction of the slope that is lost grows as the line gets dimmer (fixed
+# quantisation against a smaller signal): measured 0.09 / 0.16 / 0.37 / 0.40
+# / 0.60 at signal 136 / 89 / 58 / 49 / 38, i.e. about 140 / signal^1.5.
+# Block means are not affected, so the slope between neighbouring blocks is
+# the true one. Measured with the blue laser at exposure 35 on a flat table
+# only; other slopes and the red laser are untested (blue only, see callers).
+DESTAIR = [True]
+DESTAIR_BLOCK = 16
+DESTAIR_C, DESTAIR_P, DESTAIR_KMAX = 140.0, 1.5, 0.8
+
+
+def destair(pts, block=None, min_fill=10, max_ptp=2.5, max_slope=0.2, max_corr=0.5):
+    """pts [row, col, signal] of a horizontal stripe (one point per column):
+    add back the part of the line's slope the JPEG blocks flattened,
+    + k * slope to the neighbouring blocks * (col - block centre), k from the
+    block's signal. Blocks that are sparsely filled, hold a jump or have no
+    even neighbour are left alone. Returns the points sorted by column."""
+    block = block or DESTAIR_BLOCK
+    if not DESTAIR[0] or len(pts) < 2 * block:
+        return pts
+    pts = pts[np.argsort(pts[:, 1], kind="stable")].copy()
+    r, c = pts[:, 0], pts[:, 1]
+    b = (c // block).astype(np.int64)
+    ub, start, n = np.unique(b, return_index=True, return_counts=True)
+    mr = np.add.reduceat(r, start) / n
+    mc = np.add.reduceat(c, start) / n
+    sig = np.add.reduceat(pts[:, 2], start) / n
+    ok = (n >= min_fill) & (np.maximum.reduceat(r, start) - np.minimum.reduceat(r, start) <= max_ptp)
+    s = np.zeros(len(ub))
+    w = np.zeros(len(ub))
+    for d in (1, -1):                       # slope to the next / the previous block
+        j = np.clip(np.arange(len(ub)) + d, 0, len(ub) - 1)
+        good = ok & ok[j] & (ub[j] - ub == d)
+        sl = np.where(good, (mr[j] - mr) / np.where(good, mc[j] - mc, 1.0), 0.0)
+        good &= np.abs(sl) <= max_slope
+        s += np.where(good, sl, 0.0)
+        w += good
+    s = np.where(w > 0, s / np.maximum(w, 1), 0.0)
+    k = np.minimum(DESTAIR_KMAX, DESTAIR_C / np.maximum(sig, 1.0) ** DESTAIR_P)
+    i = np.searchsorted(ub, b)
+    pts[:, 0] = r + np.clip(k[i] * s[i] * (c - mc[i]), -max_corr, max_corr)
+    return pts
+
+
 def extract_on_only(img_on, min_signal=6.0, snr=3.5, half_window=12, win=31,
                     max_blue=0.15, fast_bg=True, colour="red"):
     """Horizontal stripe from a single laser-ON frame (continuous scans:
@@ -368,7 +416,8 @@ def extract_on_only(img_on, min_signal=6.0, snr=3.5, half_window=12, win=31,
     limit = np.where(_run_medians(Rraw, lab, n) >= CLIP_LEVEL, max_blue * CLIP_RELAX, max_blue)
     ok = (mr > 0) & (np.abs(mb) <= limit * mr)
     pts = pts[ok[lab]]
-    return drop_weak_runs(pts, orientation="horizontal", rel_signal=0.1, ref_cap=150.0)
+    pts = drop_weak_runs(pts, orientation="horizontal", rel_signal=0.1, ref_cap=150.0)
+    return destair(pts) if colour == "blue" else pts
 
 
 def _extract_on_only_full(img_on, min_signal=6.0, snr=3.5, half_window=12, win=31,
@@ -421,7 +470,8 @@ def _extract_on_only_full(img_on, min_signal=6.0, snr=3.5, half_window=12, win=3
         mr, mb = np.median(R[idx]), np.median(B[idx])
         ok[k] = mr > 0 and abs(mb) <= max_blue * mr
     pts = pts[ok[lab]]
-    return drop_weak_runs(pts, orientation="horizontal", rel_signal=0.1, ref_cap=150.0)
+    pts = drop_weak_runs(pts, orientation="horizontal", rel_signal=0.1, ref_cap=150.0)
+    return destair(pts) if colour == "blue" else pts
 
 
 
