@@ -11,7 +11,8 @@
  * form <branch>-<key> (machine-units, opensbp-jogxy_speed,
  * machine-envelope-xmin), so the setting name and the field selector follow
  * from the id; the tab is the tabpanel <section> that contains the field.
- * Labels come from the nearest <label>/<legend> in the app's markup.
+ * Labels come from the nearest <label>/<legend> in the app's markup, and the
+ * unit from the "postfix" span beside the field.
  *
  * Settings that live in another app, are built by script, or need a better
  * label go in setting_map_overrides.json (same entry shape, merged over the
@@ -38,6 +39,28 @@ var OUTPUT = path.join(ROOT, "dashboard/static/js/setting_map.json");
 var BRANCHES = ["machine", "opensbp", "driver", "engine"];
 
 var ENTITIES = { "&amp;": "&", "&nbsp;": " ", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
+
+// The unit shown beside a field. The configuration app fills most of these
+// in by script from the machine's units, keyed by class; the rest are
+// plain text. (The a/b/c-axis ones depend on whether the axis is rotary and
+// are left out.)
+var UNIT_CLASSES = {
+    ips_mmps_label: { in: "in/sec", mm: "mm/sec" },
+    in_mm_label: { in: "in", mm: "mm" },
+    inpm3_mmpm3_label: { in: "in/min\u00b3", mm: "mm/min\u00b3" },
+};
+
+function unitAfter(html) {
+    var end = html.search(/<label\b|<legend\b|<(?:input|select|textarea)\b|<\/section>/);
+    var m = /<span\b[^>]*class="postfix([^"]*)"[^>]*>([\s\S]*?)<\/span>/.exec(end === -1 ? html : html.slice(0, end));
+    if (!m) return null;
+    var classes = m[1].trim().split(/\s+/);
+    for (var i = 0; i < classes.length; i++) {
+        if (UNIT_CLASSES[classes[i]]) return UNIT_CLASSES[classes[i]];
+    }
+    if (/axis/.test(m[1])) return null;
+    return plainText(m[2]) || null;
+}
 
 // Visible text of a label/legend: drop the tooltip span (and everything
 // after it -- tooltips trail the caption), strip tags, collapse whitespace.
@@ -112,6 +135,8 @@ function scanConfigApp(html) {
             if (group) entry.group = group;
             var text = labelsFor[id] || label;
             if (text) entry.label = text;
+            var unit = unitAfter(html.slice(tokenRe.lastIndex));
+            if (unit) entry.unit = unit;
             entries[parts.join(".")] = entry;
             label = null; // a label captions the next field only
         }

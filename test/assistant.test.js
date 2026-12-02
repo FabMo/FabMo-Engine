@@ -124,6 +124,7 @@ describe("get_setting", function () {
     test("gives a feed-rate limit as the screen shows it (per second), not as stored (per minute)", async function () {
         var out = await run("get_setting", { names: ["driver.xfr"] });
         expect(out.settings[0].value).toBe(15);
+        expect(out.settings[0].units).toBe("in/sec");
     });
 });
 
@@ -133,6 +134,8 @@ describe("numbers in the coach's words", function () {
         expect(assistant.fillNumbers("{{ value : driver.xfr }}")).toBe("15");
         expect(assistant.fillNumbers("{{value:machine.wifi_secret}}")).toBe("(not available)");
         expect(assistant.fillNumbers("no markers")).toBe("no markers");
+        expect(assistant.fillNumbers("X is at {{status:posx}}, {{status:state}}")).toBe("X is at 1, idle");
+        expect(assistant.fillNumbers("{{status:job}} {{status:constructor}}")).toBe("(not available) (not available)");
     });
 });
 

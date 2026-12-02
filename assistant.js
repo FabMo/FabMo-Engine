@@ -149,10 +149,14 @@ function describeSetting(name) {
     if (entry.group) out.group = entry.group;
     var value = currentValue(name);
     if (value !== undefined && (value === null || typeof value !== "object")) out.value = asShown(name, value);
+    // the unit printed beside the field, for this machine's units
+    var machineUnits = currentValue("machine.units");
+    if (typeof entry.unit === "string") out.units = entry.unit;
+    else if (entry.unit && entry.unit[machineUnits]) out.units = entry.unit[machineUnits];
     var def = profileDefault(name);
     if (def.value !== undefined) {
         out.default = asShown(name, def.value);
-        if (PER_MINUTE.test(name)) out.units = "per second";
+
         var units = currentValue("machine.units");
         if (def.units && units && def.units !== units) {
             out.default_note =
@@ -565,11 +569,20 @@ function poll(session) {
 }
 
 // Numbers in the coach's words come from here, not from the agent: it
-// writes {{value:NAME}} or {{default:NAME}} and the engine fills them in.
+// writes {{value:NAME}}, {{default:NAME}} or {{status:KEY}} and the engine
+// fills them in.
 function fillNumbers(text) {
     return String(text === undefined || text === null ? "" : text).replace(
-        /\{\{\s*(value|default)\s*:\s*([\w.]+)\s*\}\}/g,
+        /\{\{\s*(value|default|status)\s*:\s*([\w.]+)\s*\}\}/g,
         function (all, which, name) {
+            if (which === "status") {
+                // a live reading: {{status:posx}}, {{status:state}}
+                var status = machine().status || {};
+                var reading = Object.prototype.hasOwnProperty.call(status, name) ? status[name] : undefined;
+                return reading === undefined || reading === null || typeof reading === "object"
+                    ? "(not available)"
+                    : String(reading);
+            }
             var info = describeSetting(name);
             var v = info[which];
             return v === undefined || v === null ? "(not available)" : String(v);

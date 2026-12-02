@@ -78,12 +78,16 @@ These hold whatever the service sends:
 - **Numbers are filled in by the engine**, not the dashboard:
   `{{value:NAME}}` and `{{default:NAME}}` in `say` text and in a
   `say_check` `finding`. A name outside the setting map becomes
-  "(not available)".
-- **Values are as the screen shows them.** The motion board's feed-rate
-  limits (`driver.xfr`, `yfr`, ...) are stored per minute and shown per
-  second; `get_setting` and the markers give the per-second number, with
-  `"units": "per second"`. Other settings carry no per-setting `units`; the
-  result has the machine's `units` ("in" or "mm") at the top.
+  "(not available)". `{{status:KEY}}` gives a live reading from the status
+  report at the moment the text is shown (`{{status:posx}}`,
+  `{{status:state}}`).
+- **Values and units are as the screen shows them.** Each `get_setting`
+  entry carries `units` when the configuration app prints one beside the
+  field ("in/sec", "mm", "in/min³", "steps/unit"...), already resolved for
+  the machine's units; settings with no printed unit have none. The motion
+  board's feed-rate limits (`driver.xfr`, `yfr`, ...) are stored per minute
+  and shown per second; `get_setting` and the markers give the per-second
+  number.
 - **`get_setting` results** also carry `where` (the tab) and `group`, and
   `default_note` when the profile default is written for other units and
   must not be compared.

@@ -21,7 +21,8 @@
         "tabName": "Drivers",
         "field": "#driver-1su",
         "group": "Channel 1",
-        "label": "Unit Value"
+        "label": "Unit Value",
+        "unit": "steps/unit"
     },
     "driver.2ma": {
         "app": "config",
@@ -45,7 +46,8 @@
         "tabName": "Drivers",
         "field": "#driver-2su",
         "group": "Channel 2",
-        "label": "Unit Value"
+        "label": "Unit Value",
+        "unit": "steps/unit"
     },
     "driver.3ma": {
         "app": "config",
@@ -69,7 +71,8 @@
         "tabName": "Drivers",
         "field": "#driver-3su",
         "group": "Channel 3",
-        "label": "Unit Value"
+        "label": "Unit Value",
+        "unit": "steps/unit"
     },
     "driver.4ma": {
         "app": "config",
@@ -93,7 +96,8 @@
         "tabName": "Drivers",
         "field": "#driver-4su",
         "group": "Channel 4",
-        "label": "Unit Value"
+        "label": "Unit Value",
+        "unit": "steps/unit"
     },
     "driver.5ma": {
         "app": "config",
@@ -117,7 +121,8 @@
         "tabName": "Drivers",
         "field": "#driver-5su",
         "group": "Channel 5",
-        "label": "Unit Value"
+        "label": "Unit Value",
+        "unit": "steps/unit"
     },
     "driver.6ma": {
         "app": "config",
@@ -141,7 +146,8 @@
         "tabName": "Drivers",
         "field": "#driver-6su",
         "group": "Channel 6",
-        "label": "Unit Value"
+        "label": "Unit Value",
+        "unit": "steps/unit"
     },
     "driver.aam": {
         "app": "config",
@@ -221,7 +227,11 @@
         "tabName": "Machine",
         "field": "#driver-ct",
         "group": "Machining Parameters (Tool Path Tuning)",
-        "label": "Chordal Tolerance"
+        "label": "Chordal Tolerance",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
     },
     "driver.di10en": {
         "app": "config",
@@ -445,7 +455,8 @@
         "tabName": "General",
         "field": "#driver-si",
         "group": "Logging",
-        "label": "Status Report Interval"
+        "label": "Status Report Interval",
+        "unit": "ms"
     },
     "driver.spde": {
         "app": "config",
@@ -453,7 +464,8 @@
         "tabName": "Machine",
         "field": "#driver-spde",
         "group": "Machining Parameters (Tool Path Tuning)",
-        "label": "Spindle Delay"
+        "label": "Spindle Delay",
+        "unit": "sec"
     },
     "driver.xam": {
         "app": "config",
@@ -469,7 +481,11 @@
         "tabName": "Axes",
         "field": "#driver-xfr",
         "group": "X-Axis",
-        "label": "Feedrate Maximum"
+        "label": "Feedrate Maximum",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
     },
     "driver.xjh": {
         "app": "config",
@@ -477,7 +493,11 @@
         "tabName": "Axes",
         "field": "#driver-xjh",
         "group": "X-Axis",
-        "label": "High Brake Jerk"
+        "label": "High Brake Jerk",
+        "unit": {
+            "in": "in/min³",
+            "mm": "mm/min³"
+        }
     },
     "driver.yam": {
         "app": "config",
@@ -493,7 +513,11 @@
         "tabName": "Axes",
         "field": "#driver-yfr",
         "group": "Y-Axis",
-        "label": "Feedrate Maximum"
+        "label": "Feedrate Maximum",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
     },
     "driver.yjh": {
         "app": "config",
@@ -501,7 +525,11 @@
         "tabName": "Axes",
         "field": "#driver-yjh",
         "group": "Y-Axis",
-        "label": "High Brake Jerk"
+        "label": "High Brake Jerk",
+        "unit": {
+            "in": "in/min³",
+            "mm": "mm/min³"
+        }
     },
     "driver.zam": {
         "app": "config",
@@ -517,7 +545,11 @@
         "tabName": "Axes",
         "field": "#driver-zfr",
         "group": "Z-Axis",
-        "label": "Feedrate Maximum"
+        "label": "Feedrate Maximum",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
     },
     "driver.zjh": {
         "app": "config",
@@ -525,7 +557,11 @@
         "tabName": "Axes",
         "field": "#driver-zjh",
         "group": "Z-Axis",
-        "label": "High Brake Jerk"
+        "label": "High Brake Jerk",
+        "unit": {
+            "in": "in/min³",
+            "mm": "mm/min³"
+        }
     },
     "engine.language": {
         "app": "config",
@@ -581,7 +617,8 @@
         "tabName": "Machine",
         "field": "#machine-auth_timeout",
         "group": "Safety",
-        "label": "Authorization Timeout"
+        "label": "Authorization Timeout",
+        "unit": "seconds"
     },
     "machine.di10ac": {
         "app": "config",
@@ -781,7 +818,11 @@
         "tabName": "Machine",
         "field": "#machine-envelope-xmax",
         "group": "Machine Envelope",
-        "label": "X Max"
+        "label": "X Max",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
     },
     "machine.envelope.xmin": {
         "app": "config",
@@ -789,7 +830,11 @@
         "tabName": "Machine",
         "field": "#machine-envelope-xmin",
         "group": "Machine Envelope",
-        "label": "X Min"
+        "label": "X Min",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
     },
     "machine.envelope.xsize": {
         "app": "config",
@@ -797,7 +842,11 @@
         "tabName": "Machine",
         "field": "#machine-envelope-xsize",
         "group": "Machine Envelope",
-        "label": "X Table Size"
+        "label": "X Table Size",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
     },
     "machine.envelope.ymax": {
         "app": "config",
@@ -805,7 +854,11 @@
         "tabName": "Machine",
         "field": "#machine-envelope-ymax",
         "group": "Machine Envelope",
-        "label": "Y Max"
+        "label": "Y Max",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
     },
     "machine.envelope.ymin": {
         "app": "config",
@@ -813,7 +866,11 @@
         "tabName": "Machine",
         "field": "#machine-envelope-ymin",
         "group": "Machine Envelope",
-        "label": "Y Min"
+        "label": "Y Min",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
     },
     "machine.envelope.ysize": {
         "app": "config",
@@ -821,7 +878,11 @@
         "tabName": "Machine",
         "field": "#machine-envelope-ysize",
         "group": "Machine Envelope",
-        "label": "Y Table Size"
+        "label": "Y Table Size",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
     },
     "machine.envelope.zmax": {
         "app": "config",
@@ -829,7 +890,11 @@
         "tabName": "Machine",
         "field": "#machine-envelope-zmax",
         "group": "Machine Envelope",
-        "label": "Z Max"
+        "label": "Z Max",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
     },
     "machine.envelope.zmin": {
         "app": "config",
@@ -837,7 +902,11 @@
         "tabName": "Machine",
         "field": "#machine-envelope-zmin",
         "group": "Machine Envelope",
-        "label": "Z Min"
+        "label": "Z Min",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
     },
     "machine.envelope.zsize": {
         "app": "config",
@@ -845,7 +914,11 @@
         "tabName": "Machine",
         "field": "#machine-envelope-zsize",
         "group": "Machine Envelope",
-        "label": "Z Travel Size"
+        "label": "Z Travel Size",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
     },
     "machine.features.atc": {
         "app": "config",
@@ -933,7 +1006,8 @@
         "tabName": "Machine",
         "field": "#machine-manual-press_delay",
         "group": "Manual Control",
-        "label": "Fixed Move Delay"
+        "label": "Fixed Move Delay",
+        "unit": "ms"
     },
     "machine.manual.xy_jerk": {
         "app": "config",
@@ -941,7 +1015,11 @@
         "tabName": "Machine",
         "field": "#machine-manual-xy_jerk",
         "group": "Manual Control",
-        "label": "XY Max Jerk"
+        "label": "XY Max Jerk",
+        "unit": {
+            "in": "in/min³",
+            "mm": "mm/min³"
+        }
     },
     "machine.manual.xy_max": {
         "app": "config",
@@ -949,7 +1027,11 @@
         "tabName": "Machine",
         "field": "#machine-manual-xy_max",
         "group": "Manual Control",
-        "label": "Max XY Speed"
+        "label": "Max XY Speed",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
     },
     "machine.manual.xy_min": {
         "app": "config",
@@ -957,7 +1039,11 @@
         "tabName": "Machine",
         "field": "#machine-manual-xy_min",
         "group": "Manual Control",
-        "label": "Min XY Speed"
+        "label": "Min XY Speed",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
     },
     "machine.manual.z_fast_speed": {
         "app": "config",
@@ -965,7 +1051,11 @@
         "tabName": "Machine",
         "field": "#machine-manual-z_fast_speed",
         "group": "Manual Control",
-        "label": "Z Speed Fast"
+        "label": "Z Speed Fast",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
     },
     "machine.manual.z_jerk": {
         "app": "config",
@@ -973,7 +1063,11 @@
         "tabName": "Machine",
         "field": "#machine-manual-z_jerk",
         "group": "Manual Control",
-        "label": "Z Max Jerk"
+        "label": "Z Max Jerk",
+        "unit": {
+            "in": "in/min³",
+            "mm": "mm/min³"
+        }
     },
     "machine.manual.z_slow_speed": {
         "app": "config",
@@ -981,7 +1075,11 @@
         "tabName": "Machine",
         "field": "#machine-manual-z_slow_speed",
         "group": "Manual Control",
-        "label": "Z Speed Slow"
+        "label": "Z Speed Slow",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
     },
     "machine.softlimits_on": {
         "app": "config",
@@ -1053,7 +1151,11 @@
         "tabName": "Axes",
         "field": "#opensbp-jogxy_speed",
         "group": "X-Axis",
-        "label": "Jog Velocity"
+        "label": "Jog Velocity",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
     },
     "opensbp.jogy_speed": {
         "app": "config",
@@ -1061,7 +1163,11 @@
         "tabName": "Axes",
         "field": "#opensbp-jogy_speed",
         "group": "Y-Axis",
-        "label": "Jog Velocity"
+        "label": "Jog Velocity",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
     },
     "opensbp.jogz_speed": {
         "app": "config",
@@ -1069,7 +1175,11 @@
         "tabName": "Axes",
         "field": "#opensbp-jogz_speed",
         "group": "Z-Axis",
-        "label": "Jog Velocity"
+        "label": "Jog Velocity",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
     },
     "opensbp.safeZpullUp": {
         "app": "config",
@@ -1077,7 +1187,11 @@
         "tabName": "Machine",
         "field": "#opensbp-safeZpullUp",
         "group": "Z-Lift",
-        "label": "Height"
+        "label": "Height",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
     },
     "opensbp.xy_maxjerk": {
         "app": "config",
@@ -1085,7 +1199,11 @@
         "tabName": "Axes",
         "field": "#opensbp-xy_maxjerk",
         "group": "X-Axis",
-        "label": "Maximum Jerk"
+        "label": "Maximum Jerk",
+        "unit": {
+            "in": "in/min³",
+            "mm": "mm/min³"
+        }
     },
     "opensbp.y_maxjerk": {
         "app": "config",
@@ -1093,7 +1211,11 @@
         "tabName": "Axes",
         "field": "#opensbp-y_maxjerk",
         "group": "Y-Axis",
-        "label": "Maximum Jerk"
+        "label": "Maximum Jerk",
+        "unit": {
+            "in": "in/min³",
+            "mm": "mm/min³"
+        }
     },
     "opensbp.z_maxjerk": {
         "app": "config",
@@ -1101,6 +1223,10 @@
         "tabName": "Axes",
         "field": "#opensbp-z_maxjerk",
         "group": "Z-Axis",
-        "label": "Maximum Jerk"
+        "label": "Maximum Jerk",
+        "unit": {
+            "in": "in/min³",
+            "mm": "mm/min³"
+        }
     }
 }
