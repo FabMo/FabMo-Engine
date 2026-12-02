@@ -729,6 +729,7 @@ body[class*="theme-"] .ts-job .ts-job-repeat.on { color: #32b433; }
 }
 .ts-postable td { text-align: right; padding: 2px 8px; font-size: 0.95em; }
 .ts-postable td.ts-axis { font-weight: 700; text-align: left; color: #7f8c8d; }
+.ts-postable td.ts-axis-unit { text-align: left; padding-left: 0; color: #7f8c8d; }
 
 .ts-sensors {
     display: flex; justify-content: center; gap: 6px 14px; flex-wrap: wrap;
