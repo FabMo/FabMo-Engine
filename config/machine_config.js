@@ -459,7 +459,6 @@ MachineConfig.prototype.update = function (data, callback, force) {
             "z_speed",
             "xy_increment",
             "z_increment",
-            "abc_increment",
             "xy_min",
             "xy_max",
             "xy_jerk",
@@ -470,6 +469,34 @@ MachineConfig.prototype.update = function (data, callback, force) {
         ].forEach(
             function (key) {
                 if (!(key in incomingManual)) {
+                    this._cache.manual[key] = round(this._cache.manual[key] * conv, new_units);
+                }
+            }.bind(this)
+        );
+
+        // A/B/C keypad values are lengths only when the axis is set up as
+        // linear; for a rotary axis they are degrees and stay as they are.
+        // abc_increment is one value shared by all three axes, so it is
+        // converted only when none of them is rotary.
+        var axisModes = {};
+        try {
+            axisModes = config.driver.getMany(["aam", "bam", "cam"]) || {};
+        } catch (e) {
+            log.warn("Axis modes unavailable for unit change; leaving A/B/C keypad values alone. (" + e.message + ")");
+        }
+        var manualKeys = [];
+        ["a", "b"].forEach(function (axis) {
+            if (u.isLinearAxisMode(axisModes[axis + "am"])) {
+                manualKeys.push(axis + "_fast_speed", axis + "_slow_speed", axis + "_jerk");
+            }
+        });
+        var abcModes = [axisModes.aam, axisModes.bam, axisModes.cam].map(Number);
+        if (abcModes.indexOf(2) !== -1 && abcModes.indexOf(1) === -1 && abcModes.indexOf(3) === -1) {
+            manualKeys.push("abc_increment");
+        }
+        manualKeys.forEach(
+            function (key) {
+                if (!(key in incomingManual) && typeof this._cache.manual[key] === "number") {
                     this._cache.manual[key] = round(this._cache.manual[key] * conv, new_units);
                 }
             }.bind(this)
@@ -531,26 +558,8 @@ MachineConfig.prototype.update = function (data, callback, force) {
         }
     }
 
-    //  Define Envelope for G2 (G2 stores travel limits in mm internally)
-    var envConv = this._cache.units === "in" ? 25.4 : 1;
-    if ("xmin" in this._cache.envelope) {
-        this.machine.driver.command({ xtn: this._cache.envelope["xmin"] * envConv });
-    }
-    if ("xmax" in this._cache.envelope) {
-        this.machine.driver.command({ xtm: this._cache.envelope["xmax"] * envConv });
-    }
-    if ("ymin" in this._cache.envelope) {
-        this.machine.driver.command({ ytn: this._cache.envelope["ymin"] * envConv });
-    }
-    if ("ymax" in this._cache.envelope) {
-        this.machine.driver.command({ ytm: this._cache.envelope["ymax"] * envConv });
-    }
-    if ("zmin" in this._cache.envelope) {
-        this.machine.driver.command({ ztn: this._cache.envelope["zmin"] * envConv });
-    }
-    if ("zmax" in this._cache.envelope) {
-        this.machine.driver.command({ ztm: this._cache.envelope["zmax"] * envConv });
-    }
+    //  Define Envelope for G2
+    this.sendEnvelopeToDriver();
     if ("limits_on" in this._cache) {
         // Kept in sync for completeness only -- G2 ignores "lim" (see LIMIT_INPUT_ACTION above).
         this.machine.driver.command({ lim: this._cache.limits_on ? 1 : 0 });
@@ -564,6 +573,34 @@ MachineConfig.prototype.update = function (data, callback, force) {
             callback(err);
         } else {
             callback(null, data);
+        }
+    });
+};
+
+// Send the envelope to G2 as its travel limits (xtn/xtm, ytn/ytm, ztn/ztm).
+// G2 converts these itself when it is in inches, so they go in G2's current
+// units (see util.driverLengthScale). They used to be sent as mm always, which
+// is right only while G2 is in mm - at power-up - and left the limits 25.4x
+// too large on an inch machine after any later settings save.
+MachineConfig.prototype.sendEnvelopeToDriver = function () {
+    var driver = this.machine && this.machine.driver;
+    var envelope = this._cache.envelope;
+    if (!driver || !envelope) {
+        return;
+    }
+    var scale = u.driverLengthScale(this._cache.units, driver.status && driver.status.unit);
+    [
+        ["xmin", "xtn"],
+        ["xmax", "xtm"],
+        ["ymin", "ytn"],
+        ["ymax", "ytm"],
+        ["zmin", "ztn"],
+        ["zmax", "ztm"],
+    ].forEach(function (pair) {
+        if (pair[0] in envelope) {
+            var cmd = {};
+            cmd[pair[1]] = envelope[pair[0]] * scale;
+            driver.command(cmd);
         }
     });
 };

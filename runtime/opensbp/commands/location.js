@@ -1,5 +1,6 @@
 var log = require("../../../log").logger("sbp");
 var config = require("../../../config");
+var u = require("../../../util");
 
 // location.js provides 2 functions for the manipulation of location by several different commands
 // These functions serve the VA Command, all the ZERO Commands, and ST
@@ -32,22 +33,11 @@ function offsets(args, callback) {
             if (this.config.machine._cache.units === "in") {
                 unitConv = 0.039370079;
             }
-            // Deal with unit conversion for ABC which can be rotary(1);linear(2);radius(3)
-            if (this.config.driver._cache.aam === 1) {
-                var unitConvA = 1; //never a converion for rotary
-            } else {
-                unitConvA = unitConv; // linear use current units
-            }
-            if (this.config.driver._cache.bam === 1) {
-                var unitConvB = 1;
-            } else {
-                unitConvB = unitConv;
-            }
-            if (this.config.driver._cache.cam === 1) {
-                var unitConvC = 1;
-            } else {
-                unitConvC = unitConv;
-            }
+            // Unit conversion for ABC, which can be disabled(0);rotary(1);linear(2);radius(3).
+            // Only a linear axis is a length; G2 takes every other mode in degrees, unconverted.
+            var unitConvA = u.isLinearAxisMode(this.config.driver._cache.aam) ? unitConv : 1;
+            var unitConvB = u.isLinearAxisMode(this.config.driver._cache.bam) ? unitConv : 1;
+            var unitConvC = u.isLinearAxisMode(this.config.driver._cache.cam) ? unitConv : 1;
 
             // Set up the G55 offsets to be set
             if (args[0] !== undefined) {

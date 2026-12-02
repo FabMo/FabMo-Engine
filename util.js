@@ -506,6 +506,30 @@ var in2mm = function (inch) {
     return inch * 25.4;
 };
 
+// True when G2 treats an A/B/C axis as a length rather than an angle.
+// G2 converts values for those axes only in linear mode (2); disabled (0),
+// rotary (1) and radius (3) values are degrees and are never unit-converted.
+//   mode - the axis mode (aam/bam/cam); may arrive as a number or a string
+var isLinearAxisMode = function (mode) {
+    return Number(mode) === 2;
+};
+
+// Scale factor for sending a length held in the machine config to G2 as a
+// setting it converts itself (travel limits, for instance). G2 reads such a
+// value in whatever unit mode it is in at that moment, so the value has to be
+// expressed in G2's units, not converted to mm: sending mm to a G2 that is in
+// inches gets multiplied by 25.4 a second time.
+//   configUnits - units the config value is in, "in" or "mm"
+//   driverUnits - G2's current units, "in" or "mm"; anything else (no status
+//                 report seen yet) is taken as mm, which is how G2 powers up
+var driverLengthScale = function (configUnits, driverUnits) {
+    var target = driverUnits === "in" ? "in" : "mm";
+    if (configUnits === target) {
+        return 1;
+    }
+    return configUnits === "in" ? 25.4 : 1 / 25.4;
+};
+
 // Unit type normalizer
 var unitType = function (u) {
     u = String(u).trim().toLowerCase();
@@ -758,6 +782,8 @@ exports.mm2in = mm2in;
 exports.in2mmR = in2mmR;
 exports.mm2inR = mm2inR;
 exports.unitType = unitType;
+exports.isLinearAxisMode = isLinearAxisMode;
+exports.driverLengthScale = driverLengthScale;
 exports.diskSync = diskSync;
 
 //For unit testing, anything labeled private is for unit testing only

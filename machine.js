@@ -794,23 +794,7 @@ Machine.prototype.restoreDriverState = function (callback) {
                                     config.machine.save(function () {
                                         // Send the envelope values to the driver directly
                                         // (machine config apply would trigger unit conversion again, so we do it manually)
-                                        var envelope = config.machine._cache.envelope;
-                                        if (envelope) {
-                                            // G2 stores travel limits in mm internally
-                                            var eConv = config.machine._cache.units === "in" ? 25.4 : 1;
-                                            var envCmds = {};
-                                            if ("xmin" in envelope) envCmds.xtn = envelope.xmin * eConv;
-                                            if ("xmax" in envelope) envCmds.xtm = envelope.xmax * eConv;
-                                            if ("ymin" in envelope) envCmds.ytn = envelope.ymin * eConv;
-                                            if ("ymax" in envelope) envCmds.ytm = envelope.ymax * eConv;
-                                            if ("zmin" in envelope) envCmds.ztn = envelope.zmin * eConv;
-                                            if ("zmax" in envelope) envCmds.ztm = envelope.zmax * eConv;
-                                            for (var ek in envCmds) {
-                                                var cmd = {};
-                                                cmd[ek] = envCmds[ek];
-                                                this.driver.command(cmd);
-                                            }
-                                        }
+                                        config.machine.sendEnvelopeToDriver();
 
                                         config.opensbp.save(function () {
                                             // Step 8: Trigger G2 position recalculation via the Z-jog hack
