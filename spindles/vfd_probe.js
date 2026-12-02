@@ -11,6 +11,12 @@
 // Address), so trying Delta first is safe. Yaskawa and Lenze both use
 // low-numbered registers but at different addresses, so a successful read
 // at one drive's address will typically fail at the other.
+//
+// The two Lenze families do not answer each other's probe. The i510 keeps
+// its status block at 2001+ and rejects the SMVector's 6-register read at 24
+// with exception 02 (verified on a drive); the SMVector only allows a
+// multi-register read at 24, so it rejects the i510 block read. They also
+// ship from ShopBot on different serial formats (i510 8N2, SMVector 8E1).
 
 const fs = require("fs");
 const path = require("path");
@@ -32,6 +38,7 @@ const SETTINGS_PATH = path.join(SETTINGS_DIR, "spindle1_settings.json");
 const PROBE_ORDER = [
     "spin-DT-1hp-delta",     // Delta DT/MS300 — 0x2100-range registers, distinct from Lenze/Yaskawa
     "spin-PRS5-yaskawaD",    // Yaskawa V1000 — low register set, FC16 writes
+    "spin-lenze-i510",       // Lenze i510 — status block at 2001+, 8N2
     "spin-DT-1hp-lenze",     // Lenze SMVector — low register set
 ];
 
@@ -52,7 +59,19 @@ function listTemplates() {
 // Try one template with a given (address, parity) combo. Resolves with the
 // template object on a successful read, null on any failure. Always closes
 // the port.
+//
+// A template may set PROBE_RETRIES to repeat a read that timed out: the
+// Lenze i510 occasionally misses the first frame after the port opens. A
+// Modbus exception is a real answer and is never retried.
 async function tryTemplate(ttyPath, templateName, address, parity) {
+    const retries = loadTemplate(templateName).VFD_Settings.PROBE_RETRIES || 0;
+    for (let attempt = 0; ; attempt++) {
+        const res = await tryTemplateOnce(ttyPath, templateName, address, parity);
+        if (res.template || !res.timedOut || attempt >= retries) return res.template;
+    }
+}
+
+async function tryTemplateOnce(ttyPath, templateName, address, parity) {
     const tpl = loadTemplate(templateName);
     const s = tpl.VFD_Settings;
     const addr = address != null ? address : s.MB_ADDRESS;
@@ -74,13 +93,13 @@ async function tryTemplate(ttyPath, templateName, address, parity) {
         const res = await client.readHoldingRegisters(s.Registers.TRIG_READ_FREQ, s.READ_LENGTH || 1);
         if (res && Array.isArray(res.data) && res.data.length > 0) {
             log.info(`Probe: ${templateName} responded at addr ${addr} parity ${par} with ${res.data.length} registers: [${res.data.join(", ")}]`);
-            return tpl;
+            return { template: tpl };
         }
         log.info(`Probe: ${templateName} addr ${addr} parity ${par} read returned no data`);
-        return null;
+        return { template: null };
     } catch (e) {
         log.info(`Probe: ${templateName} addr ${addr} parity ${par} failed: ${e.message}`);
-        return null;
+        return { template: null, timedOut: e.modbusCode === undefined };
     } finally {
         try {
             if (client.isOpen) await client.close();
@@ -158,6 +177,7 @@ function installTemplate(templateName, ttyPath, address, parity) {
     // Probe-time hints aren't part of the runtime settings
     delete tpl.VFD_Settings.PROBE_ADDRESSES;
     delete tpl.VFD_Settings.PROBE_PARITIES;
+    delete tpl.VFD_Settings.PROBE_RETRIES;
     writeSettings(tpl);
     log.info(`Installed template ${templateName} -> ${SETTINGS_PATH} (COM_PORT=${ttyPath}, MB_ADDRESS=${tpl.VFD_Settings.MB_ADDRESS}, PARITY=${tpl.VFD_Settings.PARITY})`);
     return tpl;
