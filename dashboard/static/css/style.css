@@ -4433,6 +4433,176 @@ body.fabmo-training #right-menu,
 body.fabmo-training #dro-tab {
 	display: none !important;
 }
+/* ----- Assist mode (coach.js startAssist): the same panel helping with
+   the REAL machine. Same layout as a lesson; the banner drops the hazard
+   stripes, which mean "simulated". */
+body.fabmo-assist #coach-banner {
+	background: #2980b9;
+}
+/* The assistant's panel carries a conversation and a check list, so on a
+   short screen the character gives up room to the words. */
+@media (max-height: 760px) {
+	body.fabmo-assist #coach-bar .coach-sprite-box {
+		zoom: 0.5;
+		margin-top: 0;
+	}
+}
+body.fabmo-assist #coach-bar .coach-text {
+	min-height: 4.7em; /* three lines */
+}
+body.fabmo-assist #coach-bar .coach-checks {
+	max-height: 30%;
+}
+
+body.fabmo-assist .tab-bar {
+	box-shadow: inset 0 -4px 0 #2980b9;
+}
+/* what the customer last asked, above the coach's reply */
+#coach-bar .coach-you {
+	font-size: 0.85rem;
+	line-height: 1.4;
+	color: #5d6d7e;
+	background: #f4f5f7;
+	border-radius: 5px;
+	padding: 5px 8px;
+	margin-bottom: 8px;
+	max-height: 4.2em;
+	overflow-y: auto;
+	overflow-wrap: anywhere;
+}
+
+/* the customer's message has been sent and nothing has come back yet */
+#coach-bar .coach-you.coach-you-pending::after {
+    content: " \2026";
+    animation: coach-pending 1.2s steps(2, start) infinite;
+}
+
+@keyframes coach-pending {
+    to {
+        visibility: hidden;
+    }
+}
+/* the visible check list: one line per diagnostic step, result at the end */
+#coach-bar .coach-checks {
+	list-style: none;
+	margin: 8px 0 0;
+	padding: 6px 0 0;
+	border-top: 1px solid #e1e4e8;
+	font-size: 0.85rem;
+	line-height: 1.35;
+	flex: 0 1 auto;
+	max-height: 40%;
+	overflow-y: auto;
+	scrollbar-width: thin;
+}
+#coach-bar .coach-checks li {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0 6px;
+	padding: 2px 0;
+	color: #2c3e50;
+}
+#coach-bar .coach-check-mark {
+	flex: 0 0 1em;
+	text-align: center;
+	font-family: 'source_sans_probold', "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+#coach-bar .coach-check-label {
+	flex: 1 1 0;
+	min-width: 0;
+}
+#coach-bar .coach-check-result {
+	flex: 1 0 100%;
+	padding-left: calc(1em + 6px);
+	color: #7f8c8d;
+	font-size: 0.8rem;
+	overflow-wrap: anywhere;
+}
+#coach-bar .coach-check-result:empty {
+	display: none;
+}
+#coach-bar .coach-check-running .coach-check-mark::before {
+	content: "\25CF";
+	color: #b8c8d4;
+	animation: coach-caret 0.9s steps(1) infinite;
+}
+#coach-bar .coach-check-ok .coach-check-mark::before {
+	content: "\2713";
+	color: #27ae60;
+}
+#coach-bar .coach-check-found .coach-check-mark::before {
+	content: "!";
+	color: #c77700;
+}
+#coach-bar .coach-check-found .coach-check-label,
+#coach-bar .coach-check-found .coach-check-result {
+	color: #8a5200;
+}
+#coach-bar .coach-check-skipped .coach-check-mark::before {
+	content: "\2013";
+	color: #b8c8d4;
+}
+#coach-bar .coach-check-skipped .coach-check-label {
+	color: #95a5a6;
+}
+/* the way out to a person: a quiet link, always in the footer */
+#coach-bar .coach-tech {
+	padding: 0;
+	margin: 0;
+	border: 0;
+	background: none;
+	color: #2980b9;
+	font-family: "source_sans_proregular", "Helvetica Neue", Helvetica, Arial, sans-serif;
+	font-size: 0.8rem;
+	text-decoration: underline;
+	cursor: pointer;
+}
+/* the customer's text box, docked under the dialog card (compact, not the
+   Foundation form defaults) */
+#coach-rail .coach-ask {
+	flex: 0 0 auto;
+	display: flex;
+	gap: 6px;
+	align-items: stretch;
+	margin: 0;
+}
+#coach-rail .coach-ask textarea {
+	flex: 1 1 auto;
+	min-width: 0;
+	height: auto;
+	min-height: 0;
+	margin: 0;
+	padding: 6px 8px;
+	resize: none;
+	font-family: "source_sans_proregular", "Helvetica Neue", Helvetica, Arial, sans-serif;
+	font-size: 0.9rem;
+	line-height: 1.35;
+	color: #2c3e50;
+	background: #fff;
+	border: 1px solid #b8c8d4;
+	border-radius: 5px;
+	box-shadow: none;
+}
+#coach-rail .coach-ask textarea:focus {
+	border-color: #2980b9;
+	outline: none;
+}
+#coach-rail .coach-ask button {
+	flex: 0 0 auto;
+	margin: 0;
+	padding: 0 10px;
+	border: 1px solid #2471a3;
+	border-radius: 5px;
+	background: #2980b9;
+	color: #fff;
+	font-family: 'source_sans_probold', "Helvetica Neue", Helvetica, Arial, sans-serif;
+	font-size: 0.85rem;
+	cursor: pointer;
+}
+#coach-rail .coach-ask button:hover {
+	background: #2471a3;
+}
 /* Dashboard-side coach-marks (the same rules are injected into app iframes) */
 .coach-highlight {
 	outline: 3px solid #d9a420 !important;

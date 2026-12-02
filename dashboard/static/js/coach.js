@@ -11,6 +11,15 @@
  * (coach-sprite.js) whose router carriage types each line out, and an
  * optional isometric view of the simulated machine (coach-machine.js) that
  * lessons can bring on stage so the trainee sees their moves play out.
+ *
+ * The same panel has a second mode, ASSIST (startAssist), for helping with
+ * the REAL machine: no simulator, no stage. Steps arrive from outside one
+ * at a time (showStep) instead of from lessons.json, a check list shows the
+ * diagnostic steps as they run (check), a text box takes the customer's
+ * side of the conversation (onAsk), and showSetting opens the app and tab a
+ * setting lives on and spotlights its field, using setting_map.json. Assist
+ * mode only reads and points: it never changes a setting or moves the
+ * machine -- the customer does that by hand.
  */
 define(function (require) {
     "use strict";
@@ -21,6 +30,7 @@ define(function (require) {
     var CoachMachine = require("./coach-machine.js");
     var CoachKeypad = require("./coach-keypad.js");
     var LESSONS = require("./lessons.json");
+    var SETTING_MAP = require("./setting_map.json");
 
     var TYPE_MS = 22; // ms per typed character
     var TYPE_LINE = 30; // virtual carriage line length, chars (~the DRO-width rail)
@@ -62,6 +72,31 @@ define(function (require) {
         ".coach-highlight{outline:3px solid #d9a420 !important;outline-offset:2px;" +
         "border-radius:4px;animation:coach-pulse 1.2s ease-in-out infinite;}" +
         "@keyframes coach-pulse{0%,100%{outline-color:#d9a420;}50%{outline-color:rgba(217,164,32,0.25);}}";
+
+    var noop = function () {};
+
+    function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, function (c) {
+            return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+        });
+    }
+
+    // Text arriving from outside the dashboard (assist mode) is shown as
+    // text, never as markup; **bold** is the one piece of formatting kept.
+    function plainToHtml(s) {
+        return escapeHtml(s).replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+    }
+
+    // "machine.envelope.xmin" -> config.machine.envelope.xmin
+    function configValue(config, name) {
+        var v = config;
+        var parts = name.split(".");
+        for (var i = 0; i < parts.length; i++) {
+            if (v === null || typeof v !== "object") return undefined;
+            v = v[parts[i]];
+        }
+        return v !== null && typeof v === "object" ? undefined : v;
+    }
 
     // watch specs from lessons.json -> predicate over sim actions
     function compileWatch(spec) {
@@ -106,7 +141,8 @@ define(function (require) {
                 var c = a.code || {};
                 var v;
                 if ((c.axis || "").toLowerCase() === spec.axis) v = c.speed !== undefined ? c.speed : c.dist;
-                else if ((c.second_axis || "").toLowerCase() === spec.axis) v = c.second_speed !== undefined ? c.second_speed : c.second_dist;
+                else if ((c.second_axis || "").toLowerCase() === spec.axis)
+                    v = c.second_speed !== undefined ? c.second_speed : c.second_dist;
                 else return false;
                 if (spec.dir === "neg") return v < 0;
                 if (spec.dir === "pos") return v > 0;
@@ -156,24 +192,53 @@ define(function (require) {
                     // confetti on the stage AND from the coach
                     self.machine.celebrate();
                     if (self.sprite) self.sprite.celebrate();
-                    self.stepIndex++;
-                    self._showStep();
+                    self._next();
                 }
-            } else if (step.watch && step.watch.type === "app") {
-                // "app" watches advance when the trainee navigates to an app
-                // (e.g. opening the Previewer from the Job Manager).
-                var want = step.watch.id;
-                var cur = self.context.current_app_id;
-                if (Array.isArray(want) ? want.indexOf(cur) !== -1 : cur === want) {
-                    self.stepIndex++;
-                    self._showStep();
-                }
-            } else if (checkPositionWatch(step.watch, status)) {
-                self.stepIndex++;
-                self._showStep();
+            } else if (self._checkAppWatch(step)) {
+                self._next();
+            } else if (checkPositionWatch(step.watch, status) || self._checkMovedWatch(step, status)) {
+                self._next();
             }
         });
     }
+
+    // Leave the current step: show whatever comes next, then tell the step's
+    // owner it is over (onDone may queue further steps).
+    Coach.prototype._next = function () {
+        var step = this.lesson && this.lesson.steps[this.stepIndex];
+        this.stepIndex++;
+        this._showStep();
+        if (step && typeof step.onDone === "function") step.onDone();
+    };
+
+    // "app" watches advance when the user navigates to an app (e.g. opening
+    // the Previewer from the Job Manager).
+    Coach.prototype._checkAppWatch = function (step) {
+        if (!step.watch || step.watch.type !== "app") return false;
+        var want = step.watch.id;
+        var cur = this.context.current_app_id;
+        return Array.isArray(want) ? want.indexOf(cur) !== -1 : cur === want;
+    };
+
+    // "moved" watches advance when the tool has actually moved since the
+    // step came up: {type:"moved"} for any axis, {type:"moved", axis:"x"}
+    // for one. Assist mode uses it to confirm a fix ("jog, and I'll watch").
+    Coach.prototype._checkMovedWatch = function (step, status) {
+        if (!step.watch || step.watch.type !== "moved") return false;
+        var axes = step.watch.axis ? [step.watch.axis] : ["x", "y", "z", "a", "b", "c"];
+        if (!step._base) {
+            step._base = {};
+            axes.forEach(function (a) {
+                step._base[a] = status["pos" + a];
+            });
+            return false;
+        }
+        return axes.some(function (a) {
+            var v = status["pos" + a];
+            var b = step._base[a];
+            return typeof v === "number" && typeof b === "number" && Math.abs(v - b) > 0.001;
+        });
+    };
 
     Coach.prototype.start = function (lessonId, callback) {
         callback = callback || function () {};
@@ -182,6 +247,7 @@ define(function (require) {
         if (!lesson) return callback("Unknown lesson: " + lessonId);
         var err = this.sim.enter();
         if (err) return callback(err.message);
+        this.mode = "lesson";
         this.lesson = lesson;
         this.stepIndex = 0;
         this._buildUI();
@@ -204,9 +270,34 @@ define(function (require) {
 
     Coach.prototype.exit = function () {
         if (!this.lesson) return;
+        var assist = this.mode === "assist";
+        if (assist) this._helpClosed();
         this.lesson = null;
+        this.mode = null;
         clearInterval(this._typeTimer);
+        this._typeTimer = null;
+        this._typeState = null;
+        clearInterval(this._assistTimer);
+        clearTimeout(this._dwellTimer);
         this._clearHighlights();
+        if (!assist) this._exitSim();
+        if (this._ui) {
+            if (this.sprite) this.sprite.destroy();
+            this.sprite = null;
+            this._ui.banner.remove();
+            this._ui.rail.remove();
+            this._ui.arena.remove();
+            this._ui = null;
+        }
+        $(window).off("resize.coach");
+        $("body").removeClass("fabmo-training fabmo-assist");
+        // Land back on the lesson list, not in the no-longer-simulated app.
+        // (Assist mode worked on the real machine: stay where the user is.)
+        if (!assist) this.context.launchApp("fabmo-training", {}, function () {});
+    };
+
+    // Lesson teardown: everything that belongs to the simulated machine.
+    Coach.prototype._exitSim = function () {
         this.machine.hide();
         this.machine.setPattern(null);
         this._traceLeft = null;
@@ -223,18 +314,6 @@ define(function (require) {
             this._practiceJobId = null;
         }
         this._practiceLoading = false;
-        if (this._ui) {
-            if (this.sprite) this.sprite.destroy();
-            this.sprite = null;
-            this._ui.banner.remove();
-            this._ui.rail.remove();
-            this._ui.arena.remove();
-            this._ui = null;
-        }
-        $(window).off("resize.coach");
-        $("body").removeClass("fabmo-training");
-        // Land back on the lesson list, not in the no-longer-simulated app.
-        this.context.launchApp("fabmo-training", {}, function () {});
     };
 
     Coach.prototype._onAction = function (action) {
@@ -249,10 +328,7 @@ define(function (require) {
         }
         var step = this.lesson.steps[this.stepIndex];
         if (step && step._watch === undefined) step._watch = compileWatch(step.watch);
-        if (step && step._watch && step._watch(action)) {
-            this.stepIndex++;
-            this._showStep();
-        }
+        if (step && step._watch && step._watch(action)) this._next();
     };
 
     Coach.prototype._advance = function () {
@@ -276,27 +352,37 @@ define(function (require) {
                 return;
             }
         }
-        this.stepIndex++;
-        this._showStep();
+        this._next();
     };
 
     Coach.prototype._showStep = function () {
         if (!this._ui || !this.lesson) return;
         var steps = this.lesson.steps;
+        var assist = this.mode === "assist";
+        clearTimeout(this._dwellTimer);
+        this._dwellTimer = null;
+        this._settledAt = 0;
         if (this.stepIndex >= steps.length) {
-            this.exit();
+            // A lesson is over when its steps run out; in assist mode the
+            // list is a queue, and an empty queue just means "waiting".
+            if (assist) this._assistIdle();
+            else this.exit();
             return;
         }
         var step = steps[this.stepIndex];
-        var last = this.stepIndex === steps.length - 1;
         this._gateHold = false; // fresh step: no Continue pending
+        this._clearHighlights();
+        if (assist) return this._showAssistStep(step);
+        var last = this.stepIndex === steps.length - 1;
         if (step.do === "loadPracticeJob") this._loadPracticeJob();
         var dots = "";
         for (var i = 0; i < steps.length; i++) {
-            dots += '<span class="coach-dot' + (i === this.stepIndex ? " active" : i < this.stepIndex ? " done" : "") + '"></span>';
+            dots +=
+                '<span class="coach-dot' +
+                (i === this.stepIndex ? " active" : i < this.stepIndex ? " done" : "") +
+                '"></span>';
         }
         this._ui.dots.html(dots);
-        this._clearHighlights();
         // A pattern step paints the practice path onto the sheet, anchored
         // where the bit is when the step comes up; other steps erase it.
         if (step.pattern) {
@@ -401,7 +487,7 @@ define(function (require) {
                             // new row appears in its queue list.
                             engine.emit("change", "jobs");
                         });
-                    }
+                    },
                 );
             };
             var next = function () {
@@ -795,10 +881,17 @@ define(function (require) {
     // that steps show only while there's something to watch: the machine
     // homing, a file running, or driving the sim with the practice keypad.
     Coach.prototype._buildUI = function () {
-        $("body").addClass("fabmo-training");
+        var assist = this.mode === "assist";
+        // fabmo-training carries the layout (banner strip, rail, app area
+        // narrowed beside it); fabmo-assist restyles the banner -- the
+        // hazard stripes mean "simulated", which assist mode is not.
+        $("body").addClass(assist ? "fabmo-training fabmo-assist" : "fabmo-training");
         var banner = $(
-            '<div id="coach-banner"><span class="coach-banner-text">TRAINING MODE &mdash; the machine will not move</span>' +
-                '<button id="coach-exit">Exit Training</button></div>'
+            assist
+                ? '<div id="coach-banner"><span class="coach-banner-text">ASSISTANT &mdash; looks at your machine; never changes settings or moves it</span>' +
+                      '<button id="coach-exit">Close</button></div>'
+                : '<div id="coach-banner"><span class="coach-banner-text">TRAINING MODE &mdash; the machine will not move</span>' +
+                      '<button id="coach-exit">Exit Training</button></div>',
         );
         var rail = $('<div id="coach-rail"></div>');
         var bar = $(
@@ -811,14 +904,18 @@ define(function (require) {
                 '<span class="coach-btns">' +
                 '<button class="coach-show">&#8982; Highlight</button>' +
                 '<button class="coach-next"></button></span></div>' +
-                "</div></div>"
+                "</div></div>",
         );
         rail.append(bar);
         var arena = $('<div id="coach-arena"></div>');
         var arenaSlot = $('<div class="coach-arena-slot"></div>');
         arena.append(arenaSlot);
-        this._keypad = new CoachKeypad(this.engine);
-        this._keypad.attach(arena[0]);
+        // The practice keypad drives the SIMULATED machine; assist mode has
+        // no simulator behind it, so it must never exist there.
+        if (!assist) {
+            this._keypad = new CoachKeypad(this.engine);
+            this._keypad.attach(arena[0]);
+        }
         $("body").append(banner).append(rail).append(arena);
         bar.find(".coach-title").text(this.lesson.title);
         banner.find("#coach-exit").on("click", this.exit.bind(this));
@@ -842,6 +939,608 @@ define(function (require) {
             next: next,
             show: show,
         };
+        if (assist) this._buildAssistUI();
+    };
+
+    // ------------------------------------------------------- assist mode
+
+    // Open the panel on the REAL machine: no simulator, no stage. Steps
+    // then arrive through showStep / check / showSetting. opts: {title,
+    // greeting (false for none)}.
+    Coach.prototype.startAssist = function (opts, callback) {
+        if (typeof opts === "function") {
+            callback = opts;
+            opts = null;
+        }
+        opts = opts || {};
+        callback = callback || noop;
+        if (this.lesson)
+            return callback(this.mode === "assist" ? "The assistant is already open." : "A lesson is running.");
+        this.mode = "assist";
+        this.lesson = { title: opts.title || "Assistant", steps: [] };
+        this.stepIndex = 0;
+        this._buildUI();
+        $(window).on("resize.coach", this._reposition.bind(this));
+        this._reposition();
+        var self = this;
+        // Local watches only (which app is showing, a field in its iframe);
+        // an idle machine sends no status to hang them on.
+        this._assistTimer = setInterval(function () {
+            self._assistTick();
+        }, 400);
+        if (opts.greeting !== false) {
+            this.showStep({ text: opts.greeting || "Tell me what's going wrong, in your own words." });
+        }
+        callback(null);
+    };
+
+    // The check list, the customer's text box, and the way out to a person.
+    Coach.prototype._buildAssistUI = function () {
+        var ui = this._ui;
+        var self = this;
+        ui.you = $('<div class="coach-you"></div>').hide().insertBefore(ui.text);
+        ui.checks = $('<ul class="coach-checks"></ul>').hide().insertAfter(ui.text);
+        ui.dots.remove();
+        var tech = $('<button class="coach-tech">Get a technician</button>').prependTo(ui.bar.find(".coach-footer"));
+        tech.on("click", this.showTechnician.bind(this));
+        var ask = $(
+            '<form class="coach-ask"><textarea rows="2" maxlength="1000" placeholder="Describe the problem&hellip;"></textarea>' +
+                '<button type="submit">Send</button></form>',
+        ).appendTo(ui.rail);
+        var box = ask.find("textarea");
+        // Keys typed here are words, not jog or shortcut keys.
+        box.on("keydown keyup keypress", function (e) {
+            e.stopPropagation();
+            if (e.type === "keydown" && e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                ask.trigger("submit");
+            }
+        });
+        ask.on("submit", function (e) {
+            e.preventDefault();
+            var text = $.trim(box.val());
+            if (!text) return;
+            box.val("");
+            self._ask(text);
+        });
+        ui.ask = ask;
+    };
+
+    // Who answers the customer. One handler: fn(text, coach). Until one is
+    // registered the coach says plainly that nobody is listening.
+    Coach.prototype.onAsk = function (fn) {
+        this._askHandler = typeof fn === "function" ? fn : null;
+    };
+
+    Coach.prototype._ask = function (text) {
+        if (this.mode !== "assist" || !this._ui) return;
+        this._ui.you.text(text).show();
+        if (this._askHandler) return this._askHandler(text, this);
+        this.showStep({
+            text: "I can't look into that from this machine yet: the assistant service isn't connected. **Get a technician** below reaches a person at ShopBot.",
+        });
+    };
+
+    // Queue a step: {text, button, watch, highlight, onDone}, the shape
+    // lessons.json uses. text is PLAIN TEXT here (plus **bold**) -- it may
+    // have been written outside the dashboard. A step with a button or a
+    // watch holds the panel until it is satisfied; plain speech gives way
+    // to the next step once it has been up long enough to read.
+    Coach.prototype.showStep = function (step) {
+        if (this.mode !== "assist" || !this.lesson || !step) return false;
+        var steps = this.lesson.steps;
+        steps.push(step);
+        if (steps.length - 1 === this.stepIndex) this._showStep();
+        else this._scheduleDwell();
+        return true;
+    };
+
+    Coach.prototype.say = function (text) {
+        return this.showStep({ text: text });
+    };
+
+    Coach.prototype._showAssistStep = function (step) {
+        var ui = this._ui;
+        var self = this;
+        ui.next.hide();
+        ui.show.hide();
+        ui.bar.removeClass("coach-waiting");
+        this._typeText(step._html !== undefined ? step._html : plainToHtml(step.text || ""), function () {
+            ui.next.toggle(!!step.button).text(step.button || "");
+            ui.show.toggle(!!step.highlight);
+            if (step.highlight) self._applyHighlight(step.highlight);
+            if (!step.button && !step.watch) {
+                self._settledAt = Date.now();
+                self._scheduleDwell();
+            }
+        });
+        this._reposition();
+    };
+
+    // Plain speech stays up long enough to read (longer for longer lines)
+    // before a queued step replaces it.
+    Coach.prototype._scheduleDwell = function () {
+        if (this._dwellTimer || !this._settledAt || !this.lesson) return;
+        var steps = this.lesson.steps;
+        if (this.stepIndex >= steps.length - 1) return; // nothing waiting
+        var cur = steps[this.stepIndex];
+        var dwell = Math.min(6000, 1200 + 35 * String(cur.text || "").length);
+        var self = this;
+        this._dwellTimer = setTimeout(
+            function () {
+                self._dwellTimer = null;
+                if (self.mode === "assist" && self._settledAt) self._next();
+            },
+            Math.max(0, this._settledAt + dwell - Date.now()),
+        );
+    };
+
+    // The queue ran dry after a button or watch step: drop its spotlight
+    // and controls, leave the last words up.
+    Coach.prototype._assistIdle = function () {
+        if (!this._ui) return;
+        this._clearHighlights();
+        this._ui.next.hide();
+        this._ui.show.hide();
+        this._ui.bar.removeClass("coach-waiting");
+    };
+
+    Coach.prototype._assistTick = function () {
+        if (this.mode !== "assist" || !this.lesson || this._typeTimer) return;
+        var step = this.lesson.steps[this.stepIndex];
+        if (!step || !step.watch) return;
+        if (this._checkAppWatch(step)) return this._next();
+        if (step.watch.type === "field") this._bindFieldWatch(step);
+    };
+
+    // {type:"field", selector} advances when the user commits a change to
+    // that field in the current app. The app's iframe can reload under us,
+    // so the listener is (re)attached to whichever element is there now.
+    Coach.prototype._bindFieldWatch = function (step) {
+        var el = null;
+        try {
+            var iframe = document.getElementById("app-iframe");
+            el = iframe && iframe.contentDocument && iframe.contentDocument.querySelector(step.watch.selector);
+        } catch (e) {
+            /* cross-origin app: nothing to watch */
+        }
+        if (!el || step._boundEl === el) return;
+        step._boundEl = el;
+        var self = this;
+        el.addEventListener("change", function () {
+            // let the app's own change handler save before anyone re-reads
+            setTimeout(function () {
+                if (self.lesson && self.lesson.steps[self.stepIndex] === step) self._next();
+            }, 700);
+        });
+    };
+
+    // One line of the visible check list. Call again with the same id to
+    // update it. state: "running" (default), "ok", "found" (this is the
+    // problem), "skipped". label and result are shown as plain text.
+    Coach.prototype.check = function (id, label, state, result) {
+        if (this.mode !== "assist" || !this._ui) return false;
+        var list = this._ui.checks;
+        var li = list.children().filter(function () {
+            return $(this).data("id") === id;
+        });
+        if (!li.length) {
+            li = $(
+                '<li><span class="coach-check-mark"></span><span class="coach-check-label"></span><span class="coach-check-result"></span></li>',
+            )
+                .data("id", id)
+                .appendTo(list);
+        }
+        state = { ok: "ok", found: "found", skipped: "skipped" }[state] || "running";
+        li.attr("class", "coach-check-" + state);
+        if (label !== undefined && label !== null) li.find(".coach-check-label").text(label);
+        li.find(".coach-check-result").text(result || "");
+        list.show();
+        list[0].scrollTop = list[0].scrollHeight;
+        this._reposition();
+        return true;
+    };
+
+    Coach.prototype.clearChecks = function () {
+        if (this._ui && this._ui.checks) this._ui.checks.empty().hide();
+    };
+
+    // Open an app, then (optionally) one of its tabs; calls back once the
+    // tab link exists and has been clicked. Operators are redirected by
+    // launchApp itself, so callers check the role first.
+    Coach.prototype._openAppTab = function (appId, tab, callback) {
+        var self = this;
+        var tries = 0;
+        var openTab = function () {
+            if (self.mode !== "assist") return;
+            var link = null;
+            try {
+                var doc = document.getElementById("app-iframe").contentDocument;
+                if (self.context.current_app_id === appId && doc) {
+                    link = tab ? doc.querySelector('a[href="' + tab + '"]') : doc.body;
+                }
+            } catch (e) {
+                /* not loaded yet */
+            }
+            if (link) {
+                if (tab) link.click();
+                return callback(null);
+            }
+            if (tries++ > 40) return callback("That screen did not open.");
+            setTimeout(openTab, 300);
+        };
+        if (this.context.current_app_id === appId) return openTab();
+        this.context.launchApp(appId, {}, function (err) {
+            if (err) return callback(err);
+            openTab();
+        });
+    };
+
+    // "Show me where": open the app and tab a setting lives on and
+    // spotlight its field. The caller names the setting; WHERE it is comes
+    // from setting_map.json, and the value shown is read from the engine
+    // here, so neither is ever somebody's recollection. When the user
+    // commits a change (or presses Done) the setting is read again and the
+    // coach says what it is now. callback(err, {name, before, after}).
+    Coach.prototype.showSetting = function (name, opts, callback) {
+        if (typeof opts === "function") {
+            callback = opts;
+            opts = null;
+        }
+        opts = opts || {};
+        callback = callback || noop;
+        if (this.mode !== "assist") return callback("The assistant is not open.");
+        var entry = SETTING_MAP[name];
+        var self = this;
+        if (!entry) {
+            this.showStep({
+                text: "That setting has no screen I can point to. **Get a technician** below can help with it.",
+            });
+            return callback("No screen for " + name);
+        }
+        var label = escapeHtml(entry.group ? entry.group + " \u2014 " + entry.label : entry.label);
+        if (window.fabmoUserRole === "operator") {
+            this.showStep({
+                _html:
+                    "<b>" +
+                    label +
+                    "</b> is a machine setting, and operator accounts can't open the settings screens. Ask your shop admin to check it.",
+                text: label,
+            });
+            return callback("Settings are locked for operator accounts.");
+        }
+        var read = function (done) {
+            self.engine.getConfig(function (err, config) {
+                done(err ? undefined : configValue(config, name));
+            });
+        };
+        // What the field itself shows. Some screens display a stored value
+        // in other units (a feed rate kept per minute, shown per second), so
+        // what the coach quotes is what the customer is looking at.
+        var onScreen = function () {
+            try {
+                var el = document.getElementById("app-iframe").contentDocument.querySelector(entry.field);
+                if (!el) return undefined;
+                if (el.tagName === "SELECT")
+                    return el.selectedIndex < 0 ? undefined : el.options[el.selectedIndex].text;
+                if (el.type === "checkbox") return el.checked ? "on" : "off";
+                return el.value;
+            } catch (e) {
+                return undefined;
+            }
+        };
+        this._openAppTab(entry.app, entry.tab, function (err) {
+            if (err) {
+                self.showStep({ text: "I couldn't open that screen. **Get a technician** below can help." });
+                return callback(err);
+            }
+            read(function (stored) {
+                var before = onScreen();
+                // A default is only comparable when the screen shows the
+                // stored value as it is.
+                var usual = before !== undefined && String(before) === String(stored) ? opts.default : undefined;
+                if (before === undefined) before = stored;
+                var where = entry.tabName ? " on the <b>" + escapeHtml(entry.tabName) + "</b> tab" : "";
+                var html =
+                    "<b>" +
+                    label +
+                    "</b> is here" +
+                    where +
+                    "." +
+                    (before !== undefined ? " It is set to <b>" + escapeHtml(before) + "</b>." : "") +
+                    (usual !== undefined && usual !== null && String(usual) !== String(before)
+                        ? " The usual value for this machine is <b>" + escapeHtml(usual) + "</b>."
+                        : "") +
+                    " Type a new value and press Enter to save it.";
+                self.showStep({
+                    _html: html,
+                    text: html, // sized for the dwell timer only
+                    button: "Done",
+                    highlight: { app: entry.field },
+                    watch: { type: "field", selector: entry.field },
+                    onDone: function () {
+                        read(function (storedAfter) {
+                            var after = onScreen();
+                            if (after === undefined) after = storedAfter;
+                            if (after !== undefined && String(after) !== String(before)) {
+                                self.showStep({
+                                    _html: "Saved. <b>" + label + "</b> is now <b>" + escapeHtml(after) + "</b>.",
+                                    text: "",
+                                });
+                            } else if (after !== undefined) {
+                                self.showStep({
+                                    _html: "<b>" + label + "</b> is unchanged: still <b>" + escapeHtml(after) + "</b>.",
+                                    text: "",
+                                });
+                            }
+                            callback(null, { name: name, before: before, after: after });
+                        });
+                    },
+                });
+            });
+        });
+    };
+
+    // Always on offer: a person. Points at the remote-support controls,
+    // which the customer -- never the coach -- operates.
+    Coach.prototype.showTechnician = function () {
+        if (this.mode !== "assist") return;
+        var self = this;
+        var fallback = "Call or email ShopBot support and they can connect to this machine with you.";
+        if (window.fabmoUserRole === "operator") {
+            return this.showStep({
+                text: "Remote support is started from the settings screens, which operator accounts can't open. Ask your shop admin, or contact ShopBot support.",
+            });
+        }
+        this._openAppTab("config", "#tabpanel1", function (err) {
+            if (err) return self.showStep({ text: fallback });
+            self.showStep({
+                text: "A ShopBot technician can connect to this machine for two hours. Press the highlighted button for a code, then read the code to them.",
+                button: "Done",
+                highlight: { app: "#support-block" },
+            });
+        });
+    };
+
+    // ------------------------------------------ the assistant service
+    //
+    // help() is the Help button's action: the same panel, with the engine's
+    // assistant session behind the text box (routes/assistant.js). The
+    // agent runs on ShopBot's side; what it says and asks the panel to show
+    // arrives as events, fetched when the engine announces them with a
+    // "change" event (topic "assistant"). Nothing here polls.
+
+    var HELP_KEY = "fabmoAssistSession";
+    var HELP_NOTICE =
+        "Before we start: what you type here, and readings from this machine (its status, settings and recent log lines), " +
+        "are sent to ShopBot's assistant service and to Anthropic, and are saved. " +
+        "The assistant only looks. It never changes a setting or moves the machine.";
+    var TECH = " **Get a technician** below reaches a person at ShopBot.";
+    var HELP_ENDED = {
+        time: "We've reached the time limit for one session. Send another message to carry on, or **Get a technician** below.",
+        idle: "I've closed this session because it went quiet. Send another message to start again.",
+        budget: "This session has done as much checking as one session allows." + TECH,
+        service: "That's the end of this session. Send another message if you need more.",
+        error: "Something went wrong on the assistant's side." + TECH,
+        limit: "This machine has used its assistant sessions for today." + TECH,
+        busy: "The assistant is busy right now. Try again in a few minutes." + TECH,
+        refused: "The assistant service did not accept this machine." + TECH,
+        link_lost:
+            "I lost the connection to the assistant service. Check the machine's internet connection and send your message again.",
+        unreachable:
+            "I couldn't reach the assistant service. The machine needs an internet connection for this." + TECH,
+        replaced: "The assistant was opened somewhere else on this machine, so this session has ended.",
+    };
+
+    function helpRequest(method, url, data, callback) {
+        var opts = { method: method, credentials: "same-origin", headers: {} };
+        if (data) {
+            opts.headers["Content-Type"] = "application/json";
+            opts.body = JSON.stringify(data);
+        }
+        fetch(url, opts)
+            .then(function (r) {
+                return r.json();
+            })
+            .then(function (body) {
+                if (body && body.status === "success") callback(null, body.data);
+                else callback((body && body.message) || "The engine refused that.", body);
+            })
+            .catch(function () {
+                callback("The engine did not answer.");
+            });
+    }
+
+    function helpStore(id) {
+        try {
+            if (id) window.sessionStorage.setItem(HELP_KEY, id);
+            else window.sessionStorage.removeItem(HELP_KEY);
+        } catch (e) {
+            /* private mode: no rejoin after a reload, nothing else */
+        }
+    }
+
+    Coach.prototype.help = function (callback) {
+        callback = callback || noop;
+        var self = this;
+        helpRequest("GET", "/assistant/status", null, function (err, status) {
+            var available = !err && status && status.available;
+            self.startAssist({ greeting: false }, function (startErr) {
+                if (startErr) return callback(startErr);
+                self._helpListen();
+                self._help = { session: null, seq: 0, agreed: false };
+                if (!available) {
+                    self.onAsk(null);
+                    self.say(
+                        "The assistant isn't set up on this machine. **Get a technician** below reaches a person at ShopBot.",
+                    );
+                    return callback(null);
+                }
+                self._ui.ask.hide();
+                self.onAsk(self._helpAsk.bind(self));
+                self.showStep({
+                    text: HELP_NOTICE,
+                    button: "I agree",
+                    onDone: function () {
+                        if (!self._help || !self._ui) return;
+                        self._help.agreed = true;
+                        self._ui.ask.show().find("textarea").trigger("focus");
+                        self._reposition();
+                        self.say("Tell me what's going wrong, in your own words.");
+                    },
+                });
+                callback(null);
+            });
+        });
+    };
+
+    // After a page reload: pick the session up where it was.
+    Coach.prototype.resumeHelp = function () {
+        var stored = null;
+        try {
+            stored = window.sessionStorage.getItem(HELP_KEY);
+        } catch (e) {
+            /* nothing stored */
+        }
+        if (!stored || this.lesson) return;
+        var self = this;
+        helpRequest("GET", "/assistant/status", null, function (err, status) {
+            if (err || !status.active || status.session !== stored) return helpStore(null);
+            self.startAssist({ greeting: false }, function (startErr) {
+                if (startErr) return;
+                self._helpListen();
+                self._help = { session: stored, seq: 0, agreed: true, replay: true };
+                self.onAsk(self._helpAsk.bind(self));
+                self._helpPull();
+            });
+        });
+    };
+
+    Coach.prototype._helpListen = function () {
+        if (this._helpListening) return;
+        this._helpListening = true;
+        var self = this;
+        this.engine.on("change", function (topic) {
+            if (topic === "assistant" && self._help && self._help.session) self._helpPull();
+        });
+    };
+
+    Coach.prototype._helpWaiting = function (on) {
+        if (this._ui && this._ui.you) this._ui.you.toggleClass("coach-you-pending", !!on);
+    };
+
+    Coach.prototype._helpAsk = function (text) {
+        var help = this._help;
+        var self = this;
+        if (!help || !help.agreed) return;
+        this._helpWaiting(true);
+        var starting = !help.session;
+        helpRequest("POST", starting ? "/assistant/start" : "/assistant/say", { text: text }, function (err, status) {
+            if (self._help !== help) return;
+            if (err) {
+                self._helpWaiting(false);
+                if (!starting) help.session = null; // the session is gone: the next message starts a new one
+                return self.say(String(err) + " **Get a technician** below reaches a person at ShopBot.");
+            }
+            if (starting) {
+                help.session = status.session;
+                help.seq = 0;
+                helpStore(status.session);
+            }
+            self._helpPull();
+        });
+    };
+
+    // Fetch what the engine has for the panel since the last event seen.
+    // One request at a time; a "change" that lands mid-request runs another.
+    Coach.prototype._helpPull = function () {
+        var help = this._help;
+        var self = this;
+        if (!help || !help.session) return;
+        if (help.pulling) {
+            help.again = true;
+            return;
+        }
+        help.pulling = true;
+        var url = "/assistant/events?session=" + encodeURIComponent(help.session) + "&since=" + help.seq;
+        helpRequest("GET", url, null, function (err, data) {
+            help.pulling = false;
+            if (self._help !== help || self.mode !== "assist") return;
+            if (!err && data && data.session === help.session) {
+                var events = data.events || [];
+                if (help.replay) events = self._helpReplay(events);
+                help.replay = false;
+                events.forEach(function (e) {
+                    if (e.seq > help.seq) help.seq = e.seq;
+                    self._helpEvent(e);
+                });
+            }
+            if (help.again) {
+                help.again = false;
+                self._helpPull();
+            }
+        });
+    };
+
+    // Rejoining: rebuild the check list, but do not re-speak the whole
+    // conversation or reopen screens the customer has finished with.
+    Coach.prototype._helpReplay = function (events) {
+        var help = this._help;
+        var lastSpoken = -1;
+        var lastUser = null;
+        events.forEach(function (e, i) {
+            if (e.seq > help.seq) help.seq = e.seq;
+            if (e.type === "say" || e.type === "show_setting") lastSpoken = i;
+            if (e.type === "user") lastUser = e;
+        });
+        if (lastUser && this._ui) this._ui.you.text(lastUser.text).show();
+        return events.filter(function (e, i) {
+            return e.type === "check" || e.type === "end" || i === lastSpoken;
+        });
+    };
+
+    Coach.prototype._helpEvent = function (e) {
+        var self = this;
+        var help = this._help;
+        switch (e.type) {
+            case "say":
+                this._helpWaiting(false);
+                this.say(e.text);
+                break;
+            case "check":
+                this.check(e.id, e.label, e.state, e.result);
+                break;
+            case "state":
+                // the agent is working, or it is the customer's turn
+                this._helpWaiting(e.state === "working");
+                break;
+            case "show_setting":
+                this._helpWaiting(false);
+                this.showSetting(e.name, { default: e.default }, function (err) {
+                    if (err || self._help !== help || !help.session) return;
+                    self._helpWaiting(true);
+                    helpRequest("POST", "/assistant/event", { name: "setting_done", setting: e.name }, noop);
+                });
+                break;
+            case "end":
+                this._helpWaiting(false);
+                help.session = null;
+                helpStore(null);
+                if (e.reason === "hand_off") this.showTechnician();
+                else if (HELP_ENDED[e.reason]) this.say(HELP_ENDED[e.reason]);
+                break;
+            default:
+                break; // "user" (already on screen), "link", and anything newer
+        }
+    };
+
+    // The panel is closing: the session goes with it.
+    Coach.prototype._helpClosed = function () {
+        var help = this._help;
+        this._help = null;
+        this._askHandler = null;
+        helpStore(null);
+        if (help && help.session) helpRequest("POST", "/assistant/stop", null, noop);
     };
 
     return Coach;

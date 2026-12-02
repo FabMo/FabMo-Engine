@@ -670,7 +670,14 @@ engine.getVersion(function (err, version) {
 
             // Training Mode coach (simulated machine + lesson overlay)
             var Coach = require("./coach.js");
-            dashboard.setCoach(new Coach(engine, context));
+            var coach = new Coach(engine, context);
+            dashboard.setCoach(coach);
+            // Bench handle for the coach's assist mode, which has no button
+            // in the shell yet: fabmoCoach.help() is what a Help button
+            // would call; .startAssist(), .showSetting(...) work without
+            // the assistant service.
+            window.fabmoCoach = coach;
+            coach.resumeHelp(); // an assistant session survives a page reload
 
             // Sort of a hack, but works OK.
             $(".loader").hide();

@@ -375,6 +375,7 @@ var OPERATOR_ALLOWED = [
     /^\/usb\/submit$/, // submit a job from a USB drive
     /^\/uix\/fr_override$/, // feed-rate override knob
     /^\/acc\/spindle_speed$/, // spindle RPM (configuring the VFD is blocked)
+    /^\/assistant\//, // asking the virtual assistant for help (it reads; it changes nothing)
 ];
 
 var operatorGate = function (req, res, next) {

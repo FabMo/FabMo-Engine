@@ -39,5 +39,6 @@
             }
         }
     },
-    "language": "en"
+    "language": "en",
+    "assistant_url": ""
 }
