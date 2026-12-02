@@ -116,9 +116,8 @@ network: the same protocol, a fixed script, no model.
     curl -X POST -H 'Content-Type: application/json' \
          -d '{"engine":{"assistant_url":"http://127.0.0.1:8765"}}' http://localhost/config
 
-Then in the dashboard's browser console (there is no Help button yet):
-
-    fabmoCoach.help()
+Then press **Help** in the dashboard's sidebar (the button appears, after a
+page reload, on any machine with an `assistant_url`).
 
 Type anything for the scripted check, `show opensbp.jogxy_speed` to have it
 point at a setting, `jog` to have it watch the machine move, `technician`

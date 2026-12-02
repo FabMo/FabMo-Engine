@@ -133,7 +133,8 @@ covers the engine's end and how to test with no model.
   `scripts/build-setting-map.js` generates
   `dashboard/static/js/setting_map.json` (`npm run setting-map` after
   changing field ids in the configuration app; a test fails if it is stale).
-- There is no Help button yet. `fabmoCoach.help()` in the browser console.
+- The Help button is in the sidebar (`#icon_help` in `dashboard/build/index.html`,
+  wired in `main.js`). It shows only when `assistant_url` is set.
 
 Rules that must stay true:
 - Every tool reads or talks to the panel. Never add one that changes a

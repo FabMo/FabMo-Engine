@@ -1272,6 +1272,18 @@ ul.off-canvas-list li a, ul.off-canvas-list li.no-link {
     content: "\f1ec"; /* fa-calculator */
 }
 
+/* Help (the virtual assistant): a question mark, drawn like the calculator. */
+#icon_help { background-image: none; position: relative; }
+#icon_help:before {
+    position: absolute;
+    font-family: 'FontAwesome';
+    font-size: 24px;
+    top: 50%;
+    left: 13px;
+    transform: translateY(-50%);
+    content: "\f059"; /* fa-question-circle */
+}
+
 /* Accessibility-mode icon: an "AA" text glyph — a small light A beside
    a large bold A, to suggest text SIZE (not case). Sidebar entry draws
    the small A via :before and the large A via :after. */

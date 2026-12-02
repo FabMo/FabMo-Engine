@@ -13,7 +13,7 @@
  *   curl -X POST -H 'Content-Type: application/json' \
  *        -d '{"engine":{"assistant_url":"http://127.0.0.1:8765"}}' http://<machine>/config
  *
- * then fabmoCoach.help() in the dashboard's browser console. What the
+ * then press Help in the dashboard's sidebar (after a reload). What the
  * customer types steers the script:
  *   anything            check status, units and speeds; point at the first
  *                       speed that differs from the profile default
