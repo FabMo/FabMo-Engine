@@ -292,6 +292,7 @@ define(function (require) {
         $(window).off("resize.coach");
         $("body").removeClass("fabmo-training fabmo-assist coach-resizing");
         document.body.style.removeProperty("--coach-rail-w"); // lessons keep the fixed width
+        document.body.style.removeProperty("--coach-app-inset");
         // Land back on the lesson list, not in the no-longer-simulated app.
         // (Assist mode worked on the real machine: stay where the user is.)
         if (!assist) this.context.launchApp("fabmo-training", {}, function () {});
@@ -1064,6 +1065,10 @@ define(function (require) {
             } catch (err) {
                 /* no capture: the iframe rule below still keeps the drag alive */
             }
+            // Hold the app at its present width for the length of the drag:
+            // only the panel follows the pointer (it slides over the app or
+            // away from it), and the app is laid out once, on release.
+            document.body.style.setProperty("--coach-app-inset", self._ui.rail[0].getBoundingClientRect().width + "px");
             // the app's iframe would otherwise swallow the pointer
             $("body").addClass("coach-resizing");
         });
@@ -1079,6 +1084,7 @@ define(function (require) {
         var finish = function () {
             if (!$("body").hasClass("coach-resizing")) return;
             $("body").removeClass("coach-resizing");
+            document.body.style.removeProperty("--coach-app-inset");
             if (width) remember(self._setRailWidth(width));
             self._reposition();
         };

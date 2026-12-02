@@ -4427,7 +4427,10 @@ body.fabmo-training #app_menu_container {
 	/* These carry an explicit 100% width, so a margin-right would not
 	   shrink them — the app just overflowed UNDER the rail (hiding e.g.
 	   the previewer's top-right exit X). Narrow the box itself. */
-	width: calc(100% - var(--coach-rail-w));
+	/* --coach-app-inset holds the app still while the assistant's panel is
+	   being dragged (coach.js): re-laying-out the app's iframe on every
+	   pointer move is what made the drag lag. */
+	width: calc(100% - var(--coach-app-inset, var(--coach-rail-w)));
 	/* The rail REPLACES the docked DRO: on wide screens events.js pushes
 	   the app aside with an inline padding-right (218px) for the pinned
 	   DRO panel. The panel is hidden during a lesson but the inline
