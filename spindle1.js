@@ -136,7 +136,11 @@ Spin.prototype.readRatedCurrent = function() {
     const settings = this.settings.VFD_Settings;
     const reg = settings.Registers.READ_RATED_CURRENT;
     if (reg === null || reg === undefined) {
-        log.info("VFD: no READ_RATED_CURRENT register configured; load % disabled");
+        if (settings.Registers.READ_LOAD_PERCENT != null) {
+            log.info("VFD: load % comes from the drive (READ_LOAD_PERCENT); no rated-current read");
+        } else {
+            log.info("VFD: no READ_RATED_CURRENT register configured; load % disabled");
+        }
         return Promise.resolve(null);
     }
     return readVFD(reg, 1)
@@ -206,19 +210,32 @@ Spin.prototype.startSpindleVFD = function() {
                 return;
             }
             
+            // Drives that keep the commanded frequency outside the polled
+            // block (Lenze i510: status at 2001+, setpoint at 2101) set
+            // READ_FREQUENCY to that register and it is read on its own.
+            // Otherwise data[0] of the block is the commanded frequency.
+            var trigReg = settings.Registers.TRIG_READ_FREQ;
+            var cmdReg = settings.Registers.READ_FREQUENCY;
+            var cmdSeparate = cmdReg != null && (cmdReg < trigReg || cmdReg >= trigReg + settings.READ_LENGTH);
+
             Promise.race([
-                readVFD(settings.Registers.TRIG_READ_FREQ, settings.READ_LENGTH),
+                readVFD(trigReg, settings.READ_LENGTH).then((data) => {
+                    if (!cmdSeparate) return { data: data, cmd: data[0] };
+                    return readVFD(cmdReg, 1).then((c) => ({ data: data, cmd: c[0] }));
+                }),
                 new Promise((_, reject) => setTimeout(() => reject(new Error("VFD not responding > USB?")), 5000))
             ])
-            .then((data) => {
+            .then((res) => {
                 // Success - process data
                 // Offsets are computed from config addresses so the register layout is config-driven
-                // data[0] is always TRIG_READ_FREQ (commanded/designated frequency)
+                var data = res.data;
                 var achvOffset = settings.Registers.READ_ATTAINED_FREQUENCY - settings.Registers.TRIG_READ_FREQ;
                 var ampsOffset = settings.Registers.READ_OUTPUT_CURRENT - settings.Registers.TRIG_READ_FREQ;
 
-                this.status.vfdDesgFreq = data[0] * settings.Registers.RPM_MULT;
-                this.status.vfdAchvFreq = data[achvOffset] * settings.Registers.RPM_MULT;
+                // Rounded so a fractional RPM_MULT (0.6 for 0.01 Hz units) can't
+                // leave float dust like 9000.000000000002 in the status.
+                this.status.vfdDesgFreq = Math.round(res.cmd * settings.Registers.RPM_MULT);
+                this.status.vfdAchvFreq = Math.round(data[achvOffset] * settings.Registers.RPM_MULT);
 
                 var vCur = settings.Registers.READ_AMPS_HI === true ? ((data[ampsOffset] >> 8) & 0xFF) : data[ampsOffset];
                 vCur = vCur * settings.Registers.AMP_MULT;
@@ -226,7 +243,24 @@ Spin.prototype.startSpindleVFD = function() {
 
                 // Load % relative to motor rated current (read once at connect).
                 // Capped at 999 so a wildly bad rated value can't blow up the bar.
-                if (this.status.vfdRatedAmps && this.status.vfdRatedAmps > 0) {
+                //
+                // A drive that reports load itself (Lenze i510: reg 2006,
+                // motor current as 0.1 % of motor rated current) sets
+                // READ_LOAD_PERCENT inside the polled block and that value is
+                // used directly. Such a drive has no rated-current register
+                // to read, so the rated current the UI wants before it shows
+                // the bar is worked back from the first reading under load.
+                var loadReg = settings.Registers.READ_LOAD_PERCENT;
+                if (loadReg != null) {
+                    var rawLoad = data[loadReg - trigReg];
+                    if (rawLoad > 32767) rawLoad -= 65536; // signed 16-bit
+                    var drivePct = Math.max(0, rawLoad * (settings.Registers.LOAD_PERCENT_MULT || 1));
+                    this.status.vfdLoadPct = Math.min(Math.round(drivePct * 10) / 10, 999);
+                    if (!this.status.vfdRatedAmps && drivePct >= 10 && vCur > 0) {
+                        this.status.vfdRatedAmps = Math.round(vCur / (drivePct / 100));
+                        log.info(`VFD: motor rated current estimated at ${(this.status.vfdRatedAmps / 100).toFixed(1)}A from drive-reported load`);
+                    }
+                } else if (this.status.vfdRatedAmps && this.status.vfdRatedAmps > 0) {
                     var pct = (vCur / this.status.vfdRatedAmps) * 100;
                     this.status.vfdLoadPct = Math.min(Math.round(pct * 10) / 10, 999);
                 } else {
@@ -487,9 +521,43 @@ Spin.prototype.debugReadRegisters = function(startReg, length) {
 
 
 // ------------------- Calls to ModbusRTU ------------------
+
+// Every request goes through one queue so a speed write can never go out on
+// top of a status poll, and so a drive that needs quiet time between frames
+// gets it: a Lenze i510 drops a request sent straight after its last reply,
+// and the next one with it (measured: 16 of 30 lost back-to-back, none lost
+// with 5 ms between). A template sets MIN_REQUEST_GAP_MS for that; the
+// default is no added gap. Each request is given VFD_REQUEST_TIMEOUT_MS so
+// one that never gets an answer cannot hold up the queue.
+const VFD_REQUEST_TIMEOUT_MS = 3000;
+let vfdQueue = Promise.resolve();
+let vfdLastRequestDone = 0;
+
+function queueVFD(request) {
+    const run = () => {
+        const settings = singletonInstance.vfdSettings || {};
+        const gap = settings.MIN_REQUEST_GAP_MS || 0;
+        const wait = Math.max(0, vfdLastRequestDone + gap - Date.now());
+        return new Promise((resolve) => setTimeout(resolve, wait))
+            .then(() => {
+                let timer;
+                const timeout = new Promise((_, reject) => {
+                    timer = setTimeout(() => reject(new Error("VFD request timed out")), VFD_REQUEST_TIMEOUT_MS);
+                });
+                return Promise.race([request(), timeout]).finally(() => {
+                    clearTimeout(timer);
+                    vfdLastRequestDone = Date.now();
+                });
+            });
+    };
+    const result = vfdQueue.then(run);
+    vfdQueue = result.catch(() => {});
+    return result;
+}
+
 function readVFD(data, length) {
     return new Promise((resolve, reject) => {
-        client.readHoldingRegisters(data, length)
+        queueVFD(() => client.readHoldingRegisters(data, length))
             .then((data) => {
                 if (data && data.data) {
                     resolve(data.data);
@@ -508,14 +576,14 @@ function readVFD(data, length) {
 // this funciton should now handle both single and multiple register writes (for V1000) based on the useMultiple flag
 function writeVFD(reg, data, useMultiple) {
     return new Promise((resolve, reject) => {
-        var writePromise;
-        if (useMultiple) {
-            // FC16 - Write Multiple Registers (required by Yaskawa V1000)
-            writePromise = client.writeRegisters(reg, [data]);
-        } else {
+        var writePromise = queueVFD(() => {
+            if (useMultiple) {
+                // FC16 - Write Multiple Registers (required by Yaskawa V1000)
+                return client.writeRegisters(reg, [data]);
+            }
             // FC06 - Write Single Register (Delta, Lenze)
-            writePromise = client.writeRegister(reg, data);
-        }
+            return client.writeRegister(reg, data);
+        });
         writePromise
             .then(() => resolve(data))
             .catch(error => {
