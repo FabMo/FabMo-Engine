@@ -136,7 +136,8 @@ def open_raw(dev=None, fps=60):
 
 def run_continuous(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
                    latency_ms=0.0, progress=None, abort=None, log=print, reverse=False,
-                   on_live=None, colour=None, two_pass=False, live_photo=None):
+                   on_live=None, colour=None, two_pass=False, live_photo=None,
+                   live_shift=None):
     """Laser-on constant-feed sweep of `axis` from origin+start to
     origin+end (inches). Returns the manifest. Laser off and the job
     stopped on error/abort; the head returns to the start only on success.
@@ -194,6 +195,8 @@ def run_continuous(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
                         origin[ax] + start, origin[ax] + end, latency_ms,
                         est_lines=(end - start) / speed_ips * 6.5, colour=colour,
                         photo=live_photo)
+        if live_shift is not None:      # this sweep's place in a scan of several
+            live.shift = np.asarray(live_shift, np.float32)
         live.start()
         on_live(live)
     t0 = time.time()
@@ -557,7 +560,11 @@ def fill_missing(fabmo, cap_box, capdir, man, speed_ips=None, laser_out=None, la
             sm = run_continuous(fabmo, cap_box[0], os.path.join(capdir, name), ax,
                                 a - o[ax], b - o[ax], speed_ips, laser_out, latency_ms,
                                 sub_progress, abort, log, on_live=on_live,
-                                colour=man.get("laser_color"), two_pass=bool(man.get("two_pass")))
+                                colour=man.get("laser_color"), two_pass=bool(man.get("two_pass")),
+                                live_shift=_axis_mm(ax, a - lo) + _axis_mm(
+                                    "y" if ax == "x" else "x",
+                                    o["y" if ax == "x" else "x"]
+                                    - man["origin"]["y" if ax == "x" else "x"]))
             for s in sm["shots"]:
                 if m["row"] is not None:
                     s["row"] = m["row"]
@@ -696,6 +703,15 @@ def run_continuous_rows(fabmo, cap, outdir, axis, start, end, speed_ips, laser_o
     log("continuous: %d rows at %s %s in from the start position"
         % (rows, other.upper(), ", ".join("%+.3f" % d for d in offs)))
     merged, done = None, False
+    row_live = None
+    if on_live is not None:
+        agg = LiveRows(rows)
+
+        def row_live(lv):               # the app keeps ONE preview for the whole scan
+            first = agg.cur is None
+            agg.add(lv)
+            if first:
+                on_live(agg)
     try:
         for r, d in enumerate(offs):
             if abort is not None and abort.is_set():
@@ -707,9 +723,10 @@ def run_continuous_rows(fabmo, cap, outdir, axis, start, end, speed_ips, laser_o
                     progress(int((r + k / float(max(n, 1))) * 100 / rows), 100)
             man = run_continuous(fabmo, cap_box[0], os.path.join(outdir, "row%d" % r), ax,
                                  start, end, speed_ips, laser_out, latency_ms, row_progress,
-                                 abort, log, on_live=on_live, colour=colour, two_pass=two_pass,
+                                 abort, log, on_live=row_live, colour=colour, two_pass=two_pass,
                                  live_photo=None if live_photo is None
-                                 else (lambda p, r=r: live_photo(r, p)))
+                                 else (lambda p, r=r: live_photo(r, p)),
+                                 live_shift=_axis_mm(other, d))
             if merged is None:
                 merged = {k: v for k, v in man.items()
                           if k not in ("status_log", "frames", "frames_off", "shots", "missing")}
@@ -734,7 +751,7 @@ def run_continuous_rows(fabmo, cap, outdir, axis, start, end, speed_ips, laser_o
             update_missing(merged)
             if merged["missing"] and cap_box[1] is not None:
                 fill_missing(fabmo, cap_box, outdir, merged, speed_ips, laser_out, latency_ms,
-                             max_rescans, None, abort, log, on_live)
+                             max_rescans, None, abort, log, row_live)
     finally:
         if merged is not None:
             merged["complete"] = bool(done)
@@ -853,6 +870,78 @@ class _Abort(Exception):
     pass
 
 
+def _axis_mm(axis, inches):
+    """(3,) mm vector of a move of `inches` along machine axis x / y / z."""
+    v = np.zeros(3, np.float32)
+    v[AXES.index(axis)] = inches * IN_TO_MM
+    return v
+
+
+class LiveRows:
+    """One live preview for a scan made of several sweeps (rows, re-sweeps of
+    missing stretches). Each sweep has its own LiveCont, counting its lines
+    from 0; the app asks for "lines from N on" of ONE preview, so with the
+    LiveConts handed over one after the other it showed the first row only
+    (the next rows never got past the first row's line count). This strings
+    them together - each shifted to its place (LiveCont.shift) - behind the
+    same snapshot()/snapshot_rgb()/info()."""
+
+    def __init__(self, expected=1):
+        self.lock = threading.Lock()
+        self.expected = max(1, int(expected))
+        self.cur = None
+        self.done_P, self.done_C = [], []        # lines of the finished sweeps
+        self.total = 1
+        self.painted = False
+
+    @staticmethod
+    def _lines(live):
+        with live.lock:
+            if live.z_ref is None:
+                return [], []
+            P = [s + live.shift for s in live.shots]
+            if live.photo is not None:
+                C = list(live.colors[:len(P)])
+            else:
+                C = [np.full((len(s), 3), 90, np.uint8) for s in P]
+        return P, C
+
+    def add(self, live):
+        with self.lock:
+            if self.cur is None:
+                self.total = live.total * self.expected
+            else:
+                P, C = self._lines(self.cur)
+                self.done_P += P
+                self.done_C += C
+            self.cur = live
+            self.painted = self.painted or live.photo is not None
+
+    def _all(self):
+        with self.lock:
+            P, C = self._lines(self.cur) if self.cur is not None else ([], [])
+            return self.done_P + P, self.done_C + C, self.painted
+
+    def snapshot_rgb(self, from_shot=0):
+        P, C, painted = self._all()
+        done = len(P)
+        parts = P[from_shot:]
+        Pn = np.vstack(parts) if parts else np.zeros((0, 3), np.float32)
+        Cn = None
+        if painted:
+            Cn = np.vstack(C[from_shot:]) if parts else np.zeros((0, 3), np.uint8)
+        return Pn, Cn, done
+
+    def snapshot(self, from_shot=0):
+        P, _, done = self.snapshot_rgb(from_shot)
+        return P, done
+
+    def info(self):
+        P, _, _ = self._all()
+        return {"shots_done": len(P), "total": max(self.total, len(P)),
+                "n_points": sum(len(p) for p in P)}
+
+
 class LiveCont(threading.Thread):
     """Live preview during a continuous sweep: every `period` s take the
     NEWEST recorded frame, place it with a running fit of the laser-on
@@ -869,6 +958,7 @@ class LiveCont(threading.Thread):
         threading.Thread.__init__(self, daemon=True)
         self.colour = colour
         self.photo = photo           # position_in -> photo frame path (photo pass made first)
+        self.shift = np.zeros(3, np.float32)   # mm, added by LiveRows (row offset, re-sweep start)
         self.colors = []             # uint8 (N, 3) RGB per shot, when photo is given
         from multiprocessing import Pool
         self.outdir, self.frames, self.rows = outdir, frames, status_rows
