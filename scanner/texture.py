@@ -271,7 +271,19 @@ def dense_points(capdir, man, shots, P, sid, log=print, progress=None):
             out_bgr.append(np.clip(col + 0.5, 0, 255).astype(np.uint8))
     if not out_xyz:
         raise RuntimeError("the photo pass and the scan lines do not overlap")
-    return np.vstack(out_xyz), np.vstack(out_bgr)
+    return _stack(out_xyz, np.float32), _stack(out_bgr, np.uint8)
+
+
+def _stack(parts, dtype):
+    """np.vstack(parts) without holding everything twice: each part is freed
+    as it is copied in (19 M samples on a 6-row scan)."""
+    out = np.empty((sum(len(a) for a in parts), parts[0].shape[1]), dtype)
+    k0 = 0
+    for k in range(len(parts)):
+        out[k0:k0 + len(parts[k])] = parts[k]
+        k0 += len(parts[k])
+        parts[k] = None
+    return out
 
 
 def _borrowed(frames, log=print, name=""):
@@ -321,6 +333,15 @@ def _pixel_from(rows, cols, shift_mm, axis):
     return uv[:, 1], uv[:, 0]
 
 
+def _cell_key(xyz, lo, size, width, shift=0.0):
+    """Index of the grid cell (size mm, `width` cells per row, from lo) of
+    each point, as one 32-bit array."""
+    key = np.floor((xyz[:, 1] - np.float32(lo[1])) / np.float32(size) + np.float32(shift)).astype(np.int32)
+    key *= width
+    key += np.floor((xyz[:, 0] - np.float32(lo[0])) / np.float32(size) + np.float32(shift)).astype(np.int32)
+    return key
+
+
 def _fill_small(img, mask, n=2):
     """Fill empty texels that touch filled ones, n times (gaps between
     samples, not real holes)."""
@@ -349,32 +370,40 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
     hi = np.ceil(xyz[:, :2].max(0))
     # ---- overhead mosaic: mean colour of the samples in each texel; where
     # surfaces overlap in plan (walls) the highest one wins
+    # (arrays are kept small and dropped as soon as they are done with: 19 M
+    # samples of a 6-row scan took this step to 2.9 GB on a 4 GB Pi)
     W, H = int((hi[0] - lo[0]) / texel) + 1, int((hi[1] - lo[1]) / texel) + 1
-    ij = np.floor((xyz[:, :2] - lo) / texel).astype(np.int64)
-    key = ij[:, 1] * W + ij[:, 0]
+    key = _cell_key(xyz, lo, texel, W)
     top = np.full(W * H, -np.inf, np.float32)
     np.maximum.at(top, key, xyz[:, 2])
-    near = xyz[:, 2] >= top[key] - 1.5
-    cnt = np.bincount(key[near], minlength=W * H).astype(np.float32)
-    img = np.stack([np.bincount(key[near], bgr[near, k].astype(np.float32), minlength=W * H)
-                    for k in range(3)], -1)
+    near = xyz[:, 2] >= top[key] - 1.5              # the samples that count
+    del top
+    key = key[near]
+    cnt = np.bincount(key, minlength=W * H).astype(np.float32)
     mask = cnt > 0
-    img[mask] /= cnt[mask][:, None]
+    img = np.empty((W * H, 3), np.float32)
+    for k in range(3):
+        img[:, k] = np.bincount(key, bgr[near, k], minlength=W * H) / np.maximum(cnt, 1)
+    del key, near, cnt
     img, mask2 = _fill_small(img.reshape(H, W, 3), mask.reshape(H, W))
     img[~mask2] = 0
     mosaic = np.clip(img + 0.5, 0, 255).astype(np.uint8)
+    del img, mask2
     cv2.imwrite(os.path.join(capdir, "texture.jpg"), mosaic[::-1],        # +Y up
                 [cv2.IMWRITE_JPEG_QUALITY, 92])
+    del mosaic
     # ---- mesh: height grid from the same dense points
     Wm, Hm = int((hi[0] - lo[0]) / cell) + 2, int((hi[1] - lo[1]) / cell) + 2
-    gi = np.floor((xyz[:, :2] - lo) / cell + 0.5).astype(np.int64)        # nearest grid node
-    gk = gi[:, 1] * Wm + gi[:, 0]
+    gk = _cell_key(xyz, lo, cell, Wm, 0.5)                                # nearest grid node
     gtop = np.full(Wm * Hm, -np.inf, np.float32)
     np.maximum.at(gtop, gk, xyz[:, 2])
     nearg = xyz[:, 2] >= gtop[gk] - 1.5
-    gc = np.bincount(gk[nearg], minlength=Wm * Hm)
-    gz = np.bincount(gk[nearg], xyz[nearg, 2], minlength=Wm * Hm) / np.maximum(gc, 1)
+    del gtop
+    gk = gk[nearg]
+    gc = np.bincount(gk, minlength=Wm * Hm)
+    gz = np.bincount(gk, xyz[nearg, 2], minlength=Wm * Hm) / np.maximum(gc, 1)
     Z = np.where(gc > 0, gz, np.nan).reshape(Hm, Wm)
+    del gk, nearg, gc, gz
     import sweep
     if sweep.FILL_SHADOWS[0]:
         sweep.fill_shadows(Z, cell, man.get("axis", "y"))
@@ -385,10 +414,11 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
                   "property float x\nproperty float y\nproperty float z\n"
                   "property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n"
                   % len(xyz)).encode())
-        rec = np.zeros(len(xyz), dtype=[("p", "<f4", 3), ("c", "u1", 3)])
-        rec["p"] = xyz
-        rec["c"] = bgr[:, ::-1]
-        fh.write(rec.tobytes())
+        for k0 in range(0, len(xyz), 2000000):       # in pieces: the whole file is 280 MB
+            rec = np.zeros(len(xyz[k0:k0 + 2000000]), dtype=[("p", "<f4", 3), ("c", "u1", 3)])
+            rec["p"] = xyz[k0:k0 + 2000000]
+            rec["c"] = bgr[k0:k0 + 2000000, ::-1]
+            rec.tofile(fh)
     info = {"texel_mm": texel, "origin_mm": lo.tolist(), "width": W, "height": H,
             "mesh_cell_mm": cell, "mesh_triangles": int(n_tri), "samples": int(len(xyz)),
             "covered_pct": round(100.0 * float(mask.mean()), 1),

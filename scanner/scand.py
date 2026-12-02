@@ -390,6 +390,9 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
               progress={"done": 0, "total": 0})
     stats = sweep.process_dir(outdir, progress=progress_cb, detail=detail)
     note = ""
+    if stats.get("too_large_for"):
+        note += "; too large for %s detail on this computer, processed at standard" % \
+            stats["too_large_for"]
     if man.get("rescans"):
         note += "; camera dropped out, %d stretch%s swept again" % (
             len(man["rescans"]), "" if len(man["rescans"]) == 1 else "es")
@@ -575,9 +578,11 @@ def job_process(body):
               progress={"done": 0, "total": 0})
     stats = sweep.process_dir(outdir, progress=progress_cb, detail=detail)
     result = {"session": session, "stats": stats,
-              "message": "re-processed %s%s: %d points" % (
+              "message": "re-processed %s%s: %d points%s" % (
                   session, " at %s detail" % stats["detail"] if stats.get("detail") else "",
-                  stats["n_points"])}
+                  stats["n_points"],
+                  " (too large for %s detail on this computer)" % stats["too_large_for"]
+                  if stats.get("too_large_for") else "")}
     set_state(last_sweep=result)
     return result
 

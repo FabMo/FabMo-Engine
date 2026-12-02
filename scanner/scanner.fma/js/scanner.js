@@ -455,6 +455,7 @@ function sessionMeta(s) {
         bits.push(Math.round(st.n_points / 1000) + "k pts");
         if (st.detail && st.detail !== "standard") { bits.push(st.detail); }
         if (st.smooth === "strong") { bits.push("stronger smoothing"); }
+        if (st.too_large_for) { bits.push("too large for " + st.too_large_for + " here"); }
         if (st.top) { bits.push("top " + fmt(st.top.height_mm, 2) + " mm"); }
     } else if (s.kind === "sweep") {
         bits.push(s.complete === false ? "incomplete" : "not processed");

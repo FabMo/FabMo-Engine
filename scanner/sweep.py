@@ -846,9 +846,10 @@ def row_tilt(P, prow, other, centres, cell=2.0, min_cells=500):
     median(z_row - z_next) / (distance between the rows). The surface
     itself cancels, whatever its shape. -> (slope or None, cells used)"""
     lo = np.floor(P[:, :2].min(0) / cell)
-    ij = (np.floor(P[:, :2] / cell) - lo).astype(np.int64)
-    W = int(ij[:, 0].max()) + 1
-    key = ij[:, 1] * W + ij[:, 0]
+    ix = (np.floor(P[:, 0] / cell) - lo[0]).astype(np.int32)
+    W = int(ix.max()) + 1
+    key = (np.floor(P[:, 1] / cell) - lo[1]).astype(np.int32) * W + ix
+    del ix
     n = int(key.max()) + 1
     num, den = 0.0, 0
     for r in range(len(centres) - 1):
@@ -1186,7 +1187,7 @@ def _gather_points(capdir, man, signal=None, log=print, progress=None, precomput
                                                  pix=texture.has_texture(capdir),
                                                  average=bool(man.get("_average")))
         allP = Ps
-        shot_ids = [np.full(len(P_), i) for P_, i in zip(Ps, used)]
+        shot_ids = [np.full(len(P_), i, np.int32) for P_, i in zip(Ps, used)]
         man["step"] = frame_step * every          # for the neighbour-support filter
         log("continuous: %d frames, every %d used (line step %.4f in); image rows %s"
             % (len(shots), every, frame_step * every, continuous.BAND[0]))
@@ -1260,8 +1261,21 @@ def _gather_points(capdir, man, signal=None, log=print, progress=None, precomput
     if wide > 4:                                    # texture: points carry their source pixel
         allP = [a if a.shape[1] == wide else
                 np.c_[a, np.full((len(a), wide - a.shape[1]), np.nan)] for a in allP]
-    P = np.vstack(allP)
-    sid = np.concatenate(shot_ids)
+    # Stacked piece by piece, each piece freed as it goes in: np.vstack holds
+    # everything twice, and a 6-row, 22 in scan (25 M points) ran a 4 GB Pi
+    # out of memory here (2026-11-30).
+    Ps = None
+    n_all = sum(len(a) for a in allP)
+    P = np.empty((n_all, wide), np.result_type(*{a.dtype for a in allP}) if allP else np.float64)
+    sid = np.empty(n_all, np.result_type(*{a.dtype for a in shot_ids}) if shot_ids else np.int64)
+    k0 = 0
+    for k in range(len(allP)):
+        n_k = len(allP[k])
+        P[k0:k0 + n_k] = allP[k]
+        sid[k0:k0 + n_k] = shot_ids[k]
+        allP[k] = shot_ids[k] = None
+        k0 += n_k
+    del allP, shot_ids
     rows_n = int(man.get("rows", 1) or 1)
     n_seen = 0
     if USE_SEEN_THROUGH[0] and len(P) and not multi:
@@ -1316,9 +1330,17 @@ def _gather_points(capdir, man, signal=None, log=print, progress=None, precomput
                 "from %d shared cells) — corrected"
                 % (tilt * float(np.nanmedian(np.diff(centres))),
                    np.degrees(np.arctan(tilt)), n_cells))
-        d = np.abs(P[:, other][:, None] - centres[None, :])
-        d[:, np.isnan(centres)] = np.inf
-        keep = np.argmin(d, axis=1) == prow
+        best = np.full(len(P), np.inf, np.float32)      # nearest row, one row at a time:
+        near = np.zeros(len(P), np.int16)               # an (N, rows) table is 1 GB at 25 M
+        d = m_ = None
+        for r_, c_ in enumerate(centres):
+            if np.isfinite(c_):
+                d = np.abs(P[:, other] - np.float32(c_))
+                m_ = d < best
+                best[m_] = d[m_]
+                near[m_] = r_
+        keep = near == prow
+        del best, near, d, m_
         # ... except what only the OTHER row saw. A row looks at thin upright
         # things under its own line centre almost end-on (a header pin is a
         # few pixels of line there) while its neighbour sees them from the
@@ -1475,6 +1497,39 @@ def _cross_points(capdir, man, signal=None, log=print, progress=None):
     return np.vstack(out), report, n_shots, signal_, colour
 
 
+# Memory a continuous scan needs to process: MEM_BASE_MB + MEM_MB_PER_MPOINT
+# per million line points found (before the rows are trimmed). Measured on the
+# Pi 4 (2026-11-30); see memory_needed_mb.
+MEM_BASE_MB = 400.0
+MEM_MB_PER_MPOINT = 80.0
+MEM_POINTS_PER_LINE = 1850.0     # line points per processed frame (1920 px wide image)
+MEM_HEADROOM = 0.9               # of the memory that is free when processing starts
+
+
+def memory_needed_mb(man, detail):
+    """Rough peak memory for processing continuous scan `man` at `detail`."""
+    sp = np.array([s["pose"][man.get("axis", "y")] for s in man["shots"]], float)
+    if len(sp) < 2:
+        return MEM_BASE_MB
+    frame_step = max(float(np.median(np.abs(np.diff(sp)))), 1e-6)
+    want = float(man.get("line_step_in") or 0.02)
+    if DETAIL[detail]["line_step_in"]:
+        want = min(want, DETAIL[detail]["line_step_in"])
+    lines = len(sp) / max(1, int(want / frame_step + 0.2))
+    return MEM_BASE_MB + MEM_MB_PER_MPOINT * lines * MEM_POINTS_PER_LINE / 1e6
+
+
+def memory_available_mb():
+    try:
+        with open("/proc/meminfo") as fh:
+            for line in fh:
+                if line.startswith("MemAvailable:"):
+                    return float(line.split()[1]) / 1024.0
+    except (IOError, ValueError):
+        pass
+    return float("inf")
+
+
 def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
                 patch_precomputed=None, detail=None):
     """Triangulate a sweep capture directory. Returns the stats dict (also
@@ -1496,6 +1551,22 @@ def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
     detail = man.get("detail") or "standard"
     if man.get("kind") not in ("continuous", "cross"):
         detail = "standard"
+    # Too big for this computer? A 6-row, 22 in scan at Best ran the 4 GB Pi
+    # out of memory and froze it (2026-11-30). Fall back to Standard (a
+    # quarter of the points) or refuse, rather than start.
+    too_large_for = None
+    if man.get("kind") == "continuous" and man.get("shots"):
+        avail = MEM_HEADROOM * memory_available_mb()
+        need = memory_needed_mb(man, detail)
+        if need > avail and detail != "standard" and memory_needed_mb(man, "standard") <= avail:
+            log("this scan needs about %.1f GB to process at %s detail and %.1f GB is free: "
+                "processing it at standard detail instead" % (need / 1024, detail, avail / 1024))
+            too_large_for, detail = detail, "standard"
+        elif need > avail:
+            raise RuntimeError("this scan is too large to process here: it needs about %.1f GB "
+                               "of memory and %.1f GB is free. The frames are kept; process it "
+                               "on a larger computer or scan a smaller area"
+                               % (need / 1024, avail / 1024))
     dcfg = DETAIL[detail]
     if dcfg["line_step_in"]:                 # in memory only: the manifest keeps its own
         man = dict(man, line_step_in=min(float(man.get("line_step_in") or 1.0),
@@ -1591,6 +1662,8 @@ def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
         grid = (smooth_surface_strong if strong else smooth_surface)(grid, dcfg["cell_mm"])
         stats["smooth"] = "strong" if strong else "standard"
     stats["detail"] = detail
+    if too_large_for:
+        stats["too_large_for"] = too_large_for
     grid.astype("<f4").tofile(os.path.join(capdir, "surface.bin"))
     stats["surface"] = {"cell_mm": dcfg["cell_mm"], "origin_mm": lo.tolist(),
                         "width": int(grid.shape[1]), "height": int(grid.shape[0])}

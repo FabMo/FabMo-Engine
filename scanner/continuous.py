@@ -1311,7 +1311,7 @@ def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour=
         BAND[0] = band
         jobs = [j[:4] + (band, colour, j[4], pix, j[5]) for j in jobs]
         for n, (i, P) in enumerate(pool.imap_unordered(_tri, jobs, chunksize=4)):
-            out[i] = P
+            out[i] = P.astype(np.float32)        # 25 M points of a 6-row scan: half the memory
             if progress:
                 progress(n + 1, len(jobs))
     idx = sorted(out)
