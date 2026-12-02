@@ -773,15 +773,25 @@ define(function (require) {
         var pad = 6;
         $("#coach-zoom").remove();
         var box = $('<div id="coach-zoom"></div>').appendTo("body");
-        box.css({ left: 0, top: 0, width: window.innerWidth + "px", height: window.innerHeight + "px" });
-        box[0].getBoundingClientRect(); // commit the start frame before transitioning
-        box.addClass("coach-zoom-run");
-        box.css({
+        var onTarget = {
             left: u.left - pad + "px",
             top: u.top - pad + "px",
             width: u.right - u.left + 2 * pad + "px",
             height: u.bottom - u.top + 2 * pad + "px",
-        });
+        };
+        if (this.mode === "assist") {
+            // The assistant points; it does not perform. The frame appears
+            // on the field and the dimming fades in around it (opacity
+            // only, which stays smooth on a slow browser).
+            box.addClass("coach-zoom-still").css(onTarget);
+            box[0].getBoundingClientRect(); // commit the start frame before transitioning
+            box.addClass("coach-zoom-in");
+        } else {
+            box.css({ left: 0, top: 0, width: window.innerWidth + "px", height: window.innerHeight + "px" });
+            box[0].getBoundingClientRect(); // commit the start frame before transitioning
+            box.addClass("coach-zoom-run");
+            box.css(onTarget);
+        }
         if (this.sprite) this.sprite.lookAt((u.left + u.right) / 2, (u.top + u.bottom) / 2);
         setTimeout(function () {
             box.addClass("coach-zoom-done");
@@ -1236,11 +1246,16 @@ define(function (require) {
                 return callback(err);
             }
             read(function (stored) {
-                var before = onScreen();
-                // A default is only comparable when the screen shows the
-                // stored value as it is.
-                var usual = before !== undefined && String(before) === String(stored) ? opts.default : undefined;
-                if (before === undefined) before = stored;
+                // The screen's own number when the app has filled the field
+                // in; otherwise the engine's (opts.value is already in the
+                // screen's terms), otherwise what is stored.
+                var seen = onScreen();
+                if (seen === "") seen = undefined;
+                var before = seen !== undefined ? seen : opts.value !== undefined ? opts.value : stored;
+                // A default is only comparable when it is in the screen's
+                // terms too.
+                var comparable = opts.value !== undefined || seen === undefined || String(seen) === String(stored);
+                var usual = comparable ? opts.default : undefined;
                 var where = entry.tabName ? " on the <b>" + escapeHtml(entry.tabName) + "</b> tab" : "";
                 var html =
                     "<b>" +
@@ -1262,7 +1277,7 @@ define(function (require) {
                     onDone: function () {
                         read(function (storedAfter) {
                             var after = onScreen();
-                            if (after === undefined) after = storedAfter;
+                            if (after === undefined || after === "") after = storedAfter;
                             if (after !== undefined && String(after) !== String(before)) {
                                 self.showStep({
                                     _html: "Saved. <b>" + label + "</b> is now <b>" + escapeHtml(after) + "</b>.",
@@ -1517,7 +1532,7 @@ define(function (require) {
                 break;
             case "show_setting":
                 this._helpWaiting(false);
-                this.showSetting(e.name, { default: e.default }, function (err) {
+                this.showSetting(e.name, { default: e.default, value: e.value }, function (err) {
                     if (err || self._help !== help || !help.session) return;
                     self._helpWaiting(true);
                     helpRequest("POST", "/assistant/event", { name: "setting_done", setting: e.name }, noop);

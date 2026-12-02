@@ -4936,6 +4936,16 @@ body.fabmo-assist .tab-bar {
 #coach-zoom.coach-zoom-run {
 	transition: all 0.65s cubic-bezier(0.22, 0.8, 0.3, 1);
 }
+/* assist mode: no sweep, the frame fades in where the field is */
+#coach-zoom.coach-zoom-still {
+	opacity: 0;
+	will-change: opacity;
+}
+#coach-zoom.coach-zoom-still.coach-zoom-in {
+	transition: opacity 0.2s;
+	opacity: 1;
+}
+#coach-zoom.coach-zoom-still.coach-zoom-done,
 #coach-zoom.coach-zoom-done {
 	transition: opacity 0.45s;
 	opacity: 0;
