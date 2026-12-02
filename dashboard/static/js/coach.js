@@ -1067,6 +1067,29 @@ define(function (require) {
         this._reposition();
     };
 
+    // The customer can keep talking while a step is holding the panel (a
+    // setting is highlighted, waiting for Done). The answer must not queue
+    // up behind that step: it replaces the words and leaves the highlight,
+    // the button and the watch as they are. False when nothing is holding.
+    Coach.prototype._sayWhileHolding = function (text) {
+        if (this.mode !== "assist" || !this.lesson || !this._ui) return false;
+        var steps = this.lesson.steps;
+        var step = steps[this.stepIndex];
+        if (!step || this.stepIndex !== steps.length - 1 || !(step.button || step.watch)) return false;
+        var ui = this._ui;
+        var self = this;
+        step.text = text;
+        step._html = undefined;
+        this._typeText(plainToHtml(text), function () {
+            // in case these words interrupted the step's own
+            ui.next.toggle(!!step.button).text(step.button || "");
+            ui.show.toggle(!!step.highlight);
+            if (step.highlight && !self._curSpec) self._applyHighlight(step.highlight);
+        });
+        this._reposition();
+        return true;
+    };
+
     // Plain speech stays up long enough to read (longer for longer lines)
     // before a queued step replaces it.
     Coach.prototype._scheduleDwell = function () {
@@ -1521,7 +1544,7 @@ define(function (require) {
         switch (e.type) {
             case "say":
                 this._helpWaiting(false);
-                this.say(e.text);
+                if (!this._sayWhileHolding(e.text)) this.say(e.text);
                 break;
             case "check":
                 this.check(e.id, e.label, e.state, e.result);
