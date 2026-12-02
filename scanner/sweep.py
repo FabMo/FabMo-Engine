@@ -1634,11 +1634,13 @@ def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
                 % (lab.upper(), lo, hi_, hi_ - lo, (hi_ - lo) / IN_TO_MM))
 
     # texture: the photo pass sampled at the pixels the points were measured at
+    wall_in = None
     if P.shape[1] > 4:
         import texture
         shots_t, sid_t = _TEX_STASH.pop(capdir)
         try:
             stats["texture"] = texture.build(capdir, man, shots_t, P, sid_t, log, progress)
+            wall_in = (shots_t, sid_t, P[:, 4:6].astype(np.float32))
         except Exception as e:
             log("texture: not built (%s)" % e)
             stats["texture"] = {"error": str(e)}
@@ -1667,6 +1669,27 @@ def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
     grid.astype("<f4").tofile(os.path.join(capdir, "surface.bin"))
     stats["surface"] = {"cell_mm": dcfg["cell_mm"], "origin_mm": lo.tolist(),
                         "width": int(grid.shape[1]), "height": int(grid.shape[0])}
+    for f in ("walls.jpg", "walls.bin"):             # of an earlier processing
+        if os.path.exists(os.path.join(capdir, f)):
+            os.remove(os.path.join(capdir, f))
+    if wall_in is not None:
+        # steep faces: painted from the photo frames that look at them
+        try:
+            import texture
+            import walltex
+            with open(os.path.join(capdir, texture.TEX_DIR, "texture.json")) as fh:
+                tex = json.load(fh)
+            tx = stats["texture"]
+            walls = walltex.build(
+                capdir, tex, wall_in[0], P, wall_in[1],
+                grid.astype(np.float32), lo, dcfg["cell_mm"], tx["texel_mm"],
+                cv2.imread(os.path.join(capdir, "texture.jpg")), tx["origin_mm"], log, progress,
+                rc=wall_in[2])
+            if walls:
+                tx["walls"] = walls
+        except Exception as e:
+            log("walls: not painted (%s)" % e)
+        wall_in = None
     v = np.nan_to_num((grid - np.nanmin(grid)) /
                       max(float(np.nanmax(grid) - np.nanmin(grid)), 1e-6) * 255)
     img = cv2.applyColorMap(v.astype(np.uint8), cv2.COLORMAP_JET)

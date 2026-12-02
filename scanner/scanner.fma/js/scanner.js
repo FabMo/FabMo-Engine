@@ -717,7 +717,9 @@ function selectSession(s) {
         }
         var tx = s.stats.texture;
         viewer.load({ points: res[0], surface: res[1], meta: s.stats,
-            texture: tx && !tx.error ? { url: art + "texture.jpg" + bust, info: tx } : null });
+            texture: tx && !tx.error ? { url: art + "texture.jpg" + bust, info: tx,
+                walls: tx.walls ? { jpg: art + "walls.jpg" + bust, bin: art + "walls.bin" + bust }
+                    : null } : null });
         $("v-color").style.display = viewer.hasPhoto() ? "" : "none";
         loadToolpath(s);
         if (QS.view) { viewer.view(QS.view); QS.view = null; }

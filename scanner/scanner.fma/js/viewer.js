@@ -134,10 +134,12 @@ var ScanViewer = (function () {
     ScanViewer.prototype._loadPhoto = function (t) {
         var self = this;
         if (this.photo && this.photo.texture) { this.photo.texture.dispose(); }
+        if (this.photo && this.photo.walls) { this.photo.walls.texture.dispose(); }
         this.photo = null;
         if (!t) { return; }
-        var ph = { url: t.url, info: t.info, image: null, texture: null, pixels: null };
+        var ph = { url: t.url, info: t.info, image: null, texture: null, pixels: null, walls: null };
         this.photo = ph;
+        if (t.walls) { this._loadWalls(ph, t.walls); }
         var img = new Image();
         img.crossOrigin = "anonymous";
         img.onload = function () {
@@ -159,6 +161,70 @@ var ScanViewer = (function () {
             if (self.colorMode === "photo" && !self.live) { self._build(); }
         };
         img.src = t.url;
+    };
+
+    /* The photo texture of the steep faces (walltex.py): walls.jpg, an
+       atlas of small patches, and walls.bin, which says for each steep
+       triangle of the surface where its corners are in the atlas (36-byte
+       records: 3 x uint32 grid node, 6 x float32 u, v). */
+    ScanViewer.prototype._loadWalls = function (ph, w) {
+        var self = this, rec = null, tex = null;
+        function done() {
+            if (!rec || !tex || self.photo !== ph) { return; }
+            ph.walls = { rec: rec, texture: tex };
+            if (self.colorMode === "photo" && !self.live && ph.texture) { self._build(); }
+        }
+        var x = new XMLHttpRequest();
+        x.open("GET", w.bin);
+        x.responseType = "arraybuffer";
+        x.onload = function () {
+            if (x.status === 200 && x.response && x.response.byteLength % 36 === 0) {
+                rec = x.response;
+                done();
+            }
+        };
+        x.send();
+        var img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = function () {
+            tex = new THREE.Texture(img);
+            tex.minFilter = THREE.LinearFilter;
+            tex.generateMipmaps = false;
+            tex.needsUpdate = true;
+            done();
+        };
+        img.src = w.jpg;
+    };
+
+    /* Key of a surface triangle from its nodes in winding order: the node
+       it starts at and which of the four triangle shapes it is. */
+    function triKey(i, j, k, W) {
+        var a = j - i, b = k - i;
+        return i * 4 + (a === 1 ? (b === W + 1 ? 0 : 2) : (a === W + 1 ? 1 : 3));
+    }
+
+    /* The surface's triangles split into those walls.bin has a photo patch
+       for, and the rest. -> {idx: the rest, pos, uv, n: the wall mesh's
+       own corners (3 per triangle)} */
+    ScanViewer.prototype._photoWalls = function (grid, W, cell, ox, oy, idx) {
+        var dv = new DataView(this.photo.walls.rec), n = dv.byteLength / 36, i, j;
+        var at = new Map();
+        for (i = 0; i < n; i++) {
+            at.set(triKey(dv.getUint32(36 * i, true), dv.getUint32(36 * i + 4, true),
+                dv.getUint32(36 * i + 8, true), W), i);
+        }
+        var rest = [], pos = [], uv = [];
+        for (i = 0; i < idx.length; i += 3) {
+            var r = at.get(triKey(idx[i], idx[i + 1], idx[i + 2], W));
+            if (r === undefined) { rest.push(idx[i], idx[i + 1], idx[i + 2]); continue; }
+            for (j = 0; j < 3; j++) {
+                var v = idx[i + j];
+                pos.push(ox + (v % W) * cell, oy + ((v / W) | 0) * cell, grid[v]);
+                uv.push(dv.getFloat32(36 * r + 12 + 8 * j, true),
+                    dv.getFloat32(36 * r + 16 + 8 * j, true));
+            }
+        }
+        return { idx: rest, pos: pos, uv: uv };
     };
 
     ScanViewer.prototype.hasPhoto = function () { return !!this.photo; };
@@ -203,7 +269,8 @@ var ScanViewer = (function () {
         this._clear(this.helpers);
         if (!this.data) { return; }
         if (this.mode === "surface" && this.data.surface) {
-            this.group.add(this._surfaceMesh());
+            var self = this;
+            this._surfaceMesh().forEach(function (o) { self.group.add(o); });
         } else {
             this.group.add(this._pointCloud());
         }
@@ -249,7 +316,20 @@ var ScanViewer = (function () {
                 else if (!va && vb && ve && vd) { idx.push(b, e, d); }
             }
         }
-        var photo = this._usePhoto(), uv = null, n = W * H;
+        var photo = this._usePhoto(), uv = null, n = W * H, extra = [];
+        if (photo && this.photo.walls) {
+            // steep faces with a photo of their own: a second mesh on the wall atlas
+            var pw = this._photoWalls(grid, W, cell, ox, oy, idx);
+            idx = pw.idx;
+            if (pw.pos.length) {
+                var wg = new THREE.BufferGeometry();
+                wg.setAttribute("position", new THREE.Float32BufferAttribute(pw.pos, 3));
+                wg.setAttribute("uv", new THREE.Float32BufferAttribute(pw.uv, 2));
+                wg.computeBoundingSphere();
+                extra.push(new THREE.Mesh(wg, new THREE.MeshBasicMaterial({
+                    map: this.photo.walls.texture, side: THREE.DoubleSide })));
+            }
+        }
         if (photo) {
             // the photo draped on the surface: texture coordinates are plan
             // positions; unlit, so the colours are the photo's own
@@ -295,7 +375,7 @@ var ScanViewer = (function () {
             m = new THREE.MeshStandardMaterial({ vertexColors: THREE.VertexColors,
                 roughness: 0.75, metalness: 0.0, side: THREE.DoubleSide });
         }
-        return new THREE.Mesh(g, m);
+        return [new THREE.Mesh(g, m)].concat(extra);
     };
 
     /* Photo colours for vertical faces. The photo is an overhead view, so a
