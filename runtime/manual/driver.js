@@ -17,6 +17,7 @@
  */
 var log = require("../../log").logger("manual");
 var config = require("../../config");
+var fabmoUtil = require("../../util");
 var util = require("util");
 var events = require("events");
 var gestureLog = require("./gesture_log");
@@ -350,12 +351,11 @@ ManualDriver.prototype.exit = function () {
                 this.stream.write("{bjm:" + (config.opensbp._cache.b_maxjerk || 50) + "}\n");
                 this.stream.write("{spph:true}\n");
                 
-                var feedXY = config.opensbp._cache.movexy_speed || 3;
-                var uMult = 1;
-                if (config.machine._cache.units === "in") {
-                    uMult = 25.4;
-                }
-                feedXY = feedXY * uMult * 60;
+                // G2 keeps the feed rate in the current units, so no inch->mm
+                // conversion here (there used to be one). In current firmware
+                // "feed" is read-only and this line has no effect; it stays so
+                // the exit sequence G2 sees is unchanged.
+                var feedXY = (config.opensbp._cache.movexy_speed || 3) * 60;
                 this.stream.write("M100 ({feed:" + feedXY + "})\n");
                 break;
             case "raw":
@@ -1249,22 +1249,11 @@ ManualDriver.prototype.set = function (pos) {
     } else {
         unitConv = 1;
     }
-    // Deal with unit conversion for ABC which can be rotary(1);linear(2);radius(3) [these are ints!]
-    if (config.driver._cache.aam === 1) {
-        var unitConvA = 1; //never a converion for rotary
-    } else {
-        unitConvA = unitConv; // linear use current units
-    }
-    if (config.driver._cache.bam === 1) {
-        var unitConvB = 1;
-    } else {
-        unitConvB = unitConv;
-    }
-    if (config.driver._cache.cam === 1) {
-        var unitConvC = 1;
-    } else {
-        unitConvC = unitConv;
-    }
+    // Unit conversion for ABC, which can be disabled(0);rotary(1);linear(2);radius(3).
+    // Only a linear axis is a length; G2 takes every other mode in degrees, unconverted.
+    var unitConvA = fabmoUtil.isLinearAxisMode(config.driver._cache.aam) ? unitConv : 1;
+    var unitConvB = fabmoUtil.isLinearAxisMode(config.driver._cache.bam) ? unitConv : 1;
+    var unitConvC = fabmoUtil.isLinearAxisMode(config.driver._cache.cam) ? unitConv : 1;
 
     if (this.mode === "normal") {
         // var gc = 'G10 L20 P2 ';
