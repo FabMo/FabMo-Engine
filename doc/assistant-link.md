@@ -66,6 +66,22 @@ These hold whatever the service sends:
 
 ## Where this end differs from, or adds to, the v0 draft
 
+- **`show_screen` tool (added).** For how-to answers about things that are
+  not settings. Input `{app, tab?, selector?}`: `app` is an installed app's
+  id (the session request carries `apps: [{id, name}]`); `tab` is the `#id`
+  a tab link in that app points at; `selector` is a CSS selector inside the
+  app. The dashboard opens the app and the tab, highlights the first match
+  and holds the coach's last words on screen with a Done button. Nothing
+  else is clicked for the customer. Unlike the other panel tools the result
+  waits for the dashboard (up to 20 s): `{}` when the control was found, or
+  an error such as "Nothing on that screen matched the selector.", "That
+  control is on the screen but the app is hiding it right now." (useful in
+  itself: the Video app hides its AR button until a camera is found) or "No
+  app with that id is installed on this machine." Send the `say` that
+  explains the highlight just before it, as with `show_setting`. Selectors
+  must come from the app's source at the machine's engine version, not from
+  memory. An operator account can only open the Console, Job Manager and
+  Previewer; anything else comes back as "That screen did not open."
 - **`setting_done` event (added).** `show_setting` answers at once with an
   empty result, as the draft says. When the customer presses Done or saves
   the field, the engine sends

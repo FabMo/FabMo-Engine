@@ -46,6 +46,7 @@ var MAX_USER_CHARS = 2000;
 var MAX_EVENTS = 400;
 var REQUEST_TIMEOUT_MS = 15000;
 var LINK_LOST_MS = 75000; // the service drops a machine it has not heard from in 90 s
+var SCREEN_TIMEOUT_MS = 20000; // the dashboard's report on a show_screen
 var KEEP_TRANSCRIPTS = 30;
 
 // Beside the support audit log, and outside /opt/fabmo for the same reason:
@@ -140,6 +141,19 @@ var PER_MINUTE = /^driver\.[xyzabc]fr$/;
 function asShown(name, value) {
     if (PER_MINUTE.test(name) && typeof value === "number") return Math.round((value / 60) * 10000) / 10000;
     return value;
+}
+
+// The apps on this machine, as {id, name}: what show_screen may open.
+function installedApps() {
+    try {
+        return require("./dashboard")
+            .getAppList()
+            .map(function (a) {
+                return { id: String(a.id), name: String(a.name || a.id) };
+            });
+    } catch (e) {
+        return [];
+    }
 }
 
 function describeSetting(name) {
@@ -391,6 +405,38 @@ var TOOLS = {
                 );
             }
             done(null, {});
+        },
+    },
+    show_screen: {
+        kind: "panel",
+        description:
+            "Open one of the machine's apps and, optionally, highlight a control in it: {app, tab, selector}. app is an installed app's id; tab is the #id a tab link points at; selector is a CSS selector inside the app. Nothing is clicked for the customer beyond opening the app and the tab. The result says whether the control was found on the screen.",
+        run: function (input, session, done) {
+            var app = String(input.app || "");
+            var tab = input.tab === undefined || input.tab === null ? "" : String(input.tab);
+            var selector = input.selector === undefined || input.selector === null ? "" : String(input.selector);
+            if (
+                !installedApps().some(function (a) {
+                    return a.id === app;
+                })
+            ) {
+                return done("No app with that id is installed on this machine.");
+            }
+            if (tab && !/^#[\w-]{1,60}$/.test(tab)) return done("tab must be the #id a tab link points at.");
+            if (selector.length > 200) return done("That selector is too long.");
+            // Only the dashboard can see the screen: it reports back
+            // (screenShown) and that report is the tool's answer.
+            var id = "p" + ++session.said;
+            var timer = setTimeout(function () {
+                delete session.screens[id];
+                done("The dashboard did not answer. The customer may have closed the page.");
+            }, SCREEN_TIMEOUT_MS);
+            session.screens[id] = function (found, error) {
+                clearTimeout(timer);
+                if (found) return done(null, {});
+                done(error || "Nothing on that screen matched the selector.");
+            };
+            push(session, { type: "show_screen", id: id, app: app, tab: tab, selector: selector });
         },
     },
     hand_off: {
@@ -690,6 +736,7 @@ function open(session, problem) {
             var e = SETTING_MAP[name];
             return { name: name, label: [e.tabName, e.group, e.label].filter(Boolean).join(" / ") };
         }),
+        apps: installedApps(),
         problem: problem,
     };
     request(session, "POST", "/v1/session", body)
@@ -759,6 +806,7 @@ function start(opts) {
         toolCalls: 0,
         pollSeconds: 25,
         shown: {}, // setting -> value when it was pointed at
+        screens: {}, // show_screen id -> the tool call waiting on the dashboard
         before: {}, // setting -> value before the customer changed it
     };
     current = session;
@@ -783,6 +831,20 @@ function say(text) {
     record(session, { customer: text });
     push(session, { type: "user", text: text });
     sendEvent(session, { type: "user", id: "u" + ++session.said, text: text });
+    return view();
+}
+
+// The panel reports whether a show_screen found its target. A report for
+// an id that is not waiting (answered, timed out, another session) is
+// ignored.
+function screenShown(id, found, error) {
+    var session = current;
+    if (!session || !session.active) return { error: "no_session" };
+    id = String(id || "");
+    if (!Object.prototype.hasOwnProperty.call(session.screens, id)) return { error: "not_shown" };
+    var answer = session.screens[id];
+    delete session.screens[id];
+    answer(found === true, found === true ? null : clip(error, 200));
     return view();
 }
 
@@ -886,6 +948,7 @@ exports.fillNumbers = fillNumbers;
 exports.start = start;
 exports.say = say;
 exports.settingDone = settingDone;
+exports.screenShown = screenShown;
 exports.end = end;
 exports.view = view;
 exports.eventsSince = eventsSince;

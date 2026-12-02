@@ -8,7 +8,7 @@
  *   GET  /assistant/status           -> {available, active, session, connected, expires, seq}
  *   POST /assistant/start  {text}    -> same (customer's side only)
  *   POST /assistant/say    {text}    -> same (customer's side only)
- *   POST /assistant/event  {name: "setting_done", setting}
+ *   POST /assistant/event  {name: "setting_done", setting} | {name: "screen_shown", id, found, error}
  *   POST /assistant/stop
  *   GET  /assistant/events?session=&since=  -> {session, active, events: [...]}
  *
@@ -49,7 +49,7 @@ var MESSAGES = {
     not_configured: "The assistant is not set up on this machine.",
     no_session: "No assistant session is running.",
     empty: "Nothing to send.",
-    not_shown: "The assistant was not pointing at that setting.",
+    not_shown: "The assistant was not pointing at that.",
 };
 
 function reply(res, result) {
@@ -88,11 +88,13 @@ var say = function (req, res, next) {
 
 var event = function (req, res, next) {
     var b = body(req);
-    if (b.name !== "setting_done") {
+    if (b.name === "setting_done") {
+        reply(res, assistant.settingDone(b.setting));
+    } else if (b.name === "screen_shown") {
+        reply(res, assistant.screenShown(b.id, b.found === true, b.error));
+    } else {
         res.json({ status: "error", message: "Unknown event." });
-        return next();
     }
-    reply(res, assistant.settingDone(b.setting));
     next();
 };
 

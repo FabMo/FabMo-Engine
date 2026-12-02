@@ -65,13 +65,24 @@ jest.mock("../config", function () {
     };
 });
 
+jest.mock("../dashboard", function () {
+    return {
+        getAppList: function () {
+            return [
+                { id: "video", name: "Video App" },
+                { id: "config", name: "Configuration" },
+            ];
+        },
+    };
+});
+
 var assistant = require("../assistant");
 
 function run(name, input) {
     return new Promise(function (resolve) {
         assistant.TOOLS[name].run(
             input || {},
-            { shown: {}, role: "admin", events: [], seq: 0 },
+            { shown: {}, screens: {}, said: 0, role: "admin", events: [], seq: 0 },
             function (err, result) {
                 resolve(err ? { error: err } : result);
             },
@@ -93,6 +104,7 @@ describe("the tool list", function () {
                 "get_versions",
                 "hand_off",
                 "say_check",
+                "show_screen",
                 "show_setting",
                 "watch_status",
             ].sort(),
@@ -148,7 +160,7 @@ describe("numbers in the coach's words", function () {
 
 describe("say_check", function () {
     test("each of the service's four states has its own mark on the panel", function () {
-        var session = { shown: {}, role: "admin", events: [], seq: 0 };
+        var session = { shown: {}, screens: {}, said: 0, role: "admin", events: [], seq: 0 };
         ["running", "ok", "problem", "unknown", "nonsense"].forEach(function (state) {
             assistant.TOOLS.say_check.run({ id: state, label: "x", state: state }, session, function () {});
         });
@@ -349,6 +361,37 @@ describe("the link", function () {
                 return e.type === "setting_done";
             })[0],
         ).toMatchObject({ before: 0.001, after: 15, changed: true });
+    });
+
+    test("show_screen opens an installed app, and its answer is what the dashboard saw", async function () {
+        var results = {};
+        script = async function (s) {
+            results.missing = await s.call("show_screen", { app: "no-such-app" });
+            results.badTab = await s.call("show_screen", { app: "video", tab: "javascript:alert(1)" });
+            results.found = await s.call("show_screen", { app: "video", selector: "#btn-calibrate" });
+            results.notFound = await s.call("show_screen", { app: "config", tab: "#tabpanel2", selector: "#nope" });
+            s.say("done");
+        };
+        var session = assistant.start({ text: "where is AR" }).session;
+        var first = await panel(session, ofType("show_screen"));
+        expect(first).toMatchObject({ app: "video", selector: "#btn-calibrate" });
+        expect(serviceSession().start.apps).toEqual([
+            { id: "video", name: "Video App" },
+            { id: "config", name: "Configuration" },
+        ]);
+        expect(assistant.screenShown("someone-elses", true).error).toBe("not_shown");
+        assistant.screenShown(first.id, true);
+        expect(assistant.screenShown(first.id, true).error).toBe("not_shown"); // answered once
+        var second = await panel(session, function (e) {
+            return e.type === "show_screen" && e.app === "config";
+        });
+        expect(second.tab).toBe("#tabpanel2");
+        assistant.screenShown(second.id, false, "Nothing on that screen matched the selector.");
+        await panel(session, ofType("say"));
+        expect(results.missing.ok).toBe(false);
+        expect(results.badTab.ok).toBe(false);
+        expect(results.found).toMatchObject({ ok: true });
+        expect(results.notFound).toMatchObject({ ok: false, error: "Nothing on that screen matched the selector." });
     });
 
     test("more words from the customer go up as user events", async function () {

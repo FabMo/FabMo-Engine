@@ -1402,6 +1402,73 @@ define(function (require) {
         });
     };
 
+    // Point at something that is not a setting: open an app, optionally one
+    // of its tabs, and spotlight a control in it. The words stay whatever
+    // the coach last said (the explanation that goes with the highlight);
+    // the step then holds until Done. callback(err) says whether the
+    // control was found, so whoever asked can be told.
+    Coach.prototype.showPlace = function (appId, tab, selector, callback) {
+        callback = callback || noop;
+        if (this.mode !== "assist") return callback("The assistant is not open.");
+        var self = this;
+        var find = function () {
+            try {
+                var doc = document.getElementById("app-iframe").contentDocument;
+                if (!selector) return "shown";
+                var el = doc.querySelector(selector);
+                if (!el) return "";
+                // there, but not drawn (the app is hiding it for now)
+                return el.getClientRects().length ? "shown" : "hidden";
+            } catch (e) {
+                return ""; // a bad selector, or an app served from elsewhere
+            }
+        };
+        this._openAppTab(appId, tab || null, function (err) {
+            if (err) return callback(typeof err === "string" ? err : "That screen did not open.");
+            // an app draws itself after it loads: give the control a moment
+            var tries = 0;
+            var look = function () {
+                if (self.mode !== "assist") return;
+                var state = find();
+                if (state !== "shown") {
+                    if (tries++ < 16) return setTimeout(look, 300);
+                    return callback(
+                        state === "hidden"
+                            ? "That control is on the screen but the app is hiding it right now."
+                            : "Nothing on that screen matched the selector.",
+                    );
+                }
+                self._holdOnPlace(selector);
+                callback(null);
+            };
+            look();
+        });
+    };
+
+    // Turn what the coach is saying into a step that holds, with the
+    // spotlight on. If the last words are still waiting their turn in the
+    // queue they pick the spotlight up when they come round.
+    Coach.prototype._holdOnPlace = function (selector) {
+        var steps = this.lesson.steps;
+        var last = steps[steps.length - 1];
+        if (!last || last.button || last.watch) {
+            return this.showStep({
+                text: selector ? "It's highlighted on the screen." : "Here it is.",
+                button: "Done",
+                highlight: selector ? { app: selector } : undefined,
+            });
+        }
+        last.button = "Done";
+        if (selector) last.highlight = { app: selector };
+        if (steps.length - 1 !== this.stepIndex) return; // not showing yet
+        clearTimeout(this._dwellTimer);
+        this._dwellTimer = null;
+        if (this._typeTimer) return; // still typing: _showAssistStep finishes the job
+        this._ui.next.show().text("Done");
+        this._ui.show.toggle(!!last.highlight);
+        if (last.highlight) this._applyHighlight(last.highlight);
+    };
+
     // Always on offer: a person. Points at the remote-support controls,
     // which the customer -- never the coach -- operates.
     Coach.prototype.showTechnician = function () {
@@ -1612,6 +1679,7 @@ define(function (require) {
         events.forEach(function (e, i) {
             if (e.seq > help.seq) help.seq = e.seq;
             if (e.type === "say" || e.type === "show_setting") lastSpoken = i;
+            // (a show_screen is not replayed: its tool call has been answered or has timed out)
             if (e.type === "user") lastUser = e;
         });
         if (lastUser && this._ui) this._ui.you.text(lastUser.text).show();
@@ -1641,6 +1709,18 @@ define(function (require) {
                     if (err || self._help !== help || !help.session) return;
                     self._helpWaiting(true);
                     helpRequest("POST", "/assistant/event", { name: "setting_done", setting: e.name }, noop);
+                });
+                break;
+            case "show_screen":
+                this._helpWaiting(false);
+                this.showPlace(e.app, e.tab, e.selector, function (err) {
+                    if (self._help !== help || !help.session) return;
+                    helpRequest(
+                        "POST",
+                        "/assistant/event",
+                        { name: "screen_shown", id: e.id, found: !err, error: err ? String(err) : undefined },
+                        noop,
+                    );
                 });
                 break;
             case "end":

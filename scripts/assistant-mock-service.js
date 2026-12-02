@@ -18,6 +18,7 @@
  *   anything            check status, units and speeds; point at the first
  *                       speed that differs from the profile default
  *   "show <setting>"    point at a setting, e.g. show opensbp.jogxy_speed
+ *   "open <app> [css]"  open an app and highlight a control, e.g. open video #btn-calibrate
  *   "...jog..."         ask the customer to jog and watch for movement
  *   "...technician..."  hand off
  *
@@ -40,6 +41,12 @@ async function diagnose(s, text) {
     if (show) {
         var shown = await s.call("show_setting", { name: show[1] });
         return shown.ok ? null : s.say(shown.error);
+    }
+    var open = /^open\s+(\S+)(?:\s+(.+))?$/i.exec(text);
+    if (open) {
+        s.say("Here is the **" + open[1] + "** app" + (open[2] ? ", with what you asked about highlighted." : "."));
+        var place = await s.call("show_screen", { app: open[1], selector: open[2] });
+        return place.ok ? null : s.say(place.error);
     }
     if (/jog/i.test(text)) {
         s.say("Jog the machine a little in X or Y now. I'm watching.");
