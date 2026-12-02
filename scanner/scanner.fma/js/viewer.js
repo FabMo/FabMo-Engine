@@ -249,22 +249,43 @@ var ScanViewer = (function () {
                 else if (!va && vb && ve && vd) { idx.push(b, e, d); }
             }
         }
+        var photo = this._usePhoto(), uv = null, n = W * H;
+        if (photo) {
+            // the photo draped on the surface: texture coordinates are plan
+            // positions; unlit, so the colours are the photo's own
+            var t = this.photo.info;
+            var tw = t.width * t.texel_mm, th = t.height * t.texel_mm;
+            var wall = this._wallFaces(grid, W, H, cell, idx);
+            var nw = wall.vert.length;
+            if (nw) {
+                var p2 = new Float32Array((n + nw) * 3);
+                p2.set(pos);
+                pos = p2;
+            }
+            uv = new Float32Array((n + nw) * 2);
+            for (k = 0; k < n; k++) {
+                uv[2 * k] = (pos[3 * k] - t.origin_mm[0]) / tw;
+                uv[2 * k + 1] = (pos[3 * k + 1] - t.origin_mm[1]) / th;
+            }
+            for (k = 0; k < nw; k++) {             // a wall corner: its own place, the top edge's colour
+                var v = wall.vert[k], src = wall.src[k], q = n + k;
+                pos[3 * q] = pos[3 * v];
+                pos[3 * q + 1] = pos[3 * v + 1];
+                pos[3 * q + 2] = pos[3 * v + 2];
+                uv[2 * q] = uv[2 * src];
+                uv[2 * q + 1] = uv[2 * src + 1];
+            }
+            idx = wall.idx;
+            n += nw;
+        }
         var g = new THREE.BufferGeometry();
         g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-        g.setIndex(idx.length > 65535 ? new THREE.Uint32BufferAttribute(idx, 1)
+        g.setIndex(n > 65535 ? new THREE.Uint32BufferAttribute(idx, 1)
             : new THREE.Uint16BufferAttribute(idx, 1));
         g.computeVertexNormals();
         g.computeBoundingSphere();
         var m;
-        if (this._usePhoto()) {
-            // the photo draped on the surface: texture coordinates are plan
-            // positions; unlit, so the colours are the photo's own
-            var t = this.photo.info, uv = new Float32Array(W * H * 2);
-            var tw = t.width * t.texel_mm, th = t.height * t.texel_mm;
-            for (k = 0; k < W * H; k++) {
-                uv[2 * k] = (pos[3 * k] - t.origin_mm[0]) / tw;
-                uv[2 * k + 1] = (pos[3 * k + 1] - t.origin_mm[1]) / th;
-            }
+        if (photo) {
             g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
             m = new THREE.MeshBasicMaterial({ map: this.photo.texture, side: THREE.DoubleSide });
         } else {
@@ -275,6 +296,70 @@ var ScanViewer = (function () {
                 roughness: 0.75, metalness: 0.0, side: THREE.DoubleSide });
         }
         return new THREE.Mesh(g, m);
+    };
+
+    /* Photo colours for vertical faces. The photo is an overhead view, so a
+       face that drops more than WALL_RISE cells per cell has no colour of
+       its own: stretched between its corners it blends the top surface
+       into whatever lies at its foot. Things mostly sit on top of one
+       another, so a wall belongs to the thing above it: every corner of
+       such a face takes the colour found at the top edge straight above it
+       (followed uphill if the wall spans several cells). The corners are
+       copies, so the surfaces above and below keep their own colours.
+       -> {idx: triangles with the wall faces re-pointed at the copies,
+           vert: grid vertex each copy stands on, src: vertex it is coloured from} */
+    var WALL_RISE = 1.5, WALL_MIN_MM = 0.4, WALL_CLIMB = 16;
+    var NB = [0, 1, 0, -1, 1, 0, -1, 0, 1, 1, 1, -1, -1, 1, -1, -1];
+
+    ScanViewer.prototype._wallFaces = function (grid, W, H, cell, idx) {
+        var thr = Math.max(WALL_RISE * cell, WALL_MIN_MM), n = W * H;
+        var vert = [], src = [], out = new Array(idx.length), up = null, i, j;
+        function uphill(v) {                 // highest neighbour well above v, or v
+            var r = (v / W) | 0, c = v - r * W, best = v, zb = grid[v] + thr;
+            for (var k = 0; k < 16; k += 2) {   // straight neighbours first: the first of equals wins
+                var rr = r + NB[k], cc = c + NB[k + 1];
+                if (rr < 0 || cc < 0 || rr >= H || cc >= W) { continue; }
+                var z = grid[rr * W + cc];
+                if (z > zb) { zb = z; best = rr * W + cc; }
+            }
+            return best;
+        }
+        function top(v) {                    // climb to the edge the wall hangs from
+            for (var s = 0; s < WALL_CLIMB; s++) {
+                var u = up[v];
+                if (u < 0) { u = up[v] = uphill(v); }
+                if (u === v) { break; }
+                v = u;
+            }
+            return v;
+        }
+        var tri = [0, 0, 0];
+        for (i = 0; i < idx.length; i += 3) {
+            tri[0] = idx[i]; tri[1] = idx[i + 1]; tri[2] = idx[i + 2];
+            var z0 = grid[tri[0]], z1 = grid[tri[1]], z2 = grid[tri[2]];
+            var zmax = Math.max(z0, z1, z2);
+            if (zmax - Math.min(z0, z1, z2) <= thr) {
+                out[i] = tri[0]; out[i + 1] = tri[1]; out[i + 2] = tri[2];
+                continue;
+            }
+            if (!up) { up = new Int32Array(n).fill(-1); }
+            for (j = 0; j < 3; j++) {
+                var v = tri[j], h = v;
+                if (grid[v] < zmax - thr) {  // a low corner: the nearest high one is above it
+                    var dbest = 1e9;
+                    for (var m = 0; m < 3; m++) {
+                        var w = tri[m];
+                        if (grid[w] < zmax - thr) { continue; }
+                        var dx = (w % W) - (v % W), dy = ((w / W) | 0) - ((v / W) | 0);
+                        if (dx * dx + dy * dy < dbest) { dbest = dx * dx + dy * dy; h = w; }
+                    }
+                }
+                out[i + j] = n + vert.length;
+                vert.push(v);
+                src.push(top(h));
+            }
+        }
+        return { idx: out, vert: vert, src: src };
     };
 
     ScanViewer.prototype._bounds = function () {

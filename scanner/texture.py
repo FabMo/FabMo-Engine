@@ -430,9 +430,67 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
     return info
 
 
+WALL_RISE, WALL_MIN_MM, WALL_CLIMB = 1.5, 0.4, 16     # as in the app's viewer.js
+
+
+def _wall_tops(Z, thr):
+    """For every grid node, the node its colour comes from when it is a
+    corner of a wall face: the highest of its 8 neighbours if that one is
+    more than thr above it, followed uphill to the edge the wall hangs from
+    (a wall can span several cells). -> flat index array, (H*W,)"""
+    H, W = Z.shape
+    z = np.where(np.isfinite(Z), Z, -np.inf).astype(np.float32)
+    pad = np.pad(z, 1, constant_values=-np.inf)
+    best = z + np.float32(thr)
+    up = np.arange(H * W, dtype=np.int64).reshape(H, W)
+    rr, cc = np.mgrid[0:H, 0:W]
+    # straight neighbours first: among equally high ones the first found wins
+    for dr, dc in ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+        nb = pad[1 + dr:1 + dr + H, 1 + dc:1 + dc + W]
+        m = nb > best
+        best = np.where(m, nb, best)
+        up[m] = ((rr + dr) * W + (cc + dc))[m]
+    up = up.ravel()
+    for _ in range(WALL_CLIMB):
+        nxt = up[up]
+        if (nxt == up).all():
+            break
+        up = nxt
+    return up
+
+
+def _wall_uv(tri, Z, thr):
+    """Texture nodes for triangles (n, 3) of flat grid indices. A face that
+    rises more than thr is a wall: the overhead photo has no picture of it,
+    and stretched between its corners it blends the surface on top into
+    whatever lies at its foot. Things mostly sit on top of one another, so
+    a wall belongs to the thing above it: each of its corners takes the
+    colour at the top edge above it. Other faces keep their own corners.
+    -> (n, 3) flat grid indices to take the texture coordinate from"""
+    W = Z.shape[1]
+    z = Z.ravel()[tri]
+    zmax = z.max(1)
+    wall = zmax - z.min(1) > thr
+    out = tri.copy()
+    if not wall.any():
+        return out
+    t, zt = tri[wall], z[wall]
+    high = zt >= (zmax[wall] - thr)[:, None]
+    r, c = t // W, t % W
+    src = t.copy()
+    for j in range(3):                       # a low corner: the nearest high one is above it
+        d = (r - r[:, j:j + 1]) ** 2 + (c - c[:, j:j + 1]) ** 2
+        d = np.where(high, d, 1 << 30)
+        near = t[np.arange(len(t)), d.argmin(1)]
+        src[:, j] = np.where(high[:, j], t[:, j], near)
+    out[wall] = _wall_tops(Z, thr)[src]
+    return out
+
+
 def write_obj(capdir, Z, lo, cell, tex_size_mm):
     """Textured mesh of the height grid Z (NaN = no data: no faces there).
-    Vertices in mm; texture coordinates = plan position in texture.jpg."""
+    Vertices in mm; texture coordinates = plan position in texture.jpg,
+    except on walls (_wall_uv), which carry the colour of their top edge."""
     Hm, Wm = Z.shape
     ok = np.isfinite(Z)
     vid = np.full(Z.shape, 0, np.int64)
@@ -442,11 +500,17 @@ def write_obj(capdir, Z, lo, cell, tex_size_mm):
     Y = lo[1] + ys * cell
     U = (X - lo[0]) / tex_size_mm[0]
     V = (Y - lo[1]) / tex_size_mm[1]
-    a, b, c, d = vid[:-1, :-1], vid[:-1, 1:], vid[1:, 1:], vid[1:, :-1]
-    q = (a > 0) & (b > 0) & (c > 0) & (d > 0)
+    flat = np.arange(Hm * Wm, dtype=np.int64).reshape(Hm, Wm)
+    a, b, c, d = flat[:-1, :-1], flat[:-1, 1:], flat[1:, 1:], flat[1:, :-1]
+    q = ok[:-1, :-1] & ok[:-1, 1:] & ok[1:, 1:] & ok[1:, :-1]
     # faces across cliffs are kept: they are the vertical walls of the model
-    # (their texture is the texel at the edge, stretched down the wall)
     a, b, c, d = a[q], b[q], c[q], d[q]
+    tri = np.vstack([np.c_[a, b, c], np.c_[a, c, d]])
+    tex = _wall_uv(tri, Z, max(WALL_RISE * cell, WALL_MIN_MM))
+    vid = vid.ravel()
+    f = np.empty((len(tri), 6), np.int64)
+    f[:, 0::2] = vid[tri]
+    f[:, 1::2] = vid[tex]
     with open(os.path.join(capdir, "model.mtl"), "w") as fh:
         fh.write("newmtl scan\nKa 1 1 1\nKd 1 1 1\nKs 0 0 0\nillum 1\nmap_Kd texture.jpg\n")
     with open(os.path.join(capdir, "model.obj"), "w") as fh:
@@ -454,10 +518,8 @@ def write_obj(capdir, Z, lo, cell, tex_size_mm):
                  "mtllib model.mtl\nusemtl scan\n")
         np.savetxt(fh, np.c_[X, Y, Z[ok]], fmt="v %.3f %.3f %.3f")
         np.savetxt(fh, np.c_[U, V], fmt="vt %.5f %.5f")
-        f1 = np.c_[a, a, b, b, c, c]
-        f2 = np.c_[a, a, c, c, d, d]
-        np.savetxt(fh, np.vstack([f1, f2]), fmt="f %d/%d %d/%d %d/%d")
-    return 2 * len(a)
+        np.savetxt(fh, f, fmt="f %d/%d %d/%d %d/%d")
+    return len(tri)
 
 
 # --------------------------------------------------------------------- CLI
