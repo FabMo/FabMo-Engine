@@ -979,7 +979,7 @@ define(function (require) {
             self._assistTick();
         }, 400);
         if (opts.greeting !== false) {
-            this.showStep({ text: opts.greeting || "Tell me what's going wrong, in your own words." });
+            this.showStep({ text: opts.greeting || "What can I help with?" });
         }
         callback(null);
     };
@@ -994,7 +994,7 @@ define(function (require) {
         var tech = $('<button class="coach-tech">Get a technician</button>').prependTo(ui.bar.find(".coach-footer"));
         tech.on("click", this.showTechnician.bind(this));
         var ask = $(
-            '<form class="coach-ask"><textarea rows="2" maxlength="1000" placeholder="Describe the problem&hellip;"></textarea>' +
+            '<form class="coach-ask"><textarea rows="2" maxlength="1000" placeholder="Type here&hellip;"></textarea>' +
                 '<button type="submit">Send</button></form>',
         ).appendTo(ui.rail);
         var box = ask.find("textarea");
@@ -1402,7 +1402,7 @@ define(function (require) {
                         self._help.agreed = true;
                         self._ui.ask.show().find("textarea").trigger("focus");
                         self._reposition();
-                        self.say("Tell me what's going wrong, in your own words.");
+                        self.say("What can I help with?");
                     },
                 });
                 callback(null);
