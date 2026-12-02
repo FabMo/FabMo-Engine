@@ -724,8 +724,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, {"error": "no textured model for %r" % session})
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as z:
-                for n in names:
-                    z.write(os.path.join(capdir, n), n)
+                for n in names + ("model_walls.jpg",):       # the walls' own texture, if made
+                    if os.path.isfile(os.path.join(capdir, n)):
+                        z.write(os.path.join(capdir, n), n)
             return self._send(200, buf.getvalue(), "application/zip", extra={
                 "Content-Disposition": 'attachment; filename="%s_textured.zip"' % session})
         if path == "/copy/file":

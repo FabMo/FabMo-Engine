@@ -17,6 +17,12 @@ coordinates, row by row.
 Faces the camera never saw (those turned away from it, or hidden behind
 something taller) keep the colour of their top edge.
 
+The photos are evened out first (photo_gain): the overhead texture is made
+from one band of the image, the walls from all over it, and the picture is
+not equally bright everywhere (lens fall-off, light that moves with the
+head). Flat ground that both show gives the ratio, as a smooth function of
+the place in the image.
+
 walls.bin: one record per wall triangle, little-endian:
     3 x uint32   grid nodes (row * width + column of surface.bin), in the
                  viewer's winding order
@@ -40,6 +46,7 @@ MARGIN_PX = 6            # stay this far inside the photo
 PAD = 1                  # texels around each patch
 RAY_TOL_MM = 0.3         # a sight line may pass this far under the surface
 MAX_ATLAS = 4096
+SHARE = {}               # scan folder -> camera placement and brightness, while it is processed
 
 
 # ------------------------------------------------------------ camera model
@@ -182,24 +189,118 @@ def _pack(w, h, width):
     return x, y, cy + shelf
 
 
+# ------------------------------------------------------------- brightness
+GAIN_BINS = (9, 16)      # image rows x columns the ratio is measured in
+GAIN_FRAMES = 24         # photos looked at
+GAIN_POINTS = 8000       # ... flat-ground points in each
+
+
+def _poly(rows, cols):
+    y = np.asarray(rows, np.float64) / camera.HEIGHT - 0.5
+    x = np.asarray(cols, np.float64) / camera.WIDTH - 0.5
+    return np.c_[np.ones_like(x), x, y, x * x, x * y, y * y]
+
+
+def photo_gain(cands, use, views, Cc, cal, Z, lo, cell, mosaic, mosaic_lo, texel, log=print):
+    """How much brighter (B, G, R) a photo is than the overhead texture, by
+    place in the image: flat ground seen in photos `use` (indices into
+    cands), compared with the same ground in the mosaic, median per image
+    bin, quadratic surface through the bins. -> (6, 3) coefficients for
+    _poly, or None when there is too little to go by."""
+    H, W = Z.shape
+    ks = 2 * max(1, int(round(1.5 / cell))) + 1
+    k = np.ones((ks, ks), np.uint8)
+    relief = cv2.dilate(np.nan_to_num(Z, nan=1e6), k) - cv2.erode(np.nan_to_num(Z, nan=-1e6), k)
+    flat = np.flatnonzero(relief.ravel() < 0.4)
+    if len(flat) < 2000:
+        return None
+    rng = np.random.default_rng(1)
+    if len(flat) > 400000:
+        flat = rng.choice(flat, 400000, replace=False)
+    Q = np.c_[lo[0] + (flat % W + 0.5) * cell, lo[1] + (flat // W + 0.5) * cell, Z.ravel()[flat]]
+    soft = cv2.blur(mosaic, (5, 5))
+    mc = np.floor((Q[:, 0] - mosaic_lo[0]) / texel).astype(int)
+    mr = mosaic.shape[0] - 1 - np.floor((Q[:, 1] - mosaic_lo[1]) / texel).astype(int)
+    ok = (mc >= 2) & (mc < mosaic.shape[1] - 2) & (mr >= 2) & (mr < mosaic.shape[0] - 2)
+    Q, mr, mc = Q[ok], mr[ok], mc[ok]
+    whole = cv2.erode(mosaic.any(2).astype(np.uint8), np.ones((5, 5), np.uint8))[mr, mc] > 0
+    Q, ref = Q[whole], soft[mr[whole], mc[whole]].astype(np.float32)
+    pos, ratio = [], []
+    for j in use[np.linspace(0, len(use) - 1, min(GAIN_FRAMES, len(use))).astype(int)]:
+        r, pose, f = cands[j]
+        near = np.flatnonzero((np.abs(Q[:, 0] - Cc[j, 0]) < 170) & (np.abs(Q[:, 1] - Cc[j, 1]) < 170))
+        if len(near) < 200:
+            continue
+        pr, pc, dep = project(Q[near], views[r], pose, cal)
+        inside = np.flatnonzero((pr > 4) & (pr < camera.HEIGHT - 5) & (pc > 4) &
+                                (pc < camera.WIDTH - 5) & (dep > 0))
+        if len(inside) > GAIN_POINTS:
+            inside = rng.choice(inside, GAIN_POINTS, replace=False)
+        img = cv2.imread(f)
+        if img is None or not len(inside):
+            continue
+        col = _sample(cv2.blur(img, (5, 5)), pr[inside], pc[inside]).astype(np.float32)
+        rf = ref[near[inside]]
+        good = (rf.min(1) > 25) & (col.max(1) < 250) & (rf.max(1) < 250)
+        pos.append(np.c_[pr[inside], pc[inside]][good])
+        ratio.append((col / np.maximum(rf, 1))[good])
+    if not pos:
+        return None
+    pos, ratio = np.vstack(pos), np.vstack(ratio)
+    nb = GAIN_BINS
+    b = (np.clip((pos[:, 0] * nb[0] / camera.HEIGHT).astype(int), 0, nb[0] - 1) * nb[1] +
+         np.clip((pos[:, 1] * nb[1] / camera.WIDTH).astype(int), 0, nb[1] - 1))
+    at, med = [], []
+    for i in np.unique(b):
+        m = b == i
+        if m.sum() >= 40:
+            at.append(pos[m].mean(0))
+            med.append(np.median(ratio[m], axis=0))
+    if len(at) < 30:
+        return None
+    at, med = np.array(at), np.array(med)
+    co = np.linalg.lstsq(_poly(at[:, 0], at[:, 1]), med, rcond=None)[0]
+    g = lambda r, c: (_poly([r], [c]) @ co)[0].mean()
+    log("walls: photo brightness against the overhead texture: x%.2f at the image centre, "
+        "x%.2f top, x%.2f bottom, x%.2f left, x%.2f right (%d places, fit to %.3f)"
+        % (g(540, 960), g(60, 960), g(1020, 960), g(540, 60), g(540, 1860), len(at),
+           float(np.sqrt(((_poly(at[:, 0], at[:, 1]) @ co - med) ** 2).mean()))))
+    return co
+
+
+def _even(col, rows, cols, gain):
+    """Photo samples (n, 3) at (rows, cols) -> as bright as the overhead texture."""
+    if gain is None:
+        return col
+    g = np.clip(_poly(rows, cols) @ gain, 0.4, 2.5)
+    return np.clip(col / g + 0.5, 0, 255).astype(np.uint8)
+
+
 # ------------------------------------------------------------------ build
-def build(capdir, tex, shots, P, sid, Z, lo, cell, texel, mosaic=None, mosaic_lo=None,
-          log=print, progress=None, cal=None, rc=None):
+def paint(capdir, name, tex, shots, P, sid, Z, lo, cell, texel, mosaic=None, mosaic_lo=None,
+          log=print, progress=None, cal=None, rc=None, tri=None, share=None):
     """Wall atlas for height grid Z (rows = Y, node (r, c) at lo + (c + 0.5,
     r + 0.5) * cell — surface.bin). tex: texture.json of the photo pass.
     mosaic: the overhead texture as an array with +Y down (as written to
     texture.jpg), its origin mosaic_lo, same texel — for the faces no photo
-    shows. Writes walls.jpg and walls.bin. -> dict for scan.json, or None"""
+    shows, and for the brightness. tri: the steep triangles (n, 3) of flat
+    node indices; default the viewer's (wall_tris). share: a dict that
+    carries the camera placement and the brightness from one call to the
+    next. Writes <name>.jpg. -> {"tri", "uv" (n, 3, 2; v up), "info"} or None"""
     import sweep
     import texture
     t0 = time.time()
+    share = SHARE.setdefault(capdir, {}) if share is None else share
     cal = cal or sweep.load_cal()
     thr = max(WALL_RISE * cell, WALL_MIN_MM)
-    tri = wall_tris(Z, thr)
+    if tri is None:
+        tri = wall_tris(Z, thr)
     if not len(tri):
         return None
     H, W = Z.shape
-    views = fit_views(shots, P, sid, cal, log, rc=rc)
+    if "views" not in share:
+        share["views"] = fit_views(shots, P, sid, cal, log, rc=rc)
+    views = share["views"]
     rr, cc = tri // W, tri % W
     V = np.stack([lo[0] + (cc + 0.5) * cell, lo[1] + (rr + 0.5) * cell,
                   Z.ravel()[tri]], axis=2).astype(np.float64)        # (n, 3 corners, xyz)
@@ -279,6 +380,21 @@ def build(capdir, tex, shots, P, sid, Z, lo, cell, texel, mosaic=None, mosaic_lo
 
     # faces no photo shows (and whatever a photo misses): the top edge's colour
     if mosaic is not None:
+        have = mosaic.any(2)                             # black = nothing measured there
+        if "gain" not in share:
+            try:
+                share["gain"] = photo_gain(cands, np.unique(chosen[seen]), views, Cc, cal, Z, lo,
+                                           cell, mosaic, mosaic_lo, texel, log) if seen.any() \
+                    else None
+            except Exception as e:
+                log("walls: photo brightness not matched (%s)" % e)
+                share["gain"] = None
+        if have.any() and not have.all():                # ... takes the nearest colour
+            _d, lab = cv2.distanceTransformWithLabels((~have).astype(np.uint8), cv2.DIST_L2, 3,
+                                                      labelType=cv2.DIST_LABEL_PIXEL)
+            at = np.zeros(int(lab.max()) + 1, np.int64)
+            at[lab[have]] = np.flatnonzero(have)
+            mosaic = mosaic.reshape(-1, 3)[at[lab]]
         tops = texture._wall_tops(Z, thr)
         hi = tri[np.arange(len(tri)), Z.ravel()[tri].argmax(1)]
         src = tops[hi]
@@ -286,16 +402,10 @@ def build(capdir, tex, shots, P, sid, Z, lo, cell, texel, mosaic=None, mosaic_lo
         mr = np.floor((lo[1] + (src // W + 0.5) * cell - mosaic_lo[1]) / texel).astype(int)
         mc = np.clip(mc, 0, mosaic.shape[1] - 1)
         mr = np.clip(mosaic.shape[0] - 1 - mr, 0, mosaic.shape[0] - 1)
-        have = mosaic.any(2)                             # black = nothing measured there
-        if have.any() and not have.all():                # ... takes the nearest colour
-            _d, lab = cv2.distanceTransformWithLabels((~have).astype(np.uint8), cv2.DIST_L2, 3,
-                                                      labelType=cv2.DIST_LABEL_PIXEL)
-            at = np.zeros(int(lab.max()) + 1, np.int64)
-            at[lab[have]] = np.flatnonzero(have)
-            mosaic = mosaic.reshape(-1, 3)[at[lab]]
         base = mosaic[mr, mc]
     else:
         base = np.full((len(tri), 3), 96, np.uint8)
+    gain = share.get("gain")
     for i in range(len(tri)):
         atlas[y0[i]:y0[i] + ph[i], x0[i]:x0[i] + pw[i]] = base[i]
         filled[y0[i]:y0[i] + ph[i], x0[i]:x0[i] + pw[i]] = True
@@ -305,7 +415,6 @@ def build(capdir, tex, shots, P, sid, Z, lo, cell, texel, mosaic=None, mosaic_lo
     cnt = pw[order] * ph[order]
     first = np.r_[0, np.cumsum(cnt)]
     bounds = np.r_[0, np.nonzero(np.diff(chosen[order]))[0] + 1, len(order)]
-    n_px = n_out = 0
     for g in range(len(bounds) - 1):
         if progress and g % 5 == 0:
             progress(g, len(bounds) - 1)
@@ -328,32 +437,38 @@ def build(capdir, tex, shots, P, sid, Z, lo, cell, texel, mosaic=None, mosaic_lo
         Q = V[ti, 0] + es[ti] * ss[:, None] + et[ti] * tt[:, None]
         pr, pc, _d = project(Q, views[r], pose, cal)
         inside = (pr >= 0) & (pr <= camera.HEIGHT - 1) & (pc >= 0) & (pc <= camera.WIDTH - 1)
-        col = _sample(img, pr, pc)
+        col = _even(_sample(img, pr, pc), pr, pc, gain)
         ay, axx = y0[ti] + iy, x0[ti] + ix
         atlas[ay[inside], axx[inside]] = col[inside]
-        n_px += int(inside.sum())
-        n_out += int((~inside).sum())
 
     # the gaps between patches take their neighbours' colour, so the JPEG
     # has no hard black edges to ring into the patches
     if not filled.all():
         img2, _m = texture._fill_small(atlas, filled, n=6)
         atlas = np.where(filled[..., None], atlas, np.clip(img2 + 0.5, 0, 255).astype(np.uint8))
-    cv2.imwrite(os.path.join(capdir, "walls.jpg"), atlas, [cv2.IMWRITE_JPEG_QUALITY, 93])
+    cv2.imwrite(os.path.join(capdir, name + ".jpg"), atlas, [cv2.IMWRITE_JPEG_QUALITY, 93])
 
-    # ---- records: where each corner is in the atlas (v up)
-    u = (x0[:, None] + PAD + (s - smin[:, None]) / texel) / width
-    v = 1.0 - (y0[:, None] + PAD + (t - tmin[:, None]) / texel) / height
-    rec = np.zeros(len(tri), dtype=[("i", "<u4", 3), ("uv", "<f4", 6)])
-    rec["i"] = tri
-    rec["uv"][:, 0::2] = u
-    rec["uv"][:, 1::2] = v
-    rec.tofile(os.path.join(capdir, "walls.bin"))
+    # ---- where each corner is in the atlas (v up)
+    uv = np.empty((len(tri), 3, 2), np.float32)
+    uv[:, :, 0] = (x0[:, None] + PAD + (s - smin[:, None]) / texel) / width
+    uv[:, :, 1] = 1.0 - (y0[:, None] + PAD + (t - tmin[:, None]) / texel) / height
     info = {"faces": int(len(tri)), "seen_pct": round(100.0 * float(seen.mean()), 1),
             "width": width, "height": int(height), "texel_mm": texel,
-            "photos_used": int(len(bounds) - 1),
-            "fit_rms_mm": round(max(v_[2] for v_ in views.values()), 3),
-            "files": ["walls.jpg", "walls.bin"]}
-    log("walls: %d faces painted from %d photos -> walls.jpg %d x %d px; %.0f s"
-        % (seen.sum(), len(bounds) - 1, width, height, time.time() - t0))
-    return info
+            "photos_used": int(len(bounds) - 1), "brightness_matched": gain is not None,
+            "fit_rms_mm": round(max(v_[2] for v_ in views.values()), 3)}
+    log("walls: %d faces painted from %d photos -> %s.jpg %d x %d px; %.0f s"
+        % (seen.sum(), len(bounds) - 1, name, width, height, time.time() - t0))
+    return {"tri": tri, "uv": uv, "info": info}
+
+
+def build(capdir, *args, **kw):
+    """paint() for the viewer's surface: walls.jpg + walls.bin (see the top
+    of this file). -> dict for scan.json["texture"]["walls"], or None"""
+    res = paint(capdir, "walls", *args, **kw)
+    if res is None:
+        return None
+    rec = np.zeros(len(res["tri"]), dtype=[("i", "<u4", 3), ("uv", "<f4", 6)])
+    rec["i"] = res["tri"]
+    rec["uv"] = res["uv"].reshape(-1, 6)
+    rec.tofile(os.path.join(capdir, "walls.bin"))
+    return dict(res["info"], files=["walls.jpg", "walls.bin"])

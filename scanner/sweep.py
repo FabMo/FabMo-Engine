@@ -32,6 +32,7 @@ heights are reported relative to the table (lowest large flat level).
 import argparse
 import json
 import os
+import sys
 import time
 
 import cv2
@@ -1690,6 +1691,8 @@ def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
         except Exception as e:
             log("walls: not painted (%s)" % e)
         wall_in = None
+    if "walltex" in sys.modules:
+        sys.modules["walltex"].SHARE.pop(capdir, None)
     v = np.nan_to_num((grid - np.nanmin(grid)) /
                       max(float(np.nanmax(grid) - np.nanmin(grid)), 1e-6) * 255)
     img = cv2.applyColorMap(v.astype(np.uint8), cv2.COLORMAP_JET)

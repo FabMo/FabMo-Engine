@@ -389,9 +389,8 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
     img[~mask2] = 0
     mosaic = np.clip(img + 0.5, 0, 255).astype(np.uint8)
     del img, mask2
-    cv2.imwrite(os.path.join(capdir, "texture.jpg"), mosaic[::-1],        # +Y up
-                [cv2.IMWRITE_JPEG_QUALITY, 92])
-    del mosaic
+    mosaic = np.ascontiguousarray(mosaic[::-1])                          # +Y up
+    cv2.imwrite(os.path.join(capdir, "texture.jpg"), mosaic, [cv2.IMWRITE_JPEG_QUALITY, 92])
     # ---- mesh: height grid from the same dense points
     Wm, Hm = int((hi[0] - lo[0]) / cell) + 2, int((hi[1] - lo[1]) / cell) + 2
     gk = _cell_key(xyz, lo, cell, Wm, 0.5)                                # nearest grid node
@@ -407,7 +406,18 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
     import sweep
     if sweep.FILL_SHADOWS[0]:
         sweep.fill_shadows(Z, cell, man.get("axis", "y"))
-    n_tri = write_obj(capdir, Z, lo, cell, (W * texel, H * texel))
+
+    def paint_walls(tri):
+        # the model's steep faces, from the photo frames that see them
+        import walltex
+        with open(os.path.join(capdir, TEX_DIR, "texture.json")) as fh:
+            tex = json.load(fh)
+        res = walltex.paint(capdir, "model_walls", tex, shots, P, sid, Z.astype(np.float32),
+                            lo - cell / 2.0, cell, texel, mosaic, lo, log, tri=tri)
+        return None if res is None else res["uv"]
+
+    n_tri = write_obj(capdir, Z, lo, cell, (W * texel, H * texel), paint_walls, log)
+    del mosaic
     # ---- coloured cloud
     with open(os.path.join(capdir, "cloud_rgb.ply"), "wb") as fh:
         fh.write(("ply\nformat binary_little_endian 1.0\nelement vertex %d\n"
@@ -422,7 +432,8 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
     info = {"texel_mm": texel, "origin_mm": lo.tolist(), "width": W, "height": H,
             "mesh_cell_mm": cell, "mesh_triangles": int(n_tri), "samples": int(len(xyz)),
             "covered_pct": round(100.0 * float(mask.mean()), 1),
-            "files": ["texture.jpg", "model.obj", "model.mtl", "cloud_rgb.ply"],
+            "files": ["texture.jpg", "model.obj", "model.mtl", "cloud_rgb.ply"] +
+            (["model_walls.jpg"] if os.path.exists(os.path.join(capdir, "model_walls.jpg")) else []),
             "created": time.strftime("%Y-%m-%d %H:%M:%S")}
     log("texture: %d coloured samples -> texture.jpg %d x %d px (%.2f mm/px, %.0f%% covered), "
         "model.obj %d triangles on a %.2f mm grid; %.0f s"
@@ -487,10 +498,12 @@ def _wall_uv(tri, Z, thr):
     return out
 
 
-def write_obj(capdir, Z, lo, cell, tex_size_mm):
+def write_obj(capdir, Z, lo, cell, tex_size_mm, paint=None, log=print):
     """Textured mesh of the height grid Z (NaN = no data: no faces there).
     Vertices in mm; texture coordinates = plan position in texture.jpg,
-    except on walls (_wall_uv), which carry the colour of their top edge."""
+    except on walls. paint(wall triangles (n, 3) of flat node indices) ->
+    their texture coordinates (n, 3, 2) in model_walls.jpg, or None: then,
+    and without paint, walls carry the colour of their top edge (_wall_uv)."""
     Hm, Wm = Z.shape
     ok = np.isfinite(Z)
     vid = np.full(Z.shape, 0, np.int64)
@@ -506,19 +519,45 @@ def write_obj(capdir, Z, lo, cell, tex_size_mm):
     # faces across cliffs are kept: they are the vertical walls of the model
     a, b, c, d = a[q], b[q], c[q], d[q]
     tri = np.vstack([np.c_[a, b, c], np.c_[a, c, d]])
-    tex = _wall_uv(tri, Z, max(WALL_RISE * cell, WALL_MIN_MM))
+    thr = max(WALL_RISE * cell, WALL_MIN_MM)
+    z = Z.ravel()[tri]
+    wall = z.max(1) - z.min(1) > thr
+    wuv = None
+    if paint is not None and wall.any():
+        try:
+            wuv = paint(tri[wall])
+        except Exception as e:
+            log("walls: the model's walls were not painted (%s)" % e)
+    if wuv is None and os.path.exists(os.path.join(capdir, "model_walls.jpg")):
+        os.remove(os.path.join(capdir, "model_walls.jpg"))   # of an earlier processing
     vid = vid.ravel()
+    n_vt = int(ok.sum())
     f = np.empty((len(tri), 6), np.int64)
     f[:, 0::2] = vid[tri]
-    f[:, 1::2] = vid[tex]
+    if wuv is None:
+        f[:, 1::2] = vid[_wall_uv(tri, Z, thr)]
+    else:
+        f[:, 1::2] = vid[tri]
+        f[wall, 1::2] = n_vt + 1 + np.arange(3 * int(wall.sum())).reshape(-1, 3)
     with open(os.path.join(capdir, "model.mtl"), "w") as fh:
         fh.write("newmtl scan\nKa 1 1 1\nKd 1 1 1\nKs 0 0 0\nillum 1\nmap_Kd texture.jpg\n")
+        if wuv is not None:
+            fh.write("\nnewmtl walls\nKa 1 1 1\nKd 1 1 1\nKs 0 0 0\nillum 1\n"
+                     "map_Kd model_walls.jpg\n")
     with open(os.path.join(capdir, "model.obj"), "w") as fh:
         fh.write("# 3D Scanner textured surface, mm, z = 0 at the table\n"
-                 "mtllib model.mtl\nusemtl scan\n")
+                 "mtllib model.mtl\n")
         np.savetxt(fh, np.c_[X, Y, Z[ok]], fmt="v %.3f %.3f %.3f")
         np.savetxt(fh, np.c_[U, V], fmt="vt %.5f %.5f")
-        np.savetxt(fh, f, fmt="f %d/%d %d/%d %d/%d")
+        if wuv is None:
+            fh.write("usemtl scan\n")
+            np.savetxt(fh, f, fmt="f %d/%d %d/%d %d/%d")
+        else:
+            np.savetxt(fh, wuv.reshape(-1, 2), fmt="vt %.5f %.5f")
+            fh.write("usemtl scan\n")
+            np.savetxt(fh, f[~wall], fmt="f %d/%d %d/%d %d/%d")
+            fh.write("usemtl walls\n")
+            np.savetxt(fh, f[wall], fmt="f %d/%d %d/%d %d/%d")
     return len(tri)
 
 
