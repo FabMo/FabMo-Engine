@@ -290,7 +290,8 @@ define(function (require) {
             this._ui = null;
         }
         $(window).off("resize.coach");
-        $("body").removeClass("fabmo-training fabmo-assist");
+        $("body").removeClass("fabmo-training fabmo-assist coach-resizing");
+        document.body.style.removeProperty("--coach-rail-w"); // lessons keep the fixed width
         // Land back on the lesson list, not in the no-longer-simulated app.
         // (Assist mode worked on the real machine: stay where the user is.)
         if (!assist) this.context.launchApp("fabmo-training", {}, function () {});
@@ -1014,6 +1015,81 @@ define(function (require) {
             self._ask(text);
         });
         ui.ask = ask;
+        this._buildRailResize();
+    };
+
+    // The assistant's panel can be dragged wider to read more, or pushed
+    // in when it covers something. The width is remembered per browser;
+    // double-click the edge to go back to the usual width.
+    var RAIL_KEY = "fabmoAssistRailWidth";
+    var RAIL_MIN = 170;
+
+    Coach.prototype._setRailWidth = function (px) {
+        if (!px) return document.body.style.removeProperty("--coach-rail-w");
+        var max = Math.max(RAIL_MIN, Math.min(760, Math.round(window.innerWidth * 0.6)));
+        px = Math.max(RAIL_MIN, Math.min(max, Math.round(px)));
+        document.body.style.setProperty("--coach-rail-w", px + "px");
+        return px;
+    };
+
+    Coach.prototype._buildRailResize = function () {
+        var self = this;
+        var grip = $('<div class="coach-resize" title="Drag to resize. Double-click to reset."></div>').appendTo(
+            this._ui.rail,
+        );
+        var stored = 0;
+        try {
+            stored = parseInt(window.localStorage.getItem(RAIL_KEY), 10) || 0;
+        } catch (e) {
+            /* no storage: the width just is not remembered */
+        }
+        if (stored) this._setRailWidth(stored);
+        var width = 0;
+        var frame = 0;
+        var remember = function (px) {
+            try {
+                if (px) window.localStorage.setItem(RAIL_KEY, String(px));
+                else window.localStorage.removeItem(RAIL_KEY);
+            } catch (e) {
+                /* not remembered */
+            }
+        };
+        // Native listeners: this jQuery predates pointer events and drops
+        // pointerId and clientX from its event object.
+        var el = grip[0];
+        el.addEventListener("pointerdown", function (e) {
+            e.preventDefault();
+            try {
+                el.setPointerCapture(e.pointerId);
+            } catch (err) {
+                /* no capture: the iframe rule below still keeps the drag alive */
+            }
+            // the app's iframe would otherwise swallow the pointer
+            $("body").addClass("coach-resizing");
+        });
+        el.addEventListener("pointermove", function (e) {
+            if (!$("body").hasClass("coach-resizing")) return;
+            width = window.innerWidth - e.clientX;
+            if (frame) return;
+            frame = window.requestAnimationFrame(function () {
+                frame = 0;
+                width = self._setRailWidth(width);
+            });
+        });
+        var finish = function () {
+            if (!$("body").hasClass("coach-resizing")) return;
+            $("body").removeClass("coach-resizing");
+            if (width) remember(self._setRailWidth(width));
+            self._reposition();
+        };
+        el.addEventListener("pointerup", finish);
+        el.addEventListener("pointercancel", finish);
+        grip.on("dblclick", function () {
+            width = 0;
+            self._setRailWidth(0);
+            remember(0);
+            self._reposition();
+        });
     };
 
     // Who answers the customer. One handler: fn(text, coach). Until one is

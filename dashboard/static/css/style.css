@@ -4451,6 +4451,44 @@ body.fabmo-training #dro-tab {
 body.fabmo-assist #coach-banner {
 	background: #2980b9;
 }
+/* The assistant's panel can be dragged wider or narrower by its left edge. */
+#coach-rail .coach-resize {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	width: 9px;
+	cursor: ew-resize;
+	touch-action: none;
+	z-index: 2;
+}
+#coach-rail .coach-resize::after {
+	content: "";
+	position: absolute;
+	top: 50%;
+	left: 3px;
+	width: 3px;
+	height: 44px;
+	margin-top: -22px;
+	border-radius: 2px;
+	background: #9dbcbc;
+}
+#coach-rail .coach-resize:hover::after,
+body.coach-resizing #coach-rail .coach-resize::after {
+	background: #327c7e;
+}
+body.coach-resizing {
+	cursor: ew-resize;
+	user-select: none;
+}
+body.coach-resizing iframe {
+	pointer-events: none;
+}
+body.coach-resizing #app-client-container,
+body.coach-resizing #app_menu_container {
+	transition: none;
+}
+
 /* The assistant's panel carries a conversation and a check list, so on a
    short screen the character gives up room to the words. */
 @media (max-height: 760px) {
