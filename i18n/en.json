@@ -135,7 +135,8 @@
             "collapse": "Collapse",
             "expand": "Expand",
             "calculator": "Calculator",
-            "accessibility": "Accessibility"
+            "accessibility": "Accessibility",
+            "help": "Help"
         },
         "a11y": {
             "on": "Accessibility mode: on",

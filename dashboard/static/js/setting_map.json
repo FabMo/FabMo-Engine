@@ -1,0 +1,1232 @@
+{
+    "driver.1ma": {
+        "app": "config",
+        "tab": "#tabpanel4",
+        "tabName": "Drivers",
+        "field": "#driver-1ma",
+        "group": "Channel 1",
+        "label": "Axis"
+    },
+    "driver.1po": {
+        "app": "config",
+        "tab": "#tabpanel4",
+        "tabName": "Drivers",
+        "field": "#driver-1po",
+        "group": "Channel 1",
+        "label": "Direction"
+    },
+    "driver.1su": {
+        "app": "config",
+        "tab": "#tabpanel4",
+        "tabName": "Drivers",
+        "field": "#driver-1su",
+        "group": "Channel 1",
+        "label": "Unit Value",
+        "unit": "steps/unit"
+    },
+    "driver.2ma": {
+        "app": "config",
+        "tab": "#tabpanel4",
+        "tabName": "Drivers",
+        "field": "#driver-2ma",
+        "group": "Channel 2",
+        "label": "Axis"
+    },
+    "driver.2po": {
+        "app": "config",
+        "tab": "#tabpanel4",
+        "tabName": "Drivers",
+        "field": "#driver-2po",
+        "group": "Channel 2",
+        "label": "Direction"
+    },
+    "driver.2su": {
+        "app": "config",
+        "tab": "#tabpanel4",
+        "tabName": "Drivers",
+        "field": "#driver-2su",
+        "group": "Channel 2",
+        "label": "Unit Value",
+        "unit": "steps/unit"
+    },
+    "driver.3ma": {
+        "app": "config",
+        "tab": "#tabpanel4",
+        "tabName": "Drivers",
+        "field": "#driver-3ma",
+        "group": "Channel 3",
+        "label": "Axis"
+    },
+    "driver.3po": {
+        "app": "config",
+        "tab": "#tabpanel4",
+        "tabName": "Drivers",
+        "field": "#driver-3po",
+        "group": "Channel 3",
+        "label": "Direction"
+    },
+    "driver.3su": {
+        "app": "config",
+        "tab": "#tabpanel4",
+        "tabName": "Drivers",
+        "field": "#driver-3su",
+        "group": "Channel 3",
+        "label": "Unit Value",
+        "unit": "steps/unit"
+    },
+    "driver.4ma": {
+        "app": "config",
+        "tab": "#tabpanel4",
+        "tabName": "Drivers",
+        "field": "#driver-4ma",
+        "group": "Channel 4",
+        "label": "Axis"
+    },
+    "driver.4po": {
+        "app": "config",
+        "tab": "#tabpanel4",
+        "tabName": "Drivers",
+        "field": "#driver-4po",
+        "group": "Channel 4",
+        "label": "Direction"
+    },
+    "driver.4su": {
+        "app": "config",
+        "tab": "#tabpanel4",
+        "tabName": "Drivers",
+        "field": "#driver-4su",
+        "group": "Channel 4",
+        "label": "Unit Value",
+        "unit": "steps/unit"
+    },
+    "driver.5ma": {
+        "app": "config",
+        "tab": "#tabpanel4",
+        "tabName": "Drivers",
+        "field": "#driver-5ma",
+        "group": "Channel 5",
+        "label": "Axis"
+    },
+    "driver.5po": {
+        "app": "config",
+        "tab": "#tabpanel4",
+        "tabName": "Drivers",
+        "field": "#driver-5po",
+        "group": "Channel 5",
+        "label": "Direction"
+    },
+    "driver.5su": {
+        "app": "config",
+        "tab": "#tabpanel4",
+        "tabName": "Drivers",
+        "field": "#driver-5su",
+        "group": "Channel 5",
+        "label": "Unit Value",
+        "unit": "steps/unit"
+    },
+    "driver.6ma": {
+        "app": "config",
+        "tab": "#tabpanel4",
+        "tabName": "Drivers",
+        "field": "#driver-6ma",
+        "group": "Channel 6",
+        "label": "Axis"
+    },
+    "driver.6po": {
+        "app": "config",
+        "tab": "#tabpanel4",
+        "tabName": "Drivers",
+        "field": "#driver-6po",
+        "group": "Channel 6",
+        "label": "Direction"
+    },
+    "driver.6su": {
+        "app": "config",
+        "tab": "#tabpanel4",
+        "tabName": "Drivers",
+        "field": "#driver-6su",
+        "group": "Channel 6",
+        "label": "Unit Value",
+        "unit": "steps/unit"
+    },
+    "driver.aam": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#driver-aam",
+        "group": "A-Axis",
+        "label": "Axis Mode"
+    },
+    "driver.afr": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#driver-afr",
+        "group": "A-Axis",
+        "label": "Feedrate Maximum"
+    },
+    "driver.ajh": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#driver-ajh",
+        "group": "A-Axis",
+        "label": "High Brake Jerk"
+    },
+    "driver.bam": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#driver-bam",
+        "group": "B-Axis",
+        "label": "Axis Mode"
+    },
+    "driver.bfr": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#driver-bfr",
+        "group": "B-Axis",
+        "label": "Feedrate Maximum"
+    },
+    "driver.bjh": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#driver-bjh",
+        "group": "B-Axis",
+        "label": "High Brake Jerk"
+    },
+    "driver.cam": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#driver-cam",
+        "group": "C-Axis",
+        "label": "Axis Mode"
+    },
+    "driver.cfr": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#driver-cfr",
+        "group": "C-Axis",
+        "label": "Feedrate Maximum"
+    },
+    "driver.cjh": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#driver-cjh",
+        "group": "C-Axis",
+        "label": "High Brake Jerk"
+    },
+    "driver.ct": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#driver-ct",
+        "group": "Machining Parameters (Tool Path Tuning)",
+        "label": "Chordal Tolerance",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
+    },
+    "driver.di10en": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di10en",
+        "group": "Input 10",
+        "label": "Enabled"
+    },
+    "driver.di10po": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di10po",
+        "group": "Input 10",
+        "label": "Polarity"
+    },
+    "driver.di11en": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di11en",
+        "group": "Input 11",
+        "label": "Enabled"
+    },
+    "driver.di11po": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di11po",
+        "group": "Input 11",
+        "label": "Polarity"
+    },
+    "driver.di12en": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di12en",
+        "group": "Input 12",
+        "label": "Enabled"
+    },
+    "driver.di12po": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di12po",
+        "group": "Input 12",
+        "label": "Polarity"
+    },
+    "driver.di1en": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di1en",
+        "group": "Input 1",
+        "label": "Enabled"
+    },
+    "driver.di1po": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di1po",
+        "group": "Input 1",
+        "label": "Polarity"
+    },
+    "driver.di2en": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di2en",
+        "group": "Input 2",
+        "label": "Enabled"
+    },
+    "driver.di2po": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di2po",
+        "group": "Input 2",
+        "label": "Polarity"
+    },
+    "driver.di3en": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di3en",
+        "group": "Input 3",
+        "label": "Enabled"
+    },
+    "driver.di3po": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di3po",
+        "group": "Input 3",
+        "label": "Polarity"
+    },
+    "driver.di4en": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di4en",
+        "group": "Input 4",
+        "label": "Enabled"
+    },
+    "driver.di4po": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di4po",
+        "group": "Input 4",
+        "label": "Polarity"
+    },
+    "driver.di5en": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di5en",
+        "group": "Input 5",
+        "label": "Enabled"
+    },
+    "driver.di5po": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di5po",
+        "group": "Input 5",
+        "label": "Polarity"
+    },
+    "driver.di6en": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di6en",
+        "group": "Input 6",
+        "label": "Enabled"
+    },
+    "driver.di6po": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di6po",
+        "group": "Input 6",
+        "label": "Polarity"
+    },
+    "driver.di7en": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di7en",
+        "group": "Input 7",
+        "label": "Enabled"
+    },
+    "driver.di7po": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di7po",
+        "group": "Input 7",
+        "label": "Polarity"
+    },
+    "driver.di8en": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di8en",
+        "group": "Input 8",
+        "label": "Enabled"
+    },
+    "driver.di8po": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di8po",
+        "group": "Input 8",
+        "label": "Polarity"
+    },
+    "driver.di9en": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di9en",
+        "group": "Input 9",
+        "label": "Enabled"
+    },
+    "driver.di9po": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#driver-di9po",
+        "group": "Input 9",
+        "label": "Polarity"
+    },
+    "driver.gdi": {
+        "app": "config",
+        "tab": "#tabpanel1",
+        "tabName": "General",
+        "field": "#driver-gdi",
+        "group": "General Settings",
+        "label": "Distance Mode"
+    },
+    "driver.jt": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#driver-jt",
+        "group": "Machining Parameters (Tool Path Tuning)",
+        "label": "Junction Integration Time"
+    },
+    "driver.plmo": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#driver-plmo",
+        "group": "Machining Parameters (Tool Path Tuning)",
+        "label": "Planning Mode Selection"
+    },
+    "driver.si": {
+        "app": "config",
+        "tab": "#tabpanel1",
+        "tabName": "General",
+        "field": "#driver-si",
+        "group": "Logging",
+        "label": "Status Report Interval",
+        "unit": "ms"
+    },
+    "driver.spde": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#driver-spde",
+        "group": "Machining Parameters (Tool Path Tuning)",
+        "label": "Spindle Delay",
+        "unit": "sec"
+    },
+    "driver.xam": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#driver-xam",
+        "group": "X-Axis",
+        "label": "Axis Mode"
+    },
+    "driver.xfr": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#driver-xfr",
+        "group": "X-Axis",
+        "label": "Feedrate Maximum",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
+    },
+    "driver.xjh": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#driver-xjh",
+        "group": "X-Axis",
+        "label": "High Brake Jerk",
+        "unit": {
+            "in": "in/min³",
+            "mm": "mm/min³"
+        }
+    },
+    "driver.yam": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#driver-yam",
+        "group": "Y-Axis",
+        "label": "Axis Mode"
+    },
+    "driver.yfr": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#driver-yfr",
+        "group": "Y-Axis",
+        "label": "Feedrate Maximum",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
+    },
+    "driver.yjh": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#driver-yjh",
+        "group": "Y-Axis",
+        "label": "High Brake Jerk",
+        "unit": {
+            "in": "in/min³",
+            "mm": "mm/min³"
+        }
+    },
+    "driver.zam": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#driver-zam",
+        "group": "Z-Axis",
+        "label": "Axis Mode"
+    },
+    "driver.zfr": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#driver-zfr",
+        "group": "Z-Axis",
+        "label": "Feedrate Maximum",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
+    },
+    "driver.zjh": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#driver-zjh",
+        "group": "Z-Axis",
+        "label": "High Brake Jerk",
+        "unit": {
+            "in": "in/min³",
+            "mm": "mm/min³"
+        }
+    },
+    "engine.language": {
+        "app": "config",
+        "tab": "#tabpanel1",
+        "tabName": "General",
+        "field": "#engine-language",
+        "group": "General Settings",
+        "label": "Language"
+    },
+    "engine.log_level": {
+        "app": "config",
+        "tab": "#tabpanel1",
+        "tabName": "General",
+        "field": "#engine-log_level",
+        "group": "Logging",
+        "label": "Log Level"
+    },
+    "engine.machine_name": {
+        "app": "config",
+        "tab": "#tabpanel1",
+        "tabName": "General",
+        "field": "#engine-machine_name",
+        "group": "General Settings",
+        "label": "Machine Name"
+    },
+    "machine.auth_input": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-auth_input",
+        "group": "Safety",
+        "label": "Authorization Button Input"
+    },
+    "machine.auth_required": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-auth_required",
+        "group": "Safety",
+        "label": "Use Authorization Button"
+    },
+    "machine.auth_scope": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-auth_scope",
+        "group": "Safety",
+        "label": "Lockout scope"
+    },
+    "machine.auth_timeout": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-auth_timeout",
+        "group": "Safety",
+        "label": "Authorization Timeout",
+        "unit": "seconds"
+    },
+    "machine.di10ac": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di10ac",
+        "group": "Input 10",
+        "label": "Action"
+    },
+    "machine.di10type": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di10type",
+        "group": "Input 10",
+        "label": "Type"
+    },
+    "machine.di11ac": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di11ac",
+        "group": "Input 11",
+        "label": "Action"
+    },
+    "machine.di11type": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di11type",
+        "group": "Input 11",
+        "label": "Type"
+    },
+    "machine.di12ac": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di12ac",
+        "group": "Input 12",
+        "label": "Action"
+    },
+    "machine.di12type": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di12type",
+        "group": "Input 12",
+        "label": "Type"
+    },
+    "machine.di1ac": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di1ac",
+        "group": "Input 1",
+        "label": "Action"
+    },
+    "machine.di1type": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di1type",
+        "group": "Input 1",
+        "label": "Type"
+    },
+    "machine.di2ac": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di2ac",
+        "group": "Input 2",
+        "label": "Action"
+    },
+    "machine.di2type": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di2type",
+        "group": "Input 2",
+        "label": "Type"
+    },
+    "machine.di3ac": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di3ac",
+        "group": "Input 3",
+        "label": "Action"
+    },
+    "machine.di3type": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di3type",
+        "group": "Input 3",
+        "label": "Type"
+    },
+    "machine.di4ac": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di4ac",
+        "group": "Input 4",
+        "label": "Action"
+    },
+    "machine.di4type": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di4type",
+        "group": "Input 4",
+        "label": "Type"
+    },
+    "machine.di5ac": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di5ac",
+        "group": "Input 5",
+        "label": "Action"
+    },
+    "machine.di5type": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di5type",
+        "group": "Input 5",
+        "label": "Type"
+    },
+    "machine.di6ac": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di6ac",
+        "group": "Input 6",
+        "label": "Action"
+    },
+    "machine.di6type": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di6type",
+        "group": "Input 6",
+        "label": "Type"
+    },
+    "machine.di7ac": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di7ac",
+        "group": "Input 7",
+        "label": "Action"
+    },
+    "machine.di7type": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di7type",
+        "group": "Input 7",
+        "label": "Type"
+    },
+    "machine.di8ac": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di8ac",
+        "group": "Input 8",
+        "label": "Action"
+    },
+    "machine.di8type": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di8type",
+        "group": "Input 8",
+        "label": "Type"
+    },
+    "machine.di9ac": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di9ac",
+        "group": "Input 9",
+        "label": "Action"
+    },
+    "machine.di9type": {
+        "app": "config",
+        "tab": "#tabpanel3",
+        "tabName": "Inputs",
+        "field": "#machine-di9type",
+        "group": "Input 9",
+        "label": "Type"
+    },
+    "machine.envelope.xmax": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-envelope-xmax",
+        "group": "Machine Envelope",
+        "label": "X Max",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
+    },
+    "machine.envelope.xmin": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-envelope-xmin",
+        "group": "Machine Envelope",
+        "label": "X Min",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
+    },
+    "machine.envelope.xsize": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-envelope-xsize",
+        "group": "Machine Envelope",
+        "label": "X Table Size",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
+    },
+    "machine.envelope.ymax": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-envelope-ymax",
+        "group": "Machine Envelope",
+        "label": "Y Max",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
+    },
+    "machine.envelope.ymin": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-envelope-ymin",
+        "group": "Machine Envelope",
+        "label": "Y Min",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
+    },
+    "machine.envelope.ysize": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-envelope-ysize",
+        "group": "Machine Envelope",
+        "label": "Y Table Size",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
+    },
+    "machine.envelope.zmax": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-envelope-zmax",
+        "group": "Machine Envelope",
+        "label": "Z Max",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
+    },
+    "machine.envelope.zmin": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-envelope-zmin",
+        "group": "Machine Envelope",
+        "label": "Z Min",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
+    },
+    "machine.envelope.zsize": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-envelope-zsize",
+        "group": "Machine Envelope",
+        "label": "Z Travel Size",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
+    },
+    "machine.features.atc": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-features-atc",
+        "group": "Machine Features",
+        "label": "Automatic Tool Changer (ATC)"
+    },
+    "machine.features.knife": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-features-knife",
+        "group": "Machine Features",
+        "label": "Drag Knife"
+    },
+    "machine.features.laser": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-features-laser",
+        "group": "Machine Features",
+        "label": "Laser"
+    },
+    "machine.gantry_axis": {
+        "app": "config",
+        "tab": "#tabpanel9",
+        "tabName": "Layout",
+        "field": "#machine-gantry_axis",
+        "group": "Manual Control Orientation",
+        "label": "Gantry Beam Runs Along"
+    },
+    "machine.manual.a_fast_speed": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-manual-a_fast_speed",
+        "group": "Manual Control",
+        "label": "A Speed Fast"
+    },
+    "machine.manual.a_jerk": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-manual-a_jerk",
+        "group": "Manual Control",
+        "label": "A Max Jerk"
+    },
+    "machine.manual.a_slow_speed": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-manual-a_slow_speed",
+        "group": "Manual Control",
+        "label": "A Speed Slow"
+    },
+    "machine.manual.b_fast_speed": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-manual-b_fast_speed",
+        "group": "Manual Control",
+        "label": "B Speed Fast"
+    },
+    "machine.manual.b_jerk": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-manual-b_jerk",
+        "group": "Manual Control",
+        "label": "B Max Jerk"
+    },
+    "machine.manual.b_slow_speed": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-manual-b_slow_speed",
+        "group": "Manual Control",
+        "label": "B Speed Slow"
+    },
+    "machine.manual.press_delay": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-manual-press_delay",
+        "group": "Manual Control",
+        "label": "Fixed Move Delay",
+        "unit": "ms"
+    },
+    "machine.manual.xy_jerk": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-manual-xy_jerk",
+        "group": "Manual Control",
+        "label": "XY Max Jerk",
+        "unit": {
+            "in": "in/min³",
+            "mm": "mm/min³"
+        }
+    },
+    "machine.manual.xy_max": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-manual-xy_max",
+        "group": "Manual Control",
+        "label": "Max XY Speed",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
+    },
+    "machine.manual.xy_min": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-manual-xy_min",
+        "group": "Manual Control",
+        "label": "Min XY Speed",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
+    },
+    "machine.manual.z_fast_speed": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-manual-z_fast_speed",
+        "group": "Manual Control",
+        "label": "Z Speed Fast",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
+    },
+    "machine.manual.z_jerk": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-manual-z_jerk",
+        "group": "Manual Control",
+        "label": "Z Max Jerk",
+        "unit": {
+            "in": "in/min³",
+            "mm": "mm/min³"
+        }
+    },
+    "machine.manual.z_slow_speed": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-manual-z_slow_speed",
+        "group": "Manual Control",
+        "label": "Z Speed Slow",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
+    },
+    "machine.softlimits_on": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#machine-softlimits_on",
+        "group": "Safety",
+        "label": "Enforce Software Limits"
+    },
+    "machine.units": {
+        "app": "config",
+        "tab": "#tabpanel1",
+        "tabName": "General",
+        "field": "#machine-units",
+        "group": "General Settings",
+        "label": "Unit System"
+    },
+    "opensbp.a_maxjerk": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#opensbp-a_maxjerk",
+        "group": "A-Axis",
+        "label": "Maximum Jerk"
+    },
+    "opensbp.b_maxjerk": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#opensbp-b_maxjerk",
+        "group": "B-Axis",
+        "label": "Maximum Jerk"
+    },
+    "opensbp.c_maxjerk": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#opensbp-c_maxjerk",
+        "group": "C-Axis",
+        "label": "Maximum Jerk"
+    },
+    "opensbp.joga_speed": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#opensbp-joga_speed",
+        "group": "A-Axis",
+        "label": "Jog Velocity"
+    },
+    "opensbp.jogb_speed": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#opensbp-jogb_speed",
+        "group": "B-Axis",
+        "label": "Jog Velocity"
+    },
+    "opensbp.jogc_speed": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#opensbp-jogc_speed",
+        "group": "C-Axis",
+        "label": "Jog Velocity"
+    },
+    "opensbp.jogxy_speed": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#opensbp-jogxy_speed",
+        "group": "X-Axis",
+        "label": "Jog Velocity",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
+    },
+    "opensbp.jogy_speed": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#opensbp-jogy_speed",
+        "group": "Y-Axis",
+        "label": "Jog Velocity",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
+    },
+    "opensbp.jogz_speed": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#opensbp-jogz_speed",
+        "group": "Z-Axis",
+        "label": "Jog Velocity",
+        "unit": {
+            "in": "in/sec",
+            "mm": "mm/sec"
+        }
+    },
+    "opensbp.safeZpullUp": {
+        "app": "config",
+        "tab": "#tabpanel5",
+        "tabName": "Machine",
+        "field": "#opensbp-safeZpullUp",
+        "group": "Z-Lift",
+        "label": "Height",
+        "unit": {
+            "in": "in",
+            "mm": "mm"
+        }
+    },
+    "opensbp.xy_maxjerk": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#opensbp-xy_maxjerk",
+        "group": "X-Axis",
+        "label": "Maximum Jerk",
+        "unit": {
+            "in": "in/min³",
+            "mm": "mm/min³"
+        }
+    },
+    "opensbp.y_maxjerk": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#opensbp-y_maxjerk",
+        "group": "Y-Axis",
+        "label": "Maximum Jerk",
+        "unit": {
+            "in": "in/min³",
+            "mm": "mm/min³"
+        }
+    },
+    "opensbp.z_maxjerk": {
+        "app": "config",
+        "tab": "#tabpanel2",
+        "tabName": "Axes",
+        "field": "#opensbp-z_maxjerk",
+        "group": "Z-Axis",
+        "label": "Maximum Jerk",
+        "unit": {
+            "in": "in/min³",
+            "mm": "mm/min³"
+        }
+    }
+}

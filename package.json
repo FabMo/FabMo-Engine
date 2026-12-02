@@ -99,6 +99,7 @@
 		"install-and-dev": "npm install && npm run dev",
 		"build": "webpack --mode=development && npm run copybuiltfiles",
 		"copybuiltfiles": "sh build_scripts/copy_built_files.sh",
+		"setting-map": "node scripts/build-setting-map.js",
 		"test:manual": "jest test/manual. test/jogintent test/keyboard.rolloverRunaway --silent",
 		"debugserver": "node server.js --debug",
 		"build:dev": "npx webpack --mode=development",

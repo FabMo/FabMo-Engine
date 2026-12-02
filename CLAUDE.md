@@ -117,6 +117,36 @@ Rules that must stay true:
 - State reaches the dashboard by `machine.emit("change", "support")`. No
   client polling.
 
+## Virtual assistant (groundwork)
+
+A customer presses Help and an agent on ShopBot's side diagnoses the problem
+through the Training coach's panel. The agent and its API key live in a
+separate service (labs, `/assistant-dev`), which owns the wire protocol; the
+engine holds the fixed list of things the agent can do. `doc/assistant-link.md`
+covers the engine's end and how to test with no model.
+
+- `assistant.js`: the tool list, the outbound HTTPS link to `engine.assistant_url`
+  (empty = not offered), the session. The machine's token is the file
+  `/opt/fabmo-support/assistant.token`, never an engine setting.
+  `routes/assistant.js`: what the coach panel calls.
+  `dashboard/static/js/coach.js`: `help()`, assist mode, `showSetting`.
+  `scripts/build-setting-map.js` generates
+  `dashboard/static/js/setting_map.json` (`npm run setting-map` after
+  changing field ids in the configuration app; a test fails if it is stale).
+- The Help button is in the sidebar (`#icon_help` in `dashboard/build/index.html`,
+  wired in `main.js`). It shows only when `assistant_url` is set.
+
+Rules that must stay true:
+- Every tool reads or talks to the panel. Never add one that changes a
+  setting, runs code or a macro, moves the machine or reads arbitrary files.
+- `get_setting` and `show_setting` only know settings in the setting map.
+- Only the customer's side starts a session or speaks in one (refused from
+  the support tunnel and from other sites, like opening a support session).
+- Text from the service is shown as plain text, never as HTML. Numbers the
+  panel shows (current value, profile default) come from the engine.
+- State reaches the dashboard by `machine.emit("change", "assistant")`. No
+  client polling.
+
 ## Status pipeline (G2 → browser) — the classic silent failure
 
 ```

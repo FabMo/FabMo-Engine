@@ -668,6 +668,33 @@ engine.getVersion(function (err, version) {
             router.setContext(context);
             dashboard.setRouter(router);
 
+            // Training Mode coach (simulated machine + lesson overlay)
+            var Coach = require("./coach.js");
+            var coach = new Coach(engine, context);
+            dashboard.setCoach(coach);
+            // Bench handle: fabmoCoach.startAssist(), .showSetting(...) work
+            // without the assistant service.
+            window.fabmoCoach = coach;
+            coach.resumeHelp(); // an assistant session survives a page reload
+
+            // Help (sidebar): the virtual assistant. Offered only on a
+            // machine that has an assistant service to talk to. Operators
+            // see it too -- asking is not configuring.
+            $(".icon_help").on("click", function (e) {
+                e.preventDefault();
+                coach.help();
+            });
+            fetch("/assistant/status", { credentials: "same-origin" })
+                .then(function (r) {
+                    return r.json();
+                })
+                .then(function (body) {
+                    if (body && body.data && body.data.available) $(".icon_help").closest("li").show();
+                })
+                .catch(function () {
+                    /* an engine without the assistant: no button */
+                });
+
             // Sort of a hack, but works OK.
             $(".loader").hide();
 
