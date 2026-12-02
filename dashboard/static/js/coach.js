@@ -1117,7 +1117,8 @@ define(function (require) {
 
     // One line of the visible check list. Call again with the same id to
     // update it. state: "running" (default), "ok", "found" (this is the
-    // problem), "skipped". label and result are shown as plain text.
+    // problem), "unknown" (it ran, but the result settles nothing),
+    // "skipped". label and result are shown as plain text.
     Coach.prototype.check = function (id, label, state, result) {
         if (this.mode !== "assist" || !this._ui) return false;
         var list = this._ui.checks;
@@ -1131,7 +1132,7 @@ define(function (require) {
                 .data("id", id)
                 .appendTo(list);
         }
-        state = { ok: "ok", found: "found", skipped: "skipped" }[state] || "running";
+        state = { ok: "ok", found: "found", skipped: "skipped", unknown: "unknown" }[state] || "running";
         li.attr("class", "coach-check-" + state);
         if (label !== undefined && label !== null) li.find(".coach-check-label").text(label);
         li.find(".coach-check-result").text(result || "");

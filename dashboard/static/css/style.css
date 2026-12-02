@@ -4551,6 +4551,12 @@ body.fabmo-assist .tab-bar {
 #coach-bar .coach-check-found .coach-check-result {
 	color: #8a5200;
 }
+/* ran, but the result settles nothing: a question mark, in full-strength text */
+#coach-bar .coach-check-unknown .coach-check-mark::before {
+	content: "?";
+	color: #b9770e;
+	font-weight: bold;
+}
 #coach-bar .coach-check-skipped .coach-check-mark::before {
 	content: "\2013";
 	color: #b8c8d4;

@@ -363,7 +363,7 @@ var TOOLS = {
             "Add or update one line of the check list the customer watches: {id, label, state: running|ok|problem|unknown, finding}.",
         run: function (input, session, done) {
             // the panel's own names for the four marks
-            var state = { ok: "ok", problem: "found", unknown: "skipped" }[input.state] || "running";
+            var state = { ok: "ok", problem: "found", unknown: "unknown" }[input.state] || "running";
             push(session, {
                 type: "check",
                 id: clip(input.id, 40),

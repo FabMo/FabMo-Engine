@@ -96,6 +96,9 @@ These hold whatever the service sends:
 - **`watch_status`** returns `{seconds, units, start, end, moved, states}`:
   positions at the start and end, the distance moved per axis, and the
   machine states passed through.
+- **`say_check` states** each have their own mark on the panel: `running`
+  (in progress), `ok` (tick), `problem` (highlighted as the finding) and
+  `unknown` (a question mark: the check ran but settled nothing).
 - **`get_job_history`** includes job names for now (an open question in the
   design).
 - **`get_recent_log`** drops lines that mention passwords, keys or tokens.

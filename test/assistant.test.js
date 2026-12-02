@@ -146,6 +146,20 @@ describe("numbers in the coach's words", function () {
     });
 });
 
+describe("say_check", function () {
+    test("each of the service's four states has its own mark on the panel", function () {
+        var session = { shown: {}, role: "admin", events: [], seq: 0 };
+        ["running", "ok", "problem", "unknown", "nonsense"].forEach(function (state) {
+            assistant.TOOLS.say_check.run({ id: state, label: "x", state: state }, session, function () {});
+        });
+        expect(
+            session.events.map(function (e) {
+                return e.state;
+            }),
+        ).toEqual(["running", "ok", "found", "unknown", "running"]);
+    });
+});
+
 describe("get_status", function () {
     test("is the machine status", async function () {
         var out = await run("get_status");
