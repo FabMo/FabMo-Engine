@@ -87,8 +87,9 @@ var state = {
     machineState: null,
     unit: "in",
     vars: null, // opensbp variables (uppercase keys)
-    g55: { x: 0, y: 0, z: 0 },
-    pos: { x: null, y: null, z: null },
+    g55: { x: 0, y: 0, z: 0, a: 0, b: 0 },
+    pos: { x: null, y: null, z: null, a: null, b: null },
+    axisModes: { a: 0, b: 0 }, // G2 aam/bam: 0 disabled, 1 rotary, 2 linear
     inputs: {}, // inN -> 0/1
     queue: [],
     running: [],
@@ -2048,9 +2049,16 @@ function renderSensors() {
 }
 
 function renderPosition() {
-    ["x", "y", "z"].forEach(function (ax) {
+    ["x", "y", "z", "a", "b"].forEach(function (ax) {
         $("#pos-" + ax).text(fmt(state.pos[ax]));
         $("#off-" + ax).text(fmt(state.g55[ax]));
+    });
+    // A and B rows only for an enabled axis; a rotary one reads in degrees,
+    // a linear one in the units shown in the table header.
+    ["a", "b"].forEach(function (ax) {
+        var mode = state.axisModes[ax];
+        $("#posrow-" + ax).prop("hidden", !mode);
+        $("#unit-" + ax).text(mode && mode !== 2 ? "\u00b0" : "");
     });
     $("#units-label").text(state.unit);
     $(".st-units").text(state.unit);
@@ -2400,7 +2408,14 @@ function refreshConfig(callback) {
         stAr.cal = (data.machine && data.machine.cameraCalibration) || null;
         stArRefreshBtns();
         var d = data.driver || {};
-        state.g55 = { x: Number(d.g55x) || 0, y: Number(d.g55y) || 0, z: Number(d.g55z) || 0 };
+        state.g55 = {
+            x: Number(d.g55x) || 0,
+            y: Number(d.g55y) || 0,
+            z: Number(d.g55z) || 0,
+            a: Number(d.g55a) || 0,
+            b: Number(d.g55b) || 0,
+        };
+        state.axisModes = { a: Number(d.aam) || 0, b: Number(d.bam) || 0 };
         // Per-input semantic types (machine.di<N>type) drive the sensor LEDs
         state.diTypes = {};
         var m = data.machine || {};
@@ -2427,7 +2442,7 @@ fabmo.on("status", function (status) {
     var stateChanged = status.state !== state.machineState;
     state.machineState = status.state;
     state.unit = status.unit || state.unit;
-    state.pos = { x: status.posx, y: status.posy, z: status.posz };
+    state.pos = { x: status.posx, y: status.posy, z: status.posz, a: status.posa, b: status.posb };
     if (status.usbDrive !== state.usbDrive) {
         state.usbDrive = status.usbDrive;
         renderUSB();
@@ -2483,7 +2498,7 @@ $(document).ready(function () {
         if (err || !status) return;
         state.machineState = status.state;
         state.unit = status.unit || state.unit;
-        state.pos = { x: status.posx, y: status.posy, z: status.posz };
+        state.pos = { x: status.posx, y: status.posy, z: status.posz, a: status.posa, b: status.posb };
         state.usbDrive = status.usbDrive;
         renderAll();
         renderUSB();
