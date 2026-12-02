@@ -89,12 +89,19 @@ def apply_exposure(dev, cap=None):
     a whole scan ran at 300 with the control saying 75). So opens call this
     after a first grab (pass cap), and the value is nudged so the write is
     never a no-op."""
+    val = exposure_value()
     if cap is not None:
         cap.grab()
-    val = exposure_value()
+        _rearm_manual_exposure(dev, cap)
     for v in (val + 1, val):
         subprocess.run(["v4l2-ctl", "-d", dev, "--set-ctrl",
                         "exposure_time_absolute=%d" % v], capture_output=True)
+    if cap is not None and not exposure_responds(dev, cap, val):
+        # once more, then refuse: a scan at an unknown exposure is worthless
+        _rearm_manual_exposure(dev, cap)
+        if not exposure_responds(dev, cap, val):
+            raise RuntimeError("camera ignores the exposure setting (auto-exposure "
+                               "stuck on?) - replug the camera or stop whatever else uses it")
     # gain and white balance go with the kind of picture: none / 5000 K for
     # laser and calibration frames (what the calibrations were made with),
     # the texture pass has its own (camera_gain_texture, camera_wb_texture)
@@ -108,6 +115,53 @@ def apply_exposure(dev, cap=None):
         gain, wb = 0, 5000
     subprocess.run(["v4l2-ctl", "-d", dev, "--set-ctrl",
                     "gain=%d,white_balance_temperature=%d" % (gain, wb)], capture_output=True)
+
+
+def _ctrl(dev, setting):
+    subprocess.run(["v4l2-ctl", "-d", dev, "--set-ctrl", setting], capture_output=True)
+
+
+def _rearm_manual_exposure(dev, cap):
+    """The EMEET can sit in auto-exposure while auto_exposure READS "Manual"
+    (seen 2026-12-02 after the video app's camera servers had used it: every
+    exposure write read back fine and changed nothing). Switching to auto and
+    back to manual WHILE STREAMING makes it obey again."""
+    for mode in (3, 1):
+        _ctrl(dev, "auto_exposure=%d" % mode)
+        for _ in range(8):
+            cap.grab()
+
+
+def _frame_mean(cap, flush=8):
+    """Mean brightness of a fresh frame; works for decoded and raw-MJPEG caps."""
+    for _ in range(flush):
+        cap.grab()
+    ok, fr = cap.read()
+    if not ok or fr is None:
+        return None
+    if fr.ndim < 3 and min(fr.shape) == 1:           # raw JPEG bytes
+        fr = cv2.imdecode(fr.reshape(-1), cv2.IMREAD_REDUCED_GRAYSCALE_4)
+        if fr is None:
+            return None
+    return float(fr.mean())
+
+
+def exposure_responds(dev, cap, val):
+    """True when the picture really gets brighter/darker with the exposure
+    control (the control's read-back proves nothing on this camera). Leaves
+    the exposure at `val`. A scene too dark or too bright to tell passes."""
+    other = val * 3 if val * 3 <= 1000 else max(1, val // 3)
+    _ctrl(dev, "exposure_time_absolute=%d" % other)
+    m_other = _frame_mean(cap)
+    _ctrl(dev, "exposure_time_absolute=%d" % (val + 1))
+    _ctrl(dev, "exposure_time_absolute=%d" % val)
+    m_val = _frame_mean(cap)
+    if m_other is None or m_val is None:
+        return True
+    lo, hi = (m_val, m_other) if other > val else (m_other, m_val)
+    if hi < 4 or lo > 235:
+        return True
+    return hi > lo * 1.25 + 1
 
 
 def lock_controls(dev):
