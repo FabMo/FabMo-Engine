@@ -26,7 +26,14 @@ jest.mock("../support", function () {
     };
 });
 
-var mockSettings = { assistant_url: "", profile: "None", version: "vtest", engine_id: "abc", machine_name: "Bench" };
+var mockSettings = {
+    jogxy_speed: 0.001,
+    assistant_url: "",
+    profile: "None",
+    version: "vtest",
+    engine_id: "abc",
+    machine_name: "Bench",
+};
 jest.mock("../config", function () {
     return {
         engine: {
@@ -44,7 +51,7 @@ jest.mock("../config", function () {
         },
         opensbp: {
             getData: function () {
-                return { jogxy_speed: 0.001 };
+                return { jogxy_speed: mockSettings.jogxy_speed };
             },
         },
         driver: {
@@ -304,6 +311,30 @@ describe("the link", function () {
         expect(said.text).toMatch(/unchanged/);
         var up = serviceSession().events.filter(ofType("setting_done"))[0];
         expect(up).toMatchObject({ name: "opensbp.jogxy_speed", before: 0.001, after: 0.001, changed: false });
+    });
+
+    test("{{before:NAME}} is what a setting was before the customer changed it", async function () {
+        script = async function (s, text) {
+            if (text === "start") await s.call("show_setting", { name: "opensbp.jogxy_speed" });
+        };
+        var session = assistant.start({ text: "start" }).session;
+        await panel(session, ofType("show_setting"));
+        expect(assistant.fillNumbers("{{before:opensbp.jogxy_speed}}")).toBe("(not available)");
+        mockSettings.jogxy_speed = 15;
+        assistant.settingDone("opensbp.jogxy_speed");
+        expect(assistant.fillNumbers("It was {{before:opensbp.jogxy_speed}}, now {{value:opensbp.jogxy_speed}}.")).toBe(
+            "It was 0.001, now 15.",
+        );
+        mockSettings.jogxy_speed = 0.001;
+        var up = serviceSession().events;
+        await new Promise(function (r) {
+            setTimeout(r, 200);
+        });
+        expect(
+            up.filter(function (e) {
+                return e.type === "setting_done";
+            })[0],
+        ).toMatchObject({ before: 0.001, after: 15, changed: true });
     });
 
     test("more words from the customer go up as user events", async function () {

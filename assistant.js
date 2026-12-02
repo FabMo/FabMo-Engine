@@ -569,12 +569,17 @@ function poll(session) {
 }
 
 // Numbers in the coach's words come from here, not from the agent: it
-// writes {{value:NAME}}, {{default:NAME}} or {{status:KEY}} and the engine
-// fills them in.
+// writes {{value:NAME}}, {{default:NAME}}, {{before:NAME}} or {{status:KEY}}
+// and the engine fills them in.
 function fillNumbers(text) {
     return String(text === undefined || text === null ? "" : text).replace(
-        /\{\{\s*(value|default|status)\s*:\s*([\w.]+)\s*\}\}/g,
+        /\{\{\s*(value|default|status|before)\s*:\s*([\w.]+)\s*\}\}/g,
         function (all, which, name) {
+            if (which === "before") {
+                // what a setting was before the customer changed it in this session
+                var was = current && current.before;
+                return was && Object.prototype.hasOwnProperty.call(was, name) ? String(was[name]) : "(not available)";
+            }
             if (which === "status") {
                 // a live reading: {{status:posx}}, {{status:state}}
                 var status = machine().status || {};
@@ -754,6 +759,7 @@ function start(opts) {
         toolCalls: 0,
         pollSeconds: 25,
         shown: {}, // setting -> value when it was pointed at
+        before: {}, // setting -> value before the customer changed it
     };
     current = session;
     openTranscript(session);
@@ -790,6 +796,10 @@ function settingDone(name) {
     var before = session.shown[name];
     var after = describeSetting(name).value;
     delete session.shown[name];
+    // kept for {{before:NAME}}: the first value seen, across several edits
+    if (String(before) !== String(after) && !Object.prototype.hasOwnProperty.call(session.before, name)) {
+        session.before[name] = before;
+    }
     record(session, { setting_done: name, before: before, after: after });
     sendEvent(session, {
         type: "setting_done",

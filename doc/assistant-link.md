@@ -80,7 +80,9 @@ These hold whatever the service sends:
   `say_check` `finding`. A name outside the setting map becomes
   "(not available)". `{{status:KEY}}` gives a live reading from the status
   report at the moment the text is shown (`{{status:posx}}`,
-  `{{status:state}}`).
+  `{{status:state}}`). `{{before:NAME}}` gives what a setting was before
+  the customer changed it in this session (from the first `setting_done`
+  that reported a change); it is "(not available)" until then.
 - **Values and units are as the screen shows them.** Each `get_setting`
   entry carries `units` when the configuration app prints one beside the
   field ("in/sec", "mm", "in/min³", "steps/unit"...), already resolved for
