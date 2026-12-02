@@ -128,10 +128,16 @@ Engine.prototype.setTime = function (time) {
         var m = moment.unix(time / 1000.0);
         var t = m.utc().format("YYYY-MM-DD HH:mm:ss");
         var cmd = "timedatectl set-time " + t + "; timedatectl";
-        util.doshell(cmd, function (stdout) {
-            log.debug("Time Set To:  " + stdout);
-            this.time_synced = true;
-        });
+        util.doshell(
+            cmd,
+            function (stdout) {
+                log.debug("Time Set To:  " + stdout);
+                // Latch: accept one external time, then trust the local clock.
+                // (This callback was unbound, so the flag was set on the wrong
+                // object and every POST /time re-set the clock.)
+                this.time_synced = true;
+            }.bind(this)
+        );
     }
 };
 
@@ -893,6 +899,17 @@ Engine.prototype.start = function (callback) {
                 callback();
             }.bind(this),
 
+            // Record this engine start, and watch the Pi's under-voltage alarm, in a log
+            // that survives a reboot (power-events.log; goes out in the diagnostic bundle).
+            function start_power_log(callback) {
+                try {
+                    require("./power_log").start();
+                } catch (e) {
+                    log.warn("Power log not started: " + e.message);
+                }
+                callback(null);
+            },
+
             // Start the USB-drive manager to track whether there is a USB drive inserted;
             // ... presence or absence will be used to set the search location for job file loading.
             function start_usb_drive_manager(callback) {
@@ -1250,6 +1267,10 @@ Engine.prototype.start = function (callback) {
                 );
                 server.use(authentication.passport.initialize());
                 server.use(authentication.passport.session());
+                // Operator accounts: refuse settings-changing routes (see
+                // operatorGate in authentication.js). Must sit after
+                // passport.session() so req.user is populated.
+                server.use(authentication.operatorGate);
 
                 // gzipping is a typical way to speed up network operations
                 // We enable it on the server, so that supporting clients can use it

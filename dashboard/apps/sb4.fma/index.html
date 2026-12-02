@@ -30,6 +30,7 @@
 
     <script src="js/tool_config.js"></script>
     <script src="js/sb_app.js"></script>
+    <script src="js/fill_in.js"></script>
     <script src="js/init_setActions.js"></script>
     <script src="js/motion.js" defer></script>
     <script src="js/message_g2.js" defer></script>
@@ -169,7 +170,7 @@
                 <div class="ts-card" data-card-id="jobs">
                     <span class="ts-card-grip" title="Drag to move card" data-i18n-title="tool_status.cards.drag_title">&#8942;&#8942;&#8942;</span>
                     <div class="ts-card-title ts-card-title-row">
-                        <span data-i18n="tool_status.jobs.title">Jobs</span>
+                        <span data-i18n="sb4.jobs.title">Job Queue (ordered)</span>
                         
                     </div>
                     <div class="ts-jobs-actions">
@@ -206,12 +207,12 @@
                          the translated label sits in an inner span so i18n leaves the glyph alone. -->
                     <div class="ts-machine-btnrow">
                         <div class="ts-btn-grid" id="machine-btn-grid">
-                            <button class="ts-cmd machine-cmd" id="btn-home-xy" data-cmd="C3" title="Home the X and Y axes (C3)" data-i18n-title="tool_status.machine.home_xy_title"><span data-i18n="tool_status.machine.home_xy">Home XY</span><span class="sb4-homed-ind" data-axis="xy" title="Homed indicator: click to cycle not homed / homed / off" data-i18n-title="sb4.machine.homed_ind_title">&#10680;</span></button>
-                            <button class="ts-cmd machine-cmd" id="btn-home-z" data-cmd="C2" title="Set Z-Zero using zeroing plate (C2)" data-i18n-title="tool_status.machine.home_z_title"><span data-i18n="tool_status.machine.home_z">Home Z</span><span class="sb4-homed-ind" data-axis="z" title="Homed indicator: click to cycle not homed / homed / off" data-i18n-title="sb4.machine.homed_ind_title">&#10680;</span></button>
+                            <button class="ts-cmd machine-cmd" id="btn-home-xy" data-cmd="C3" title="Home the X and Y axes (C3)" data-i18n-title="tool_status.machine.home_xy_title"><span data-i18n="tool_status.machine.home_xy">Home XY</span><span class="sb4-homed-ind" data-axis="xy" title="Homed indicator: click to cycle not homed / homed / off" data-i18n-title="sb4.machine.homed_ind_title"></span></button>
+                            <button class="ts-cmd machine-cmd" id="btn-home-z" data-cmd="C2" title="Set Z-Zero using zeroing plate (C2)" data-i18n-title="tool_status.machine.home_z_title"><span data-i18n="tool_status.machine.home_z">Home Z</span><span class="sb4-homed-ind" data-axis="z" title="Homed indicator: click to cycle not homed / homed / off" data-i18n-title="sb4.machine.homed_ind_title"></span></button>
                             <button class="ts-cmd machine-cmd" data-cmd="JH" title="Jog Home X &amp; Y; Z to safe height (JH)" data-i18n-title="tool_status.machine.jog_home_title" data-i18n="tool_status.machine.jog_home">Jog Home</button>
                             <button class="ts-cmd machine-cmd" data-cmd="C79" title="Move to park location (C79)" data-i18n-title="tool_status.machine.jog_to_park_title" data-i18n="tool_status.machine.jog_to_park">Jog to Park</button>
                         </div>
-                        <button class="ts-cmd ts-cmd-add ts-cmd-add-side" id="btn-add-macro" title="Add a macro button" data-i18n-title="tool_status.machine.add_macro_title">+</button>
+                        <button class="ts-cmd ts-cmd-add ts-cmd-add-side" id="btn-add-macro" title="Add a button (macro or note)" data-i18n-title="sb4.workflow.add_button_title">+</button>
                     </div>
                 </div>
 
@@ -665,9 +666,15 @@
                             
                         </span>
                     </div>
+                    <div class="ts-tc-mode" id="tc-mode">
+                        <span class="ts-tc-mode-label" data-i18n="tool_status.tools.mode_label">Tool change</span>
+                        <button class="ts-tc-mode-btn" data-manual="0" title="Tool changes use the tool changer" data-i18n-title="tool_status.tools.mode_auto_title" data-i18n="tool_status.tools.mode_auto">Automatic</button>
+                        <button class="ts-tc-mode-btn" data-manual="1" title="Tool changes prompt you to change the bit by hand" data-i18n-title="tool_status.tools.mode_manual_title" data-i18n="tool_status.tools.mode_manual">Manual</button>
+                    </div>
                     <div class="ts-rack" id="rack"></div>
                     <div class="ts-btn-grid ts-btn-grid-tools">
                         <button class="ts-cmd machine-cmd" id="btn-measure" title="Measure the current tool (C72)" data-i18n-title="tool_status.tools.measure_title" data-i18n="tool_status.tools.measure">Measure Tool</button>
+                        <button class="ts-cmd" id="btn-empty-spindle" disabled title="Put the current tool back in its clip and leave the spindle empty" data-i18n-title="tool_status.tools.empty_spindle_title" data-i18n="tool_status.tools.empty_spindle">Empty Spindle</button>
                         <button class="ts-cmd machine-cmd" data-cmd="C73" title="Get plate offset (C73)" data-i18n-title="tool_status.tools.plate_offset_title" data-i18n="tool_status.tools.plate_offset">Plate Offset</button>
                         <button class="ts-cmd machine-cmd" data-cmd="C74" title="Calibrate toolbar (C74)" data-i18n-title="tool_status.tools.calibrate_title" data-i18n="tool_status.tools.calibrate">Calibrate</button>
                     </div>
@@ -715,22 +722,74 @@
         </div>
     </div>
 
-    <!-- Add macro button modal -->
+    <!-- Add button modal (My Workflow: a macro button or a note) -->
     <div class="ts-modal-backdrop" id="macro-pick-modal" style="display:none;">
         <div class="ts-modal">
             <div class="ts-modal-header">
-                <span data-i18n="tool_status.macro_pick.title">Add Macro Button</span>
+                <span data-i18n="sb4.workflow.add_title">Add Button</span>
                 <a class="ts-link" id="macro-pick-manager" data-i18n="tool_status.macro_pick.open_manager">open Macro Manager</a>
             </div>
             <div class="ts-modal-body">
                 <div class="ts-pick-list" id="macro-pick-list"></div>
                 <label class="ts-label-field"><span data-i18n="tool_status.macro_pick.button_label">Button label</span>
-                    <input id="macro-btn-label" type="text" placeholder="select a macro above" data-i18n-placeholder="tool_status.macro_pick.label_placeholder">
+                    <input id="macro-btn-label" type="text" placeholder="select a button above" data-i18n-placeholder="sb4.workflow.add_label_placeholder">
                 </label>
             </div>
             <div class="ts-modal-footer">
                 <button class="ts-cmd" id="btn-macro-pick-cancel" data-i18n="tool_status.common.cancel">Cancel</button>
                 <button class="ts-cmd ts-cmd-primary" id="btn-macro-pick-save" disabled data-i18n="tool_status.macro_pick.add_button">Add Button</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Job repeat modal (queue-row repeat icon; wording shared with the Job Manager) -->
+    <div class="ts-modal-backdrop" id="job-repeat-modal" style="display:none;">
+        <div class="ts-modal ts-modal-small">
+            <div class="ts-modal-header">
+                <span data-i18n="job_manager.repeat_modal.title">Repeat Job</span>
+            </div>
+            <div class="ts-modal-body">
+                <p class="ts-modal-intro" data-i18n="job_manager.repeat_modal.intro">After this job finishes, requeue and run it again. Set a total run count, or leave blank to repeat until you stop it manually.</p>
+                <label class="ts-label-field"><span data-i18n="job_manager.repeat_modal.count_label">Total times to run (blank = until canceled):</span>
+                    <input id="job-repeat-count" type="number" step="1" min="1" placeholder="blank = unlimited" data-i18n-placeholder="job_manager.repeat_modal.count_placeholder">
+                </label>
+            </div>
+            <div class="ts-modal-footer">
+                <button class="ts-cmd" id="btn-job-repeat-cancel" data-i18n="job_manager.repeat_modal.cancel">Cancel</button>
+                <button class="ts-cmd" id="btn-job-repeat-off" data-i18n="job_manager.repeat_modal.turn_off">Turn Off</button>
+                <button class="ts-cmd ts-cmd-primary" id="btn-job-repeat-save" data-i18n="job_manager.repeat_modal.save">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Ghost / preview run modal (queue-row ghost icon; wording shared with the Job Manager) -->
+    <div class="ts-modal-backdrop" id="job-ghost-modal" style="display:none;">
+        <div class="ts-modal ts-modal-small">
+            <div class="ts-modal-header">
+                <span data-i18n="job_manager.ghost_modal.title">Ghost / Preview Run</span>
+            </div>
+            <div class="ts-modal-body">
+                <p class="ts-modal-intro" data-i18n="job_manager.ghost_modal.intro">Preview the job without cutting. The original job stays queued for a real run afterward.</p>
+                <div class="ts-radio-row">
+                    <input type="radio" name="job-ghost-mode" id="job-ghost-mode-lift" value="lift" checked>
+                    <label for="job-ghost-mode-lift" data-i18n="job_manager.ghost_modal.lift_run_file">Lift &amp; run file</label>
+                </div>
+                <div class="ts-radio-opts" id="job-ghost-lift-opts">
+                    <div class="ts-note-inline" id="job-ghost-z-info"></div>
+                    <label class="ts-label-field"><span><span data-i18n="job_manager.ghost_modal.z_offset_label">Z offset to add</span> (<span id="job-ghost-zoffset-units">in</span>):</span>
+                        <input id="job-ghost-zoffset" type="number" step="0.05" min="0" value="0.5">
+                    </label>
+                    <div class="ts-note-inline" id="job-ghost-z-warning" style="display:none; color:#c0392b;"></div>
+                </div>
+                <div class="ts-radio-row">
+                    <input type="radio" name="job-ghost-mode" id="job-ghost-mode-trace" value="trace">
+                    <label for="job-ghost-mode-trace" data-i18n="job_manager.ghost_modal.trace_rectangle">Trace bounding rectangle</label>
+                </div>
+                <div class="ts-radio-opts ts-note-inline" id="job-ghost-trace-opts" style="display:none;" data-i18n="job_manager.ghost_modal.trace_help"></div>
+            </div>
+            <div class="ts-modal-footer">
+                <button class="ts-cmd" id="btn-job-ghost-cancel" data-i18n="job_manager.ghost_modal.cancel">Cancel</button>
+                <button class="ts-cmd ts-cmd-primary" id="btn-job-ghost-go" data-i18n="job_manager.ghost_modal.start">Start</button>
             </div>
         </div>
     </div>
@@ -804,7 +863,7 @@
                 </div>
 
                 <div class="ts-settings-section">
-                    <div class="ts-settings-heading"><span data-i18n="tool_status.machine_settings.custom_buttons">Custom Buttons</span> <span class="ts-note-inline" data-i18n="tool_status.machine_settings.custom_note">rename or remove</span></div>
+                    <div class="ts-settings-heading"><span data-i18n="tool_status.machine_settings.custom_buttons">Custom Buttons</span> <span class="ts-note-inline" data-i18n="sb4.workflow.custom_note">rename or remove; to reorder, press and hold a button on the card and drag it</span></div>
                     <div id="ms-custom-list"></div>
                 </div>
 
@@ -862,9 +921,9 @@
     <div id="st-ar-stage" style="display:none;">
         <img id="st-ar-video" alt=""/>
         <svg id="st-ar-svg"></svg>
-        <button class="ts-iconbtn" id="st-ar-exit" title="Exit camera view" data-i18n-title="tool_status.shoptools.ar_exit_title"><i class="fa fa-times"></i></button>
         <div id="st-ar-float">
             <div id="st-ar-grip" title="Drag to move" data-i18n-title="tool_status.shoptools.ar_grip_title">&#8942;&#8942;</div>
+            <button class="ts-iconbtn" id="st-ar-exit" title="Exit camera view" data-i18n-title="tool_status.shoptools.ar_exit_title"><i class="fa fa-times"></i></button>
         </div>
         <input type="number" id="st-ar-edit" step="any">
     </div>
@@ -884,20 +943,27 @@
     <!-- Fill-In Sheet -->
     <div id="fi-modal" class="reveal-modal sb4-scope" data-reveal role="dialog">
       <form autocomplete="off">
-        <h3 class="fi-title" id="fi_modal_title" data-i18n="sb4.fillin.title_file_ready">File Ready to Run</h3>
-        <p class="fi-title" id="fi_cur_info"></p>
-        
-        <div id="fi_container">
-            <div id="fill_in_table"><table>
-                <tbody class="fi-params fi-listing"></tbody>
-            </table></div>
+        <!-- the pad's leather binding: title and close -->
+        <div class="fi-binding">
+            <h3 class="fi-title" id="fi_modal_title" data-i18n="sb4.fillin.title_file_ready">File Ready to Run</h3>
+            <a class="fi-close" id="fi_close_x" role="button" data-i18n-aria-label="sb4.fillin.close" aria-label="Close" data-i18n-title="sb4.fillin.close" title="Close">&#215;</a>
         </div>
+        <!-- the paper: rows are built by js/fill_in.js from the command table -->
+        <div class="fi-paper">
+            <p class="fi-info" id="fi_cur_info"></p>
 
-        <ul class="button-group">
-            <li><a class="secondary button fi-button" role="button" id="btn_ok_run" tabindex="0" style="background-color:green; color:white" data-i18n="sb4.fillin.ok_run">OK-RUN</a></li>
-            <li><a class="secondary button fi-button" role="button" id="btn_adv_file" data-i18n-title="sb4.fillin.advanced_tooltip" title="handle in Job Manager; Queue, Preview, Edit, Scale, etc.." data-i18n="sb4.fillin.advanced">Advanced Functions</a></li>
-            <li><a class="secondary button fi-button" role="button" id="btn_cmd_quit" data-i18n="sb4.fillin.close">Close</a></li>
-        </ul>
+            <div id="fi_container">
+                <div id="fill_in_table"><div class="fi-listing"></div></div>
+            </div>
+
+            <div class="fi-preview" id="fi_preview_row"><code id="fi_preview"></code></div>
+
+            <ul class="button-group">
+                <li><a class="secondary button fi-button" role="button" id="btn_ok_run" tabindex="0" style="background-color:green; color:white" data-i18n="sb4.fillin.ok_run">OK-RUN</a></li>
+                <li><a class="secondary button fi-button" role="button" id="btn_adv_file" data-i18n-title="sb4.fillin.advanced_tooltip" title="handle in Job Manager; Queue, Preview, Edit, Scale, etc.." data-i18n="sb4.fillin.advanced">Advanced Functions</a></li>
+                <li><a class="secondary button fi-button" role="button" id="btn_cmd_quit" data-i18n="sb4.fillin.close">Close</a></li>
+            </ul>
+        </div>
       </form>
 
     </div>

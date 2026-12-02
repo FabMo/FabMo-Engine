@@ -276,6 +276,10 @@ function addQueueEntries(jobs) {
         menu.innerHTML = createQueueMenu(jobs[i]._id);
       // }
     };
+    queueJobsById = {};
+    for (var q = 0; q < jobs.length; q++) {
+      queueJobsById[jobs[q]._id] = jobs[q];
+    }
     setFirstCard(jobs[0]); //Add play button and css style for first card
     isTestJob = jobs[0];
     bindMenuEvents();
@@ -353,8 +357,16 @@ function addQueueEntries(jobs) {
 
 }
 
+// Jobs as last rendered into the queue, by id — lets setFirstCard() rebuild
+// the action row with the job's real state when called without a job.
+var queueJobsById = {};
+
 function setFirstCard(job) {
   var firstId = $('.job_item').first().attr('id');
+  if (!firstId) { return; }
+  // The drag-end path calls this bare. Without the job, the repeat button
+  // was redrawn as "off" with no count until the next queue refresh.
+  if (!job) { job = queueJobsById[firstId]; }
   var el = document.getElementById(firstId);
   var cardActions = document.createElement("div");
   hideDropDown();  ////## trying here to prevent clickability issue after choosing from 'recent'; update to #48395
@@ -368,6 +380,10 @@ function setFirstCard(job) {
   $('.edit').data('id', firstId);
   $('.repeat-button').data('id', firstId);
   $('.ghost-button').data('id', firstId);
+  $('.ghost-button').data('bounds', (job && job.bounds) || null);
+  // Bounds are scanned in the background after a job is queued. If the ghost
+  // dialog is already open on this job, fill them in as they arrive.
+  if (typeof refreshGhostDialog === 'function') { refreshGhostDialog(firstId, job); }
 
   // Reflect persisted repeat state on the toggle button. Stash the count on
   // the button so the modal can pre-fill it. Badge shows remaining count when
@@ -446,9 +462,8 @@ function setFirstCard(job) {
 }
 
 // Mirror of runtime/bounds.js:checkAgainstEnvelope. X/Y use envelope min/max;
-// Z ceiling is hardcoded at machine_z=0 (homed top of travel) and there's no
-// Z min check (low-Z is cut depth, depends on bit length). Returns
-// { exceeds, violations } or null if inputs are missing.
+// Z is not checked. Returns { exceeds, violations } or null if inputs are
+// missing.
 function evaluateSoftLimits(jobBounds, cfg) {
   if (!jobBounds || !cfg || !cfg.machine || !cfg.driver) return null;
   // "Enforce Software Limits" unchecked → the user has opted out of envelope
@@ -478,26 +493,7 @@ function evaluateSoftLimits(jobBounds, cfg) {
       violations.push({ axis: a, direction: 'min', overage: envMin - (bMin + off) });
     }
   });
-  // g55z of exactly 0 means Z has never been zeroed (a real zero always lands
-  // at a fractional offset) — skip the Z check rather than flag every file.
-  var bMaxZ = jobBounds.max && jobBounds.max.z;
-  if (typeof bMaxZ === 'number' && g55.z !== 0 && bMaxZ + g55.z > 0) {
-    violations.push({ axis: 'z', direction: 'max', overage: bMaxZ + g55.z });
-  }
-  // Zeroed or not, the file's own Z range is a hard constraint: if it spans
-  // more than the machine's total Z travel, it goes out of bounds no matter
-  // where Z is zeroed. Travel is ceiling (machine 0 — zmax is not meaningful
-  // for Z) down to envelope.zmin.
-  var bMinZ = jobBounds.min && jobBounds.min.z;
-  if (
-    typeof bMaxZ === 'number' && typeof bMinZ === 'number' &&
-    typeof envelope.zmin === 'number'
-  ) {
-    var zTravel = -envelope.zmin;
-    if (zTravel > 0 && bMaxZ - bMinZ > zTravel) {
-      violations.push({ axis: 'z', direction: 'span', overage: bMaxZ - bMinZ - zTravel });
-    }
-  }
+  // Z is deliberately not checked — see runtime/bounds.js checkAgainstEnvelope.
   return { exceeds: violations.length > 0, violations: violations };
 }
 
@@ -964,8 +960,10 @@ var setProgress = function(status) {
  */
 
 function handleStatusReport(status) {
+  // A ghost run has a current job but no stored id (it is never saved), so
+  // key the progress ring on the job being there, not on its id.
   try {
-    var jobId = status.job._id || null;
+    var jobId = status.job._id || (status.job.ghost ? 'ghost' : null);
     var jobState = status.state;
   } catch (e) {
     var jobId = null;
@@ -983,10 +981,15 @@ function handleStatusReport(status) {
 function updateOrder(){
   var newOrder = sortable.toArray();
   fabmo.getJobsInQueue(function(err, jobs) {
-    for (i = 0; i < newOrder.length; i++) {
+    if (err || !jobs || !jobs.pending) { return; }
+    for (var i = 0; i < newOrder.length; i++) {
       var id = jobs.pending.filter(function(id) {
         return id._id == newOrder[i];
       });
+      // Cards that are no longer pending (the running job heads the list;
+      // a job may have started or been removed since the last render) have
+      // no order to set — this used to throw and abandon the rest.
+      if (!id.length) { continue; }
       id[0].order = i + 1;
       fabmo.updateOrder({
         id: id[0]._id,
@@ -1069,10 +1072,13 @@ var sortable = Sortable.create(el, {
     ctrl.removeAttribute("style");
   },
   onEnd: function(evt) {
-    var firstJob = document.getElementById('queue_table').firstChild;
-    var cardActions = document.createElement("div");
     setFirstCard();
-    updateOrder();
+    // Only write the order when something actually moved. On touch, a tap
+    // held past the drag delay starts and ends a "drag" in place; that used
+    // to re-save every pending job on each such tap.
+    if (evt.oldIndex !== evt.newIndex) {
+      updateOrder();
+    }
     $('.cancel').show(500);
     $('.download').show(500);
     $('.edit').show(500);
@@ -1155,10 +1161,95 @@ function bindRepeatToggle() {
   });
 }
 
+// Set by bindGhostRun; lets a queue repaint update an open ghost dialog.
+var refreshGhostDialog = null;
+
 function bindGhostRun() {
   // Sandboxed iframes block window.prompt(), so we drive a Foundation
   // reveal-modal defined in index.html instead.
   var pendingJobId = null;
+  var pendingBounds = null;
+  var pendingJob = null;
+  var liftEdited = false; // the operator typed a lift: don't overwrite it
+
+  function fillGhostLift() {
+    var units = ghostUnits();
+    var suggested = describeGhostZ(pendingBounds);
+    if (!liftEdited) {
+      $('#ghost-zoffset').val(suggested !== null ? suggested : (units === 'mm' ? 12 : 0.5));
+    }
+    checkGhostCeiling();
+  }
+
+  // Called on every queue repaint (see setFirstCard).
+  refreshGhostDialog = function(id, job) {
+    if (!pendingJobId || String(id) !== String(pendingJobId)) return;
+    if (!$('#ghost-modal').hasClass('open')) return;
+    pendingJob = job || pendingJob;
+    pendingBounds = (job && job.bounds) || pendingBounds;
+    fillGhostLift();
+  };
+
+  function ghostUnits() {
+    var u = configData && configData.machine && configData.machine.units;
+    return u === 'mm' ? 'mm' : 'in';
+  }
+
+  function fmtZ(v) {
+    return (Math.round(v * 1000) / 1000).toString();
+  }
+
+  // Work out how much lift a dry run needs from the Z summary the server
+  // records with the job's bounds: z.cut is the lowest Z any cutting move
+  // reaches, z.travel is the height the file itself rapids across at. Lifting
+  // by (travel - cut) puts the deepest cut at the file's own travel height,
+  // which clears the material whether Z zero is its top or the table.
+  // Returns the suggested lift, or null when there is nothing to go by.
+  function describeGhostZ(bounds) {
+    var units = ghostUnits();
+    var $info = $('#ghost-z-info');
+    var z = bounds && bounds.z;
+    if (!bounds && pendingJob && pendingJob.state === 'pending' && !pendingJob.bounds_failed) {
+      // Queued a moment ago: the server is still scanning the file.
+      $info.html('<i class="fa fa-spinner fa-spin"></i> ').append(
+        document.createTextNode(window.t('job_manager.ghost_modal.z_info_calculating')));
+      return null;
+    }
+    if (!z || typeof z.cut !== 'number') {
+      $info.text(window.t('job_manager.ghost_modal.z_info_unknown'));
+      return null;
+    }
+    var text = window.t('job_manager.ghost_modal.z_info_lowest', { cut: fmtZ(z.cut), units: units });
+    if (typeof z.travel !== 'number' || z.travel <= z.cut) {
+      $info.text(text + ' ' + window.t('job_manager.ghost_modal.z_info_no_travel'));
+      return null;
+    }
+    // Round up so the suggestion never falls short of the travel height.
+    var step = units === 'mm' ? 0.1 : 0.01;
+    var lift = Math.ceil((z.travel - z.cut) / step - 1e-9) * step;
+    lift = Math.round(lift * 1000) / 1000;
+    $info.text(text + ' ' + window.t('job_manager.ghost_modal.z_info_suggest',
+      { travel: fmtZ(z.travel), lift: fmtZ(lift), units: units }));
+    return lift;
+  }
+
+  // Warn when the lifted run would reach past the top of Z travel (machine
+  // Z 0). Same rule as the soft-limit badge: skipped until Z has been zeroed.
+  function checkGhostCeiling() {
+    var $warn = $('#ghost-z-warning');
+    var lift = parseFloat($('#ghost-zoffset').val());
+    var top = pendingBounds && pendingBounds.max && pendingBounds.max.z;
+    var g55z = configData && configData.driver && configData.driver.g55z;
+    if (!isFinite(lift) || typeof top !== 'number' || typeof g55z !== 'number' || g55z === 0) {
+      return $warn.hide();
+    }
+    var over = top + lift + g55z;
+    if (over > 0.0005) {
+      $warn.text(window.t('job_manager.ghost_modal.z_warn_ceiling', { over: fmtZ(over), units: ghostUnits() })).show();
+    } else {
+      $warn.hide();
+    }
+  }
 
   function syncGhostModeOpts() {
     var mode = $('input[name="ghost-mode"]:checked').val();
@@ -1171,14 +1262,24 @@ function bindGhostRun() {
     e.stopPropagation();
     pendingJobId = $(this).data('id') || $(this).closest('.job_item').attr('id');
     if (!pendingJobId) return;
+    pendingBounds = $(this).data('bounds') || null;
+    pendingJob = queueJobsById[pendingJobId] || null;
+    liftEdited = false;
     $('#ghost-mode-lift').prop('checked', true);
-    $('#ghost-zoffset').val('0.5');
+    var units = ghostUnits();
+    $('#ghost-zoffset-units').text(units);
+    $('#ghost-zoffset').attr('step', units === 'mm' ? 1 : 0.05);
+    // The Z summary is a convenience; nothing in it may stop the dialog
+    // from opening.
+    try { fillGhostLift(); } catch (err) { console.error('ghost dialog Z summary failed', err); }
     syncGhostModeOpts();
     $('#ghost-modal').foundation('reveal', 'open');
     setTimeout(function() { $('#ghost-zoffset').focus().select(); }, 100);
   });
 
   $('input[name="ghost-mode"]').on('change', syncGhostModeOpts);
+  $('#ghost-zoffset').on('input change', checkGhostCeiling);
+  $('#ghost-zoffset').on('input', function() { liftEdited = true; });
 
   $('#ghost-go').on('click', function() {
     var mode = $('input[name="ghost-mode"]:checked').val() || 'lift';
@@ -1442,6 +1543,15 @@ var notifyChange = function(err,id){
 var configData = null;
 $(document).ready(function() {
     $(document).foundation();
+
+    // Operator accounts get the full Job Manager and the Previewer, but not
+    // the Editor (the shell sends them back to the Console if they try).
+    // Take the "Edit" entries off the screen; see css/style.css.
+    fabmo.getCurrentUser(function (err, user) {
+        if (!err && user && user.role === "operator") {
+            $("body").addClass("operator-mode");
+        }
+    });
 
     fabmo.on('job_end',function (cmd) {
         updateQueue();

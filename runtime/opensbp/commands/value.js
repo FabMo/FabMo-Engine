@@ -54,109 +54,6 @@ exports.VC = function (args, callback) {
     });
 };
 
-exports.VD = function (args, callback) {
-    // For all axes - the values are:
-    //    0=Disable; 1=Standard Mode; 2=Inhibited; 3=Radius Mode
-    // XYZ Unit type
-    if (args[2] !== undefined) {
-        log.debug("VD:Current X = " + this.cmd_posx);
-        log.debug("VD:Current Y = " + this.cmd_posy);
-        log.debug("VD:Current Z = " + this.cmd_posz);
-
-        var setting = require("./setting");
-        // VD uses 0=inches, 1=mm — SU accepts "0" and "1" for the same mapping
-        setting.SU.call(this, [String(args[2])], function (err) {
-            if (err) {
-                log.error("VD: Error changing units: " + err);
-                return callback(err);
-            }
-            log.debug("VD:Converted X = " + this.cmd_posx);
-            log.debug("VD:Converted Y = " + this.cmd_posy);
-            log.debug("VD:Converted Z = " + this.cmd_posz);
-            callback();
-        }.bind(this));
-    } else {
-        callback();
-    }
-};
-
-exports.VI = async function (args, callback) {
-    var g2_VI = {};
-
-    // Driver 1 Channel
-    if (args[0] !== undefined) {
-        var res1 = "xyzabcXYZABC".indexOf(String(args[0]));
-        if (res1 >= 0 && res1 <= 5) {
-            g2_VI["1ma"] = res1;
-        } else if (res1 >= 6 && res1 <= 11) {
-            g2_VI["1ma"] = res1 - 6;
-        } else {
-            throw new Error("VI-CH1: parameter " + args[0] + " out of range!");
-        }
-    }
-    // Driver 2 Channel
-    if (args[1] !== undefined) {
-        var res2 = "xyzabcXYZABC".indexOf(String(args[1]));
-        if (res2 >= 0 && res2 <= 5) {
-            g2_VI["2ma"] = res2;
-        } else if (res2 >= 6 && res2 <= 11) {
-            g2_VI["2ma"] = res2 - 6;
-        } else {
-            throw new Error("VI-CH1: parameter " + args[1] + " out of range!");
-        }
-    }
-    // Driver 3 Channel
-    if (args[2] !== undefined) {
-        var res3 = "xyzabcXYZABC".indexOf(String(args[2]));
-        if (res3 >= 0 && res3 <= 5) {
-            g2_VI["3ma"] = res3;
-        } else if (res3 >= 6 && res3 <= 11) {
-            g2_VI["3ma"] = res3 - 6;
-        } else {
-            throw new Error("VI-CH1: parameter " + args[2] + " out of range!");
-        }
-    }
-    // Driver 4 Channel
-    if (args[3] !== undefined) {
-        var res4 = "xyzabcXYZABC".indexOf(String(args[3]));
-        if (res4 >= 0 && res4 <= 5) {
-            g2_VI["4ma"] = res4;
-        } else if (res4 >= 6 && res4 <= 11) {
-            g2_VI["4ma"] = res4 - 6;
-        } else {
-            throw new Error("VI-CH1: parameter " + args[3] + " out of range!");
-        }
-    }
-    // Driver 5 Channel
-    if (args[4] !== undefined) {
-        var res5 = "xyzabcXYZABC".indexOf(String(args[4]));
-        if (res5 >= 0 && res5 <= 5) {
-            g2_VI["5ma"] = res5;
-        } else if (res5 >= 6 && res5 <= 11) {
-            g2_VI["5ma"] = res5 - 6;
-        } else {
-            throw new Error("VI-CH1: parameter " + args[4] + " out of range!");
-        }
-    }
-    // Driver 6 Channel
-    if (args[5] !== undefined) {
-        var res6 = "xyzabcXYZABC".indexOf(String(args[5]));
-        if (res6 >= 0 && res6 <= 5) {
-            g2_VI["6ma"] = res6;
-        } else if (res6 >= 6 && res6 <= 11) {
-            g2_VI["6ma"] = res6 - 6;
-        } else {
-            throw new Error("VI-CH1: parameter " + args[5] + " out of range!");
-        }
-    }
-    try {
-        await config.driver.setManyWrapper(g2_VI);
-        callback();
-    } catch (error) {
-        callback(error);
-    }
-};
-
 exports.VL = async function (args, callback) {
     var g2_VL = {};
 
@@ -235,103 +132,120 @@ exports.VN = function (args, callback) {
 };
 
 exports.VR = function (args, callback) {
-    // Headless simulation (gcode preview, bounds check) has no machine:
-    // track the values but skip the live driver writes.
+    // Parameters, and where each value lives (sysvar number in parentheses):
+    //   1-6   max jerk X(Y), Y, Z, A, B, C   (141-146)  runtime fields -> G2 now; SV saves to opensbp config
+    //   7-8   keypad (manual) jerk XY, Z     (148-149)  machine config "manual" (read on entering the keypad)
+    //   9-10  junction time, chordal tol.    (151-152)  runtime fields -> G2 now; SV saves to driver config
+    // A parameter left out is left alone.
+    //
+    // Like the speeds (MS/VS), the jerk, jt and ct values are changed for the file only: when the
+    // file ends machine.restoreDriverState puts the stored values back in G2, unless SV has stored
+    // the new ones. (The Console adds SV to a VR entered at the command line.)
+    // The keypad jerks are not used while a file runs, so they are stored right away.
+    //
+    // Headless simulation (gcode preview, bounds check) has no machine: nothing is sent or stored.
     var driver = this.machine && this.machine.driver;
-    // XY Move Ramp Speed
+
+    // X(Y) Jerk Limit
+    // For present purposes the X value is the XY value: an X assignment sets Y as well.
     if (args[0] !== undefined) {
         this.maxjerk_xy = args[0];
+        this.maxjerk_y = args[0];
         if (driver) {
             driver.command({ xjm: this.maxjerk_xy });
             driver.command({ yjm: this.maxjerk_xy });
         }
     }
-    // Z Move Ramp Speed = args[0];
+    // Y Jerk Limit -- kept as a separate parameter for potential future use; not sent to G2
     if (args[1] !== undefined) {
-        this.maxjerk_z = args[1];
+        this.maxjerk_y = args[1];
+    }
+    // Z Jerk Limit
+    if (args[2] !== undefined) {
+        this.maxjerk_z = args[2];
         if (driver) driver.command({ zjm: this.maxjerk_z });
     }
-    // A Move Ramp Speed
-    if (args[2] !== undefined) {
-        this.maxjerk_a = args[2];
+    // A Jerk Limit
+    if (args[3] !== undefined) {
+        this.maxjerk_a = args[3];
         if (driver) driver.command({ ajm: this.maxjerk_a });
     }
-    // B Move Ramp Speed
-    if (args[3] !== undefined) {
-        this.maxjerk_b = args[3];
+    // B Jerk Limit
+    if (args[4] !== undefined) {
+        this.maxjerk_b = args[4];
         if (driver) driver.command({ bjm: this.maxjerk_b });
     }
-    // C Move Ramp Speed
-    if (args[4] !== undefined) {
-        this.maxjerk_c = args[4];
+    // C Jerk Limit
+    if (args[5] !== undefined) {
+        this.maxjerk_c = args[5];
         if (driver) driver.command({ cjm: this.maxjerk_c });
     }
+
     // [JT] Junction Integration Time
-    if (args[5] !== undefined) {
-        this.jt = args[5];
+    if (args[8] !== undefined) {
+        this.jt = args[8];
         if (driver) driver.command({ jt: this.jt });
     }
     // [CT] Chordal Tolerance
-    if (args[6] !== undefined) {
-        this.chordalTol = args[6];
+    if (args[9] !== undefined) {
+        this.chordalTol = args[9];
         if (driver) driver.command({ ct: this.chordalTol });
     }
-    callback();
-};
 
-exports.VS = function (args) {
-    //Set XY move speed
-    if (args[0] !== undefined) {
-        this.movespeed_xy = args[0];
-    }
-    //Set Z move speed
-    if (args[1] !== undefined) {
-        this.movespeed_z = args[1];
-    }
-    //Set A move speed
-    if (args[2] !== undefined) {
-        this.movespeed_a = args[2];
-    }
-    //Set B move speed
-    if (args[3] !== undefined) {
-        this.movespeed_b = args[3];
-    }
-    //Set C move speed
-    if (args[4] !== undefined) {
-        this.movespeed_c = args[4];
-    }
-    //Set XY jog speed
-    if (args[5] !== undefined) {
-        this.jogspeed_xy = args[5];
-    }
-    //Set Z jog speed
+    // XY and Z Jerk Limits for the Manual Keypad
+    // These are machine config values, not G2 settings: the manual runtime sends them to G2
+    // each time the keypad is entered.
+    var manual = {};
     if (args[6] !== undefined) {
-        this.jogspeed_z = args[6];
+        manual.xy_jerk = args[6];
     }
-    //Set A jog speed
     if (args[7] !== undefined) {
-        this.jogspeed_a = args[7];
+        manual.z_jerk = args[7];
     }
-    //Set B jog speed
-    if (args[8] !== undefined) {
-        this.jogspeed_b = args[8];
+    if (!this.machine || Object.keys(manual).length === 0) {
+        return callback();
     }
-    //Set C jog speed
-    if (args[9] !== undefined) {k
-        this.jogspeed_c = args[9];
-    }
-
-    this.vs_change = 1;
-};
-
-exports.VU = async function (args, callback) {
-    var g2_VU = {};
-    g2_VU[args[0]] = args[1];
-    try {
-        await config.driver.setManyWrapper(g2_VU);
+    config.machine.update({ manual: manual }, function (err) {
+        if (err) {
+            log.error("VR: could not store keypad jerk: " + err);
+        }
         callback();
-    } catch (error) {
-        callback(error);
-    }
+    });
 };
 
+exports.VS = function (args, callback) {
+    // VS is the full form of MS and JS, with the Y place holders that those two leave out:
+    //   1-6    move speed XY, Y, Z, A, B, C   (system variables 121-126)
+    //   7-12   jog speed  XY, Y, Z, A, B, C   (127-132)
+    // The work is done by MS and JS, so the three commands cannot drift apart. As with the jerk
+    // values (VR), an XY value sets Y as well; a Y value alone is kept but has no effect on motion.
+    // Speeds are changed for the file only unless stored with SV.
+    var move = require("./move");
+    var jog = require("./jog");
+
+    move.MS.call(
+        this,
+        [args[0], args[2], args[3], args[4], args[5]],
+        function () {
+            if (args[0] !== undefined) {
+                this.movespeed_y = args[0];
+            }
+            if (args[1] !== undefined) {
+                this.movespeed_y = args[1];
+            }
+            jog.JS.call(
+                this,
+                [args[6], args[8], args[9], args[10], args[11]],
+                function () {
+                    if (args[6] !== undefined) {
+                        this.jogspeed_y = args[6];
+                    }
+                    if (args[7] !== undefined) {
+                        this.jogspeed_y = args[7];
+                    }
+                    callback();
+                }.bind(this)
+            );
+        }.bind(this)
+    );
+};

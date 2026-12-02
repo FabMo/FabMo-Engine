@@ -159,7 +159,7 @@ applyTheme(currentTheme());
 var LAYOUT_KEY = "sb4-layout";
 
 var CARDS = [
-    { id: "jobs", label: "Jobs" },
+    { id: "jobs", label: "Job Queue (ordered)" },
     { id: "usb", label: "USB Drive", note: "shown when a drive is plugged in" },
     { id: "machine", label: "My Workflow" },
     { id: "current", label: "Current Tool" },
@@ -1927,6 +1927,13 @@ function atcType() {
     return Number(atcVar("TYPE", 0));
 }
 
+// An ATC machine switched to manual tool change ($ATC.Manual = 1). The
+// hardware type ($ATC.Type) is left alone: macros also use it to tell
+// machines apart (homing, calibration), so it is not the switch.
+function atcManual() {
+    return Number(atcVar("MANUAL", 0)) === 1;
+}
+
 function showToolRow() {
     return !!TOOL_ROW_TYPES[atcType()];
 }
@@ -1940,7 +1947,9 @@ function isIdle() {
 
 function renderHeader() {
     var type = atcType();
-    $("#atc-type-badge").text(ATC_TYPE_LABELS[type] || window.t("tool_status.header.atc_type", { type: type }));
+    var typeLabel = ATC_TYPE_LABELS[type] || window.t("tool_status.header.atc_type", { type: type });
+    if (type && atcManual()) typeLabel += " · " + window.t("tool_status.tools.mode_manual");
+    $("#atc-type-badge").text(typeLabel);
     var st = state.machineState || "—";
     $("#machine-state")
         .text(tOr("tool_status.states." + st, st))
@@ -2057,7 +2066,12 @@ function renderToolRow() {
     var clips = Number(atcVar("NUMCLIPS", 0));
     var current = Number(atcVar("TOOLIN", 0));
     var idle = isIdle();
+    var manual = atcManual();
     var table = toolTable();
+    $("#tc-mode .ts-tc-mode-btn").each(function () {
+        var isManualBtn = $(this).attr("data-manual") === "1";
+        $(this).toggleClass("active", isManualBtn === manual).prop("disabled", !idle);
+    });
     var $rack = $("#rack").empty();
     for (var n = 1; n <= clips; n++) {
         var h = (table[n] || {}).H;
@@ -2079,15 +2093,21 @@ function renderToolRow() {
         var tip = [name, h ? window.t("tool_status.tools.len") + " " + fmt(Number(h)) : "", clipLoc].filter(Boolean).join(" · ");
         if (tip) $clip.attr("title", tip);
         if (n === current) $clip.addClass("current");
-        else if (!idle) $clip.addClass("disabled");
+        if (manual || (n !== current && !idle)) $clip.addClass("disabled");
         $rack.append($clip);
     }
-    $("#rack-note").text(idle ? window.t("tool_status.tools.rack_idle_note") : window.t("tool_status.tools.rack_busy_note"));
-    $(".ts-btn-grid-tools .ts-cmd").prop("disabled", !idle);
+    $("#rack-note").text(
+        manual
+            ? window.t("tool_status.tools.rack_manual_note")
+            : idle
+              ? window.t("tool_status.tools.rack_idle_note")
+              : window.t("tool_status.tools.rack_busy_note")
+    );
+    renderToolCommands();
 }
 
 // ---------------------------------------------------------------------------
-// Custom macro buttons ($TS_MACRO_BUTTONS — stored as a JSON string so saves
+// Custom workflow buttons - macros and notes ($TS_MACRO_BUTTONS — stored as a JSON string so saves
 // replace the whole list atomically; util.extend's index-wise array merge
 // would otherwise leave stale entries behind on deletion)
 
@@ -2112,22 +2132,121 @@ function saveCustomButtons(list, callback) {
     );
 }
 
+// Besides macro buttons the list can hold notes: { type: "note", label,
+// done }. A note is a step the user ticks off by hand - clicking it only
+// toggles its completed check box; it never sends anything to the machine,
+// so it is not a .machine-cmd and stays clickable while the tool is busy.
+function isNoteButton(b) {
+    return !!b && b.type === "note";
+}
+
+function noteDefaultLabel() {
+    return tOr("sb4.workflow.note_default", "Note: ...");
+}
+
+// The four built-in buttons live in the markup. They take a place in the
+// stored list only once the user has moved something (press and hold, see
+// the reorder handlers below) - as { type: "builtin", cmd }. Any built-in
+// the list does not mention stays at the top in its markup order, so a list
+// saved before reordering existed (or rewritten by the Tool Status app,
+// which only knows macros) still shows every button.
+var WORKFLOW_BUILTINS = ["C3", "C2", "JH", "C79"];
+
+function isBuiltinButton(b) {
+    return !!b && b.type === "builtin" && WORKFLOW_BUILTINS.indexOf(b.cmd) !== -1;
+}
+
+// Set from pointer-down to pointer-up on a workflow button. While it is set
+// renderCustomButtons() leaves the grid alone: it runs on every status
+// report and rebuilds the user's buttons, which would pull the button out
+// from under a press-and-hold or a drag in progress.
+var workflowPress = null;
+
 function renderCustomButtons() {
+    if (workflowPress) return;
     var $grid = $("#machine-btn-grid");
     $grid.find(".ts-dyn").remove();
-    customButtons().forEach(function (b) {
+    var list = customButtons();
+
+    // Built-ins first: unlisted ones in markup order, then listed ones in
+    // list order. Only touch the DOM when that differs from what is there,
+    // so an ordinary status report never moves them.
+    var listed = [];
+    list.forEach(function (b) {
+        if (isBuiltinButton(b) && listed.indexOf(b.cmd) === -1) listed.push(b.cmd);
+    });
+    var unlisted = WORKFLOW_BUILTINS.filter(function (cmd) {
+        return listed.indexOf(cmd) === -1;
+    });
+    var want = unlisted.concat(listed);
+    var have = $grid
+        .children(".ts-cmd")
+        .map(function () {
+            return this.getAttribute("data-cmd");
+        })
+        .get();
+    if (have.join() !== want.join()) {
+        want.forEach(function (cmd) {
+            $grid.append($grid.children('.ts-cmd[data-cmd="' + cmd + '"]'));
+        });
+    }
+
+    // Then the user's buttons, each placed after whatever precedes it in
+    // the list (ahead of everything listed if nothing does).
+    var $prev = unlisted.length ? $grid.children('.ts-cmd[data-cmd="' + unlisted[unlisted.length - 1] + '"]') : null;
+    var seen = [];
+    var place = function ($el) {
+        if ($prev && $prev.length) $prev.after($el);
+        else $grid.prepend($el);
+        $prev = $el;
+    };
+    list.forEach(function (b, i) {
+        if (isBuiltinButton(b)) {
+            if (seen.indexOf(b.cmd) !== -1) return;
+            seen.push(b.cmd);
+            $prev = $grid.children('.ts-cmd[data-cmd="' + b.cmd + '"]').not(".ts-dyn");
+            return;
+        }
+        if (isNoteButton(b)) {
+            var $note = $(
+                '<button class="ts-cmd ts-dyn ts-note-btn">' +
+                    '<span class="ts-note-check"><i class="fa fa-check"></i></span>' +
+                    '<span class="ts-note-text"></span>' +
+                    "</button>"
+            )
+                .attr("data-idx", i)
+                .attr("aria-pressed", b.done ? "true" : "false")
+                .attr("title", tOr("sb4.workflow.note_title", "Note - click to mark completed or not completed"))
+                .toggleClass("ts-note-done", !!b.done);
+            $note.find(".ts-note-text").text(b.label || noteDefaultLabel());
+            place($note);
+            return;
+        }
         var macro = Number(b.macro);
         if (!(macro >= 1)) return;
         var $btn = $('<button class="ts-cmd machine-cmd ts-dyn"></button>')
+            .attr("data-idx", i)
             .attr("data-cmd", "C" + macro)
             .attr("title", window.t("tool_status.machine.run_macro_title", { n: macro }))
             .text(b.label || window.t("tool_status.machine.macro_n", { n: macro }));
-        $grid.append($btn);
+        place($btn);
     });
 }
 
 function renderCommands() {
     $(".machine-cmd").prop("disabled", !isIdle());
+    renderToolCommands();
+}
+
+// Tools card buttons. All of them drive the tool changer, so they are off
+// in manual tool-change mode. "Empty Spindle" puts the current tool away
+// and leaves the spindle empty (a change to tool 0): nothing to do when
+// the spindle is already empty.
+function renderToolCommands() {
+    var usable = isIdle() && !atcManual();
+    $(".ts-btn-grid-tools .ts-cmd").prop("disabled", !usable);
+    var loaded = Number(atcVar("TOOLIN", 0)) >= 1;
+    $("#btn-empty-spindle").prop("disabled", !usable || !loaded);
 }
 
 // ---------------------------------------------------------------------------
@@ -2145,6 +2264,28 @@ function jobMeta(job) {
 
 var dragging = false;
 
+// Queue-row controls: the same set, icons and tooltips as the Job Manager's
+// next-job icon row (preview, repeat, ghost run, edit, download, delete).
+// The image icons are the Job Manager's own files (copied to assets/job_*)
+// drawn as CSS masks so they take the row's text colour in every theme.
+function jobIconBtn(cls, icon, titleKey) {
+    return '<button class="ts-iconbtn ' + cls + '" title="' + window.t(titleKey) + '">' +
+        '<span class="ts-job-icon ts-job-icon-' + icon + '"></span></button>';
+}
+
+function jobRepeatBtn(job) {
+    var on = !!job.repeat;
+    var count = job.repeatCount === 0 || job.repeatCount ? parseInt(job.repeatCount, 10) : null;
+    var showCount = on && count !== null && isFinite(count);
+    return '<button class="ts-iconbtn ts-job-repeat' + (on ? " on" : "") + '" title="' +
+        window.t("job_manager.actions.repeat_job") + '"><i class="fa fa-repeat"></i>' +
+        '<span class="ts-repeat-badge' + (showCount ? " visible" : "") + '">' + (showCount ? count : "") + "</span></button>";
+}
+
+// Set where the ghost dialog is wired up; lets a redraw of the job list
+// update the dialog while it is open.
+var refreshGhostDialog = null;
+
 function renderJobs() {
     if (dragging) return; // don't rebuild the list out from under a drag
     var $q = $("#job-queue").empty();
@@ -2155,9 +2296,11 @@ function renderJobs() {
                     '<div class="ts-job-name"></div>' +
                     '<div class="ts-job-meta"><span class="ok">running&hellip;</span></div>' +
                 "</div>" +
+                '<div class="ts-job-actions">' + jobRepeatBtn(job) + "</div>" +
                 "</div>"
         );
         $row.find(".ts-job-name").text(job.name || "job " + job._id);
+        $row.find(".ts-iconbtn").data("id", job._id).data("job", job);
         $q.append($row);
     });
     if (!state.queue.length && !(state.running || []).length) {
@@ -2171,18 +2314,31 @@ function renderJobs() {
                         '<div class="ts-job-name"></div>' +
                         '<div class="ts-job-meta">' + jobMeta(job) + "</div>" +
                     "</div>" +
-                    '<button class="ts-iconbtn ts-job-preview" title="' + window.t("tool_status.jobs.preview_title") + '"><i class="fa fa-eye"></i></button>' +
-                    '<button class="ts-iconbtn ts-job-edit" title="' + window.t("tool_status.jobs.edit_title") + '"><i class="fa fa-code"></i></button>' +
-                    '<button class="ts-iconbtn ts-job-delete" title="' + window.t("tool_status.jobs.delete_title") + '"><i class="fa fa-trash"></i></button>' +
+                    '<div class="ts-job-actions">' +
+                        jobIconBtn("ts-job-preview", "preview", "job_manager.actions.preview_job") +
+                        jobRepeatBtn(job) +
+                        // Ghost run needs the OpenSBP runtime, as in the Job Manager
+                        (/\.sbp$/i.test(job.name || "") ? jobIconBtn("ts-job-ghost", "ghost", "job_manager.actions.ghost_run") : "") +
+                        jobIconBtn("ts-job-edit", "edit", "job_manager.actions.edit_job") +
+                        jobIconBtn("ts-job-download", "download", "job_manager.actions.download_job") +
+                        jobIconBtn("ts-job-delete", "delete", "job_manager.actions.cancel_job") +
+                    "</div>" +
                     "</div>"
             );
             $row.attr("data-id", job._id);
             $row.find(".ts-job-name").text(job.name || "job " + job._id);
-            $row.find(".ts-iconbtn").data("id", job._id);
+            $row.find(".ts-iconbtn").data("id", job._id).data("job", job);
+            // The ghost button always opens its dialog. It used to be
+            // disabled whenever this row was drawn while the machine was not
+            // idle, and stayed dead until the next redraw; the engine refuses
+            // a ghost run that cannot start and says why.
             $q.append($row);
         });
     }
     $("#btn-run-next").prop("disabled", !state.queue.length || !isIdle());
+    // The file's Z range is worked out in the background after a job is
+    // queued; if the ghost dialog is open, fill it in as it arrives.
+    if (typeof refreshGhostDialog === "function") refreshGhostDialog();
 
     var $h = $("#job-history").empty();
     if (!state.history.length) {
@@ -2307,6 +2463,19 @@ function runCommand(cmd) {
 }
 
 $(document).ready(function () {
+    // Operator accounts: hide every settings entry point (the gear buttons,
+    // layout editing, custom-macro add). The server refuses the config
+    // writes behind these regardless — this keeps the temptation off the
+    // screen. The dashboard shell separately pins operators to this app.
+    fabmo.getCurrentUser(function (err, user) {
+        if (!err && user && user.role === "operator") {
+            $(
+                "#btn-app-settings, #btn-machine-settings, #btn-shortcut-settings," +
+                    " #btn-tool-settings, #btn-edit-layout, #btn-add-macro"
+            ).hide();
+            $("body").addClass("operator-mode");
+        }
+    });
     refreshConfig();
     refreshJobs();
     refreshApps();
@@ -2342,6 +2511,171 @@ $(document).ready(function () {
         if (!isIdle()) return;
         var cmd = $(this).attr("data-cmd");
         runCommand(cmd === "C2" ? homeZCommand() : cmd);
+    });
+
+    // ---- Reorder: press and hold a workflow button, then drag it up/down ----
+    //
+    // Order of events, and what each guards against:
+    //  1. pointerdown on a button: workflowPress is set (re-rendering stops)
+    //     and a hold timer starts.
+    //  2a. released, or moved more than a few px, before the timer: the press
+    //      is dropped and it is an ordinary click / scroll. Nothing changes.
+    //  2b. timer fires first: the button is "lifted". From here the release
+    //      must NOT act as a click - a click on these buttons runs a macro -
+    //      so the click that follows the release is swallowed (step 4).
+    //  3. pointermove while lifted: the button is moved in the DOM as the
+    //     pointer crosses its neighbours' midpoints.
+    //  4. pointerup: the click blocker is armed first, then the new order is
+    //     read from the DOM, written to state.vars and saved. The browser
+    //     fires the click after pointerup, so the blocker is always in place
+    //     before it. A cancelled pointer (scroll takeover, lost touch)
+    //     repaints from state.vars, which puts everything back.
+    var WORKFLOW_HOLD_MS = 450;
+    var WORKFLOW_SLOP_PX = 8;
+    var workflowClickBlockUntil = 0;
+    var workflowGrid = document.getElementById("machine-btn-grid");
+
+    function workflowEndPress() {
+        var p = workflowPress;
+        if (!p) return null;
+        clearTimeout(p.timer);
+        $(p.el).removeClass("ts-wf-lifted");
+        $(workflowGrid).removeClass("ts-wf-sorting");
+        workflowPress = null;
+        return p;
+    }
+
+    function workflowListFromDOM() {
+        var old = customButtons();
+        var list = [];
+        $(workflowGrid)
+            .children(".ts-cmd")
+            .each(function () {
+                if ($(this).hasClass("ts-dyn")) {
+                    var b = old[Number(this.getAttribute("data-idx"))];
+                    if (b) list.push(b);
+                } else {
+                    list.push({ type: "builtin", cmd: this.getAttribute("data-cmd") });
+                }
+            });
+        return list;
+    }
+
+    $(workflowGrid).on("pointerdown", ".ts-cmd", function (e) {
+        var ev = e.originalEvent || e;
+        // A press still on record here lost its pointerup (released outside
+        // the frame, say) - drop it rather than leave rendering held.
+        if (workflowPress) workflowEndPress();
+        if (this.disabled) return;
+        if (ev.pointerType === "mouse" && ev.button !== 0) return;
+        if ($(e.target).closest(".sb4-homed-ind").length) return; // the badge has its own click
+        var p = { el: this, id: ev.pointerId, x: ev.clientX, y: ev.clientY, lifted: false };
+        p.timer = setTimeout(function () {
+            if (workflowPress !== p) return;
+            p.lifted = true;
+            p.before = workflowListFromDOM();
+            $(p.el).addClass("ts-wf-lifted");
+            $(workflowGrid).addClass("ts-wf-sorting");
+        }, WORKFLOW_HOLD_MS);
+        workflowPress = p;
+    });
+
+    document.addEventListener("pointermove", function (ev) {
+        var p = workflowPress;
+        if (!p || ev.pointerId !== p.id) return;
+        if (!p.lifted) {
+            if (Math.abs(ev.clientX - p.x) > WORKFLOW_SLOP_PX || Math.abs(ev.clientY - p.y) > WORKFLOW_SLOP_PX) {
+                workflowEndPress();
+            }
+            return;
+        }
+        var kids = $(workflowGrid).children(".ts-cmd").get();
+        for (var i = 0; i < kids.length; i++) {
+            var k = kids[i];
+            if (k === p.el) continue;
+            var r = k.getBoundingClientRect();
+            var mid = r.top + r.height / 2;
+            var kIsAfter = !!(p.el.compareDocumentPosition(k) & Node.DOCUMENT_POSITION_FOLLOWING);
+            if (kIsAfter && ev.clientY > mid) {
+                workflowGrid.insertBefore(p.el, k.nextSibling);
+            } else if (!kIsAfter && ev.clientY < mid) {
+                workflowGrid.insertBefore(p.el, k);
+                break;
+            }
+        }
+    });
+
+    function workflowRelease(ev, cancelled) {
+        var p = workflowPress;
+        if (!p || ev.pointerId !== p.id) return;
+        workflowEndPress();
+        if (!p.lifted) return;
+        workflowClickBlockUntil = Date.now() + 600;
+        if (cancelled) return renderCustomButtons();
+        var list = workflowListFromDOM();
+        var json = JSON.stringify(list);
+        // Compare against the order on screen before the drag, not the raw
+        // stored string: a lift-and-put-back must not save anything.
+        var changed = json !== JSON.stringify(p.before);
+        if (!changed) return renderCustomButtons();
+        state.vars = state.vars || {};
+        state.vars.TS_MACRO_BUTTONS = json;
+        renderCustomButtons();
+        saveCustomButtons(list);
+    }
+    document.addEventListener("pointerup", function (ev) {
+        workflowRelease(ev, false);
+    });
+    document.addEventListener("pointercancel", function (ev) {
+        workflowRelease(ev, true);
+    });
+    window.addEventListener("blur", function () {
+        if (workflowEndPress()) renderCustomButtons();
+    });
+
+    // Swallow the click that ends a lift (capture phase, so it never reaches
+    // the button handlers below or the homed badges).
+    workflowGrid.addEventListener(
+        "click",
+        function (ev) {
+            if (Date.now() < workflowClickBlockUntil) {
+                ev.stopPropagation();
+                ev.preventDefault();
+            }
+        },
+        true
+    );
+
+    // Touch: once a button is lifted the drag must not scroll the page, and
+    // the long press must not open the browser's context menu. (Pointer
+    // events cannot stop a scroll after the touch has started; a
+    // non-passive touchmove can.)
+    workflowGrid.addEventListener(
+        "touchmove",
+        function (ev) {
+            if (workflowPress && workflowPress.lifted && ev.cancelable) ev.preventDefault();
+        },
+        { passive: false }
+    );
+    workflowGrid.addEventListener("contextmenu", function (ev) {
+        if (workflowPress) ev.preventDefault();
+    });
+
+    // Note buttons: toggle the completed check box. The list is re-rendered
+    // from state.vars on every status report, and state.vars is only
+    // refreshed once the save has come back - so write the new list into
+    // state.vars first. Otherwise the next status report would paint the
+    // old state back, and a second click before the save returned would
+    // start from the stale list and repeat the first click.
+    $("#machine-btn-grid").on("click", ".ts-note-btn", function () {
+        var idx = Number($(this).attr("data-idx"));
+        var list = customButtons();
+        if (!isNoteButton(list[idx])) return;
+        list[idx].done = !list[idx].done;
+        state.vars = state.vars || {};
+        state.vars.TS_MACRO_BUTTONS = JSON.stringify(list);
+        renderCustomButtons();
+        saveCustomButtons(list);
     });
 
     // ---- App shortcuts: launch tiles + picker modal ----
@@ -2409,12 +2743,29 @@ $(document).ready(function () {
         closeShortcutPicker();
     });
 
-    // ---- Add-macro-button modal ----
+    // ---- Add-button modal (a macro, or a note at the end of the list) ----
 
     var pickedMacro = null;
+    var pickedNote = false;
+
+    function appendNotePick($list) {
+        var $row = $(
+            '<div class="ts-pick-entry ts-pick-entry-note">' +
+                '<div class="ts-pick-name"></div>' +
+                '<div class="ts-pick-desc"></div>' +
+                "</div>"
+        );
+        $row.find(".ts-pick-name").text(noteDefaultLabel());
+        $row.find(".ts-pick-desc").text(
+            tOr("sb4.workflow.note_desc", "A note or reminder with a completed check box; does not run a macro")
+        );
+        $row.data("note", true);
+        $list.append($row);
+    }
 
     $("#btn-add-macro").on("click", function () {
         pickedMacro = null;
+        pickedNote = false;
         $("#macro-btn-label").val("");
         $("#btn-macro-pick-save").prop("disabled", true);
         var $list = $("#macro-pick-list").html($('<div class="ts-empty">').text(window.t("tool_status.macro_pick.loading")));
@@ -2422,6 +2773,7 @@ $(document).ready(function () {
             $list.empty();
             if (err || !macros || !macros.length) {
                 $list.append($('<div class="ts-empty">').text(window.t("tool_status.macro_pick.none")));
+                appendNotePick($list);
                 return;
             }
             macros.forEach(function (m) {
@@ -2436,6 +2788,7 @@ $(document).ready(function () {
                 $row.data("macro", m);
                 $list.append($row);
             });
+            appendNotePick($list);
         });
         $("#macro-pick-modal").css("display", "flex");
     });
@@ -2443,6 +2796,15 @@ $(document).ready(function () {
     $("#macro-pick-list").on("click", ".ts-pick-entry", function () {
         $("#macro-pick-list .ts-pick-entry").removeClass("selected");
         $(this).addClass("selected");
+        if ($(this).data("note")) {
+            // Note: offer the default name selected, ready to type over
+            pickedMacro = null;
+            pickedNote = true;
+            $("#macro-btn-label").val(noteDefaultLabel()).trigger("focus").trigger("select");
+            $("#btn-macro-pick-save").prop("disabled", false);
+            return;
+        }
+        pickedNote = false;
         pickedMacro = $(this).data("macro");
         $("#macro-btn-label").val(pickedMacro.name || window.t("tool_status.machine.macro_n", { n: pickedMacro.index }));
         $("#btn-macro-pick-save").prop("disabled", false);
@@ -2461,8 +2823,18 @@ $(document).ready(function () {
     });
 
     $("#btn-macro-pick-save").on("click", function () {
+        var list;
+        if (pickedNote) {
+            list = customButtons();
+            list.push({
+                type: "note",
+                label: ($("#macro-btn-label").val() || "").trim() || noteDefaultLabel(),
+                done: false,
+            });
+            return saveCustomButtons(list, closeMacroPick);
+        }
         if (!pickedMacro) return;
-        var list = customButtons();
+        list = customButtons();
         list.push({
             macro: pickedMacro.index,
             label: ($("#macro-btn-label").val() || "").trim() || pickedMacro.name || window.t("tool_status.machine.macro_n", { n: pickedMacro.index }),
@@ -2487,18 +2859,25 @@ $(document).ready(function () {
         setNum($("#ms-park-z"), uuGet("SB_PARKUU", "Z"));
         var $custom = $("#ms-custom-list").empty();
         var buttons = customButtons();
-        if (!buttons.length) {
+        var userButtons = buttons.filter(function (b) {
+            return !isBuiltinButton(b);
+        });
+        if (!userButtons.length) {
             $custom.append($('<div class="ts-empty">').text(window.t("tool_status.machine_settings.no_custom")));
         }
-        buttons.forEach(function (b) {
+        buttons.forEach(function (b, i) {
+            if (isBuiltinButton(b)) return; // placed in the order, not editable here
+            var note = isNoteButton(b);
             var $row = $(
                 '<div class="ts-custom-row">' +
-                    '<span class="ts-custom-macro">C' + Number(b.macro) + "</span>" +
+                    '<span class="ts-custom-macro">' + (note ? tOr("sb4.workflow.note_tag", "Note") : "C" + Number(b.macro)) + "</span>" +
                     '<input type="text">' +
                     '<button class="ts-iconbtn ms-custom-remove" title="' + window.t("tool_status.machine_settings.remove_button_title") + '"><i class="fa fa-trash"></i></button>' +
                     "</div>"
             );
-            $row.data("macro", Number(b.macro));
+            $row.data("idx", i);
+            if (note) $row.data("note", true).data("done", !!b.done);
+            else $row.data("macro", Number(b.macro));
             $row.find("input").val(b.label || "");
             $custom.append($row);
         });
@@ -2546,9 +2925,26 @@ $(document).ready(function () {
                 Z: read("#ms-park-z", "SB_PARKUU", "Z"),
             }),
         };
-        var buttons = [];
+        // Walk the stored list so everything keeps its place in the order:
+        // built-ins pass through, the user's buttons take their edited row
+        // (a removed row drops the button).
+        var rows = {};
         $("#ms-custom-list .ts-custom-row").each(function () {
-            var $row = $(this);
+            rows[$(this).data("idx")] = $(this);
+        });
+        var buttons = [];
+        customButtons().forEach(function (b, i) {
+            if (isBuiltinButton(b)) return buttons.push(b);
+            var $row = rows[i];
+            if (!$row) return;
+            if ($row.data("note")) {
+                buttons.push({
+                    type: "note",
+                    label: ($row.find("input").val() || "").trim() || noteDefaultLabel(),
+                    done: !!$row.data("done"),
+                });
+                return;
+            }
             var macro = Number($row.data("macro"));
             if (!(macro >= 1)) return;
             buttons.push({
@@ -2570,7 +2966,7 @@ $(document).ready(function () {
     $("#rack").on("click", ".ts-clip", function () {
         var tool = Number($(this).data("tool"));
         var current = Number(atcVar("TOOLIN", 0));
-        if (tool === current || !isIdle()) return;
+        if (tool === current || !isIdle() || atcManual()) return;
         var name = toolName(tool);
         fabmo.showModal({
             title: window.t("tool_status.tool_change.title"),
@@ -2587,13 +2983,56 @@ $(document).ready(function () {
         });
     });
 
+    // Empty Spindle: a change to tool 0, which the toolchange macros treat
+    // as "put the current tool away and pick nothing up".
+    $("#btn-empty-spindle").on("click", function () {
+        var current = Number(atcVar("TOOLIN", 0));
+        if (!isIdle() || atcManual() || !(current >= 1)) return;
+        var name = toolName(current);
+        fabmo.showModal({
+            title: window.t("tool_status.tool_change.empty_title"),
+            message: window.t("tool_status.tool_change.empty_message", {
+                tool: current,
+                name: name ? " (" + name + ")" : "",
+            }),
+            okText: window.t("tool_status.tool_change.empty_ok"),
+            cancelText: window.t("tool_status.common.cancel"),
+            ok: function () {
+                runCommand("&Tool = 0\nC9");
+            },
+            cancel: function () {},
+        });
+    });
+
+    // Automatic / Manual tool change: sets $ATC.Manual, which the toolchange
+    // dispatcher (macro 9) checks ahead of the ATC type.
+    $("#tc-mode").on("click", ".ts-tc-mode-btn", function () {
+        var toManual = $(this).attr("data-manual") === "1";
+        if (!isIdle() || toManual === atcManual()) return;
+        var current = Number(atcVar("TOOLIN", 0));
+        var key = toManual ? "to_manual" : current >= 1 ? "to_auto_loaded" : "to_auto_empty";
+        fabmo.showModal({
+            title: window.t("tool_status.tc_mode." + (toManual ? "manual_title" : "auto_title")),
+            message: window.t("tool_status.tc_mode." + key, { tool: current }),
+            okText: window.t("tool_status.tc_mode." + (toManual ? "manual_ok" : "auto_ok")),
+            cancelText: window.t("tool_status.common.cancel"),
+            ok: function () {
+                fabmo.setConfig({ opensbp: { variables: { ATC: { MANUAL: toManual ? 1 : 0 } } } }, function (err) {
+                    if (err) return fabmo.notify("error", err.message || err);
+                    refreshConfig();
+                });
+            },
+            cancel: function () {},
+        });
+    });
+
     $("#btn-measure").on("click", function () {
-        if (!isIdle()) return;
+        if (!isIdle() || atcManual()) return;
         runCommand("C72");
     });
 
     $(".ts-btn-grid-tools").on("click", "[data-cmd]", function () {
-        if (!isIdle()) return;
+        if (!isIdle() || atcManual()) return;
         runCommand($(this).attr("data-cmd"));
     });
 
@@ -3730,6 +4169,189 @@ $(document).ready(function () {
 
     $("#job-queue").on("click", ".ts-job-edit", function () {
         fabmo.launchApp("editor", { job: $(this).data("id") });
+    });
+
+    $("#job-queue").on("click", ".ts-job-download", function () {
+        fabmo.navigate("/job/" + $(this).data("id") + "/file");
+    });
+
+    // ---- Repeat (same dialog and API as the Job Manager) ----
+
+    var repeatJobId = null;
+
+    function closeRepeatModal() {
+        $("#job-repeat-modal").hide();
+        repeatJobId = null;
+    }
+
+    function saveRepeat(opts) {
+        var id = repeatJobId;
+        closeRepeatModal();
+        if (id === null) return;
+        fabmo.setJobRepeat(id, opts, function (err) {
+            if (err) fabmo.notify("error", err.message || err);
+            refreshJobs();
+        });
+    }
+
+    $("#job-queue").on("click", ".ts-job-repeat", function () {
+        var job = $(this).data("job") || {};
+        var count = job.repeatCount === 0 || job.repeatCount ? parseInt(job.repeatCount, 10) : null;
+        repeatJobId = $(this).data("id");
+        $("#job-repeat-count").val(count !== null && isFinite(count) ? count : "");
+        $("#btn-job-repeat-off").toggle(!!job.repeat);    // nothing to turn off unless it is on
+        $("#job-repeat-modal").css("display", "flex");
+        setTimeout(function () { $("#job-repeat-count").focus().select(); }, 50);
+    });
+    $("#btn-job-repeat-save").on("click", function () {
+        var n = parseInt($("#job-repeat-count").val(), 10);
+        saveRepeat({ repeat: true, count: isFinite(n) && n >= 1 ? n : null });    // blank = until canceled
+    });
+    $("#btn-job-repeat-off").on("click", function () {
+        saveRepeat({ repeat: false, count: null });
+    });
+    $("#btn-job-repeat-cancel").on("click", closeRepeatModal);
+    $("#job-repeat-count").on("keydown", function (e) {
+        if (e.which === 13) { e.preventDefault(); $("#btn-job-repeat-save").click(); }
+    });
+
+    // ---- Ghost / preview run (same dialog and API as the Job Manager) ----
+
+    var ghostJobId = null;
+    var ghostJob = null;
+    var ghostLiftEdited = false; // the operator typed a lift: leave it alone
+
+    function ghostFmt(v) {
+        return (Math.round(v * 1000) / 1000).toString();
+    }
+
+    // Same rule as the Job Manager's dialog. The engine records two Z values
+    // with a job's bounds: z.cut, the lowest Z any cutting move reaches, and
+    // z.travel, the height the file itself rapids across at. A lift of
+    // (travel - cut) puts the deepest cut at the file's own travel height,
+    // which clears the material whether Z zero is its top or the table.
+    // Returns the suggested lift, or null when there is nothing to go by.
+    function describeGhostZ(job) {
+        var units = state.unit === "mm" ? "mm" : "in";
+        var $info = $("#job-ghost-z-info");
+        var bounds = job && job.bounds;
+        var z = bounds && bounds.z;
+        if (!bounds && job && !job.bounds_failed) {
+            // Queued a moment ago: the engine is still scanning the file.
+            $info.html('<i class="fa fa-spinner fa-spin"></i> ').append(
+                document.createTextNode(window.t("job_manager.ghost_modal.z_info_calculating")));
+            return null;
+        }
+        if (!z || typeof z.cut !== "number") {
+            $info.text(window.t("job_manager.ghost_modal.z_info_unknown"));
+            return null;
+        }
+        var text = window.t("job_manager.ghost_modal.z_info_lowest", { cut: ghostFmt(z.cut), units: units });
+        if (typeof z.travel !== "number" || z.travel <= z.cut) {
+            $info.text(text + " " + window.t("job_manager.ghost_modal.z_info_no_travel"));
+            return null;
+        }
+        // Round up so the suggestion never falls short of the travel height.
+        var step = units === "mm" ? 0.1 : 0.01;
+        var lift = Math.round(Math.ceil((z.travel - z.cut) / step - 1e-9) * step * 1000) / 1000;
+        $info.text(text + " " + window.t("job_manager.ghost_modal.z_info_suggest",
+            { travel: ghostFmt(z.travel), lift: ghostFmt(lift), units: units }));
+        return lift;
+    }
+
+    // Warn when the lifted run would reach past the top of Z travel (machine
+    // Z 0). Skipped until Z has been zeroed, like the soft-limit check.
+    function checkGhostCeiling() {
+        var $warn = $("#job-ghost-z-warning");
+        var lift = parseFloat($("#job-ghost-zoffset").val());
+        var b = ghostJob && ghostJob.bounds;
+        var top = b && b.max && b.max.z;
+        var g55z = state.g55 && state.g55.z;
+        if (!isFinite(lift) || typeof top !== "number" || typeof g55z !== "number" || g55z === 0) {
+            return $warn.hide();
+        }
+        var over = top + lift + g55z;
+        if (over > 0.0005) {
+            $warn.text(window.t("job_manager.ghost_modal.z_warn_ceiling",
+                { over: ghostFmt(over), units: state.unit === "mm" ? "mm" : "in" })).show();
+        } else {
+            $warn.hide();
+        }
+    }
+
+    function fillGhostLift() {
+        var mm = state.unit === "mm";
+        $("#job-ghost-zoffset-units").text(mm ? "mm" : "in");
+        $("#job-ghost-zoffset").attr("step", mm ? 1 : 0.05);
+        var suggested = describeGhostZ(ghostJob);
+        if (!ghostLiftEdited) {
+            $("#job-ghost-zoffset").val(suggested !== null ? suggested : (mm ? 12 : 0.5));
+        }
+        checkGhostCeiling();
+    }
+
+    // Called on every redraw of the job list (see renderJobs).
+    refreshGhostDialog = function () {
+        if (ghostJobId === null || !$("#job-ghost-modal").is(":visible")) return;
+        var fresh = (state.queue || []).filter(function (j) { return String(j._id) === String(ghostJobId); })[0];
+        if (!fresh) return;
+        ghostJob = fresh;
+        fillGhostLift();
+    };
+
+    function syncGhostMode() {
+        var mode = $('input[name="job-ghost-mode"]:checked').val();
+        $("#job-ghost-lift-opts").toggle(mode === "lift");
+        $("#job-ghost-trace-opts").toggle(mode === "trace");
+    }
+
+    function closeGhostModal() {
+        $("#job-ghost-modal").hide();
+        ghostJobId = null;
+        ghostJob = null;
+    }
+
+    $("#job-queue").on("click", ".ts-job-ghost", function () {
+        ghostJobId = $(this).data("id");
+        ghostJob = $(this).data("job") || null;
+        ghostLiftEdited = false;
+        $("#job-ghost-mode-lift").prop("checked", true);
+        // The Z summary is a convenience; nothing in it may stop the dialog
+        // from opening.
+        try { fillGhostLift(); } catch (e) { console.error("ghost dialog Z summary failed", e); }
+        syncGhostMode();
+        $("#job-ghost-modal").css("display", "flex");
+        setTimeout(function () { $("#job-ghost-zoffset").focus().select(); }, 50);
+    });
+    $('input[name="job-ghost-mode"]').on("change", syncGhostMode);
+    $("#job-ghost-zoffset").on("input change", checkGhostCeiling);
+    $("#job-ghost-zoffset").on("input", function () { ghostLiftEdited = true; });
+    $("#btn-job-ghost-go").on("click", function () {
+        var mode = $('input[name="job-ghost-mode"]:checked').val() || "lift";
+        var payload = { mode: mode };
+        if (mode === "lift") {
+            var z = parseFloat($("#job-ghost-zoffset").val());
+            if (!isFinite(z) || z === 0) {
+                fabmo.notify("error", window.t("job_manager.notify.z_offset_nonzero"));
+                return;
+            }
+            payload.zOffset = z;
+        }
+        var id = ghostJobId;
+        closeGhostModal();
+        if (id === null) return;
+        fabmo.ghostRunJob(id, payload, function (err) {
+            if (err) fabmo.notify("error", err.message || err);
+            refreshJobs();
+        });
+    });
+    $("#btn-job-ghost-cancel").on("click", closeGhostModal);
+    $("#job-ghost-zoffset").on("keydown", function (e) {
+        if (e.which === 13) { e.preventDefault(); $("#btn-job-ghost-go").click(); }
+    });
+
+    $("#job-repeat-modal, #job-ghost-modal").on("click", function (e) {
+        if (e.target === this) { closeRepeatModal(); closeGhostModal(); }
     });
 
     $("#job-history, #history-list").on("click", ".ts-job-rerun", function () {

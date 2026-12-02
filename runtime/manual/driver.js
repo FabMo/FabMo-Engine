@@ -19,6 +19,7 @@ var log = require("../../log").logger("manual");
 var config = require("../../config");
 var util = require("util");
 var events = require("events");
+var gestureLog = require("./gesture_log");
 
 // Parameters related to filling the queue, motion, etc.
 // These are fussy.
@@ -34,7 +35,7 @@ var ANALOG_SAFETY_FACTOR = 1.0;
 var DEFAULT_SAFETY_FACTOR = 4.0;
 // TODO should be in the ManualDriver instance?!
 var count = 0;
-var RENEW_SEGMENTS = 10;
+var RENEW_SEGMENTS = 5;
 var RENEW_SEGMENTS_ROTARY = 2; // Fewer, larger segments for ABC rotary axes to provide adequate steps/segment
 var DEFAULT_MAX_NUDGES = 3;
 // Exit watchdog: g2core parked at stat:3 with an empty planner can swallow an
@@ -51,10 +52,35 @@ var EXIT_WATCHDOG_MAX_CHECKS = 5;
 // hold) — bursting the backlog out at that point is how bits get crashed.
 var NUDGE_QUEUE_TTL = 3000;
 
-// Firmware velocity-jog watchdog ($jvto), pinned at every manual enter when
+// Firmware velocity-jog watchdog ($jgvto), pinned at every manual enter when
 // the cycle exists. Clients heartbeat at ~50ms, so 500ms of host silence is
 // decisively "nobody is driving". Mirrors the firmware default on purpose.
 var JGV_WATCHDOG_MS = 500;
+// How long after our own stop (feedhold + flush) a G2 hold is still presumed
+// to be OURS. stop_pending alone can't answer that: the status handler clears
+// it on the FIRST stat:6 report, but G2 sends several while it decelerates,
+// and the flush that ends the hold lands after them. See holdIsOurs().
+var OWN_HOLD_WINDOW_MS = 3000;
+
+// Per-gesture travel cap — the backstop for a client that is confidently
+// wrong. The motion lease and the firmware watchdog both feed on the client's
+// heartbeat, so a browser that missed a release but stays focused and healthy
+// keeps both satisfied forever. What it cannot fake is geometry: no deliberate
+// hold needs more commanded travel, on one heading, than the axis is long.
+// Each continuous gesture accrues commanded travel (speed x time, per axis);
+// past GESTURE_CAP_SPAN_FACTOR x the longest involved axis span it is stopped
+// and its heading latched off until the client actually sends a stop (i.e.
+// the operator lets go) or commands a different heading.
+//   - never trips before GESTURE_CAP_MIN_MS, however small the envelope
+//   - axes with no usable envelope span (rotary A/B/C, unset envelope) fall
+//     back to a plain time cap, GESTURE_CAP_FALLBACK_MS
+//   - machine.manual.gesture_cap = false disables it (field escape hatch)
+var GESTURE_CAP_SPAN_FACTOR = 1.5;
+var GESTURE_CAP_MIN_MS = 15000;
+var GESTURE_CAP_FALLBACK_MS = 120000;
+// Largest keep-alive gap that still accrues travel. Clients heartbeat at
+// ~50ms; a longer gap is a stall, not commanded motion.
+var GESTURE_ACCRUE_MAX_DT_MS = 1000;
 
 // ManualDriver constructor
 // The manual driver provides functions for managing the state of the G2 driver while "manually"
@@ -96,6 +122,13 @@ function ManualDriver(drv, st, mode) {
     // GC pauses and a loaded Pi before the lease concludes the client is gone
     // and stops motion.
     this.lease_misses = 0;
+
+    // The live continuous gesture (see the GESTURE_CAP notes above and
+    // _trackGesture): heading key, start time, accrued commanded travel.
+    // null between gestures. _gestureLatch holds the heading key of a
+    // gesture the travel cap stopped, until the client releases it.
+    this._gesture = null;
+    this._gestureLatch = null;
 
     // Set to true to exit the manual state once the current operation is completed
     this.exit_pending = false;
@@ -143,6 +176,11 @@ function ManualDriver(drv, st, mode) {
     // → wait → start() sequence in analog mode would short-circuit on
     // stop_pending because we'd never know the firmware had finished.
     this._jogv_exit_handler = function () {
+        // A gesture still open here was ended by the FIRMWARE, not by a stop
+        // from us: its host-silence watchdog fired (client went quiet) or the
+        // cycle was ended underneath us. After an ordinary stop this is a
+        // no-op — stopMotion already closed the record.
+        this._endGesture("firmware_cycle_exit");
         if (this.analogMode || this.stop_pending) {
             this.moving        = false;
             this.keep_moving   = false;
@@ -183,10 +221,12 @@ ManualDriver.prototype.enter = function () {
             // machine (opensbp) jerk config — the same source exit() restores
             // XY/Z from. This makes sure the extra/rotary axes jog at their
             // configured rate instead of whatever (often low) value the firmware
-            // was last left with. These are NOT restored on exit: we are setting
-            // them to the general config values, not temporarily overriding them.
-            var jerkA = config.opensbp._cache.a_maxjerk || 50;
-            var jerkB = config.opensbp._cache.b_maxjerk || 50;
+            // was last left with. C is NOT restored on exit: it is set to the
+            // general config value, not temporarily overridden.
+            // A and B can have a keypad-specific jerk (manual.a_jerk /
+            // b_jerk; 0 = use the general value). Restored on exit.
+            var jerkA = config.machine._cache.manual.a_jerk || config.opensbp._cache.a_maxjerk || 50;
+            var jerkB = config.machine._cache.manual.b_jerk || config.opensbp._cache.b_maxjerk || 50;
             var jerkC = config.opensbp._cache.c_maxjerk || 50;
             // Read configurable manual control parameters
             this.safetyFactor = config.machine._cache.manual.safety_factor || DEFAULT_SAFETY_FACTOR;
@@ -203,7 +243,7 @@ ManualDriver.prototype.enter = function () {
             // every jgv jog this session. Only when the capability probe
             // confirmed the cycle exists (an unknown key would error).
             if (this.driver.jgv_supported === true) {
-                this.stream.write("{jvto:" + JGV_WATCHDOG_MS + "}\n");
+                this.stream.write("{jgvto:" + JGV_WATCHDOG_MS + "}\n");
             }
             // Send "dummy" move to prod the machine into issuing a status report
             this.stream.write("M0\nG91\n G0 X0 Y0 Z0\n");
@@ -238,7 +278,7 @@ ManualDriver.prototype.exit = function () {
         // Don't exit yet - just pend.
         log.debug("Pending the exit");
         this.exit_pending = true;
-        this.stopMotion();
+        this.stopMotion("manual_exit");
     } else {
         log.debug("Executing immediate exit");
         
@@ -257,9 +297,45 @@ ManualDriver.prototype.exit = function () {
             if (this.driver.status.stat === this.driver.STAT_STOP) {
                 log.warn("Machining cycle still at stat:3 - re-sending M30 directly");
                 this.driver._write("M30\n");
+            } else if (this.driver.status.stat === this.driver.STAT_HOLDING) {
+                // An input-forced hold is pinning the cycle (any M30 from a
+                // previous exit is parked behind it). End the hold: the flush
+                // parks the cycle at stat:3, and the watchdog restarted here
+                // re-sends the M30 there.
+                log.warn("Machining cycle holding during manual exit - flushing the hold");
+                if (typeof this.driver.discardStreamBacklog === "function") {
+                    this.driver.discardStreamBacklog();
+                }
+                this.driver._write("%\n");
+                this._startExitWatchdog();
             }
             this._done();
             return;
+        }
+
+        // An input-forced feedhold (a stop/limit input tripped while the
+        // keypad was up) pauses the cycle stream: every line written below —
+        // the M30 included — would just buffer there and the cycle would never
+        // end, leaving the machine stuck in the manual state. End the hold
+        // first: discard any motion parked in the stream, then flush. The
+        // flush parks the cycle at stat:3, the stream resumes, and the exit
+        // lines flow. Holds from our own stop dance (stop_pending) resolve
+        // themselves — their flush is already in flight — and a pending quit
+        // (\x04) supersedes all of this.
+        if (
+            !this.holdIsOurs() &&
+            !this.driver.quit_pending &&
+            (this.driver.pause_flag || this.driver.status.stat === this.driver.STAT_HOLDING)
+        ) {
+            log.warn("Manual exit requested while G2 is holding - flushing the hold so the exit can land");
+            if (typeof this.driver.discardStreamBacklog === "function") {
+                this.driver.discardStreamBacklog();
+            }
+            this.driver.queueFlush(
+                function () {
+                    this.driver._write("%\n"); // Will send flush as callback
+                }.bind(this)
+            );
         }
 
         switch (this.mode) {
@@ -270,6 +346,8 @@ ManualDriver.prototype.exit = function () {
                 this.stream.write("{xjm:" + jerkXY + "}\n");
                 this.stream.write("{yjm:" + jerkXY + "}\n");
                 this.stream.write("{zjm:" + jerkZ + "}\n");
+                this.stream.write("{ajm:" + (config.opensbp._cache.a_maxjerk || 50) + "}\n");
+                this.stream.write("{bjm:" + (config.opensbp._cache.b_maxjerk || 50) + "}\n");
                 this.stream.write("{spph:true}\n");
                 
                 var feedXY = config.opensbp._cache.movexy_speed || 3;
@@ -340,6 +418,13 @@ ManualDriver.prototype.startMotion = function (axis, speed, second_axis, second_
         return;
     }
 
+    // Gesture bookkeeping + travel cap. Returns false when this keep-alive
+    // belongs to a gesture the cap has stopped (or just stopped): ignore it,
+    // or the wedged client's 50ms stream would re-prime motion immediately.
+    if (!this._trackGesture(axis, speed, second_axis, second_speed, primary_ratio, secondary_ratio)) {
+        return;
+    }
+
     // Continuous motion moves the machine off the nudge pipeline's plan.
     this._invalidateSnapPlanned();
 
@@ -388,106 +473,21 @@ ManualDriver.prototype.startMotion = function (axis, speed, second_axis, second_
     // Per-axis velocity = speed × ratio in the host's current display units
     // (in/min if G20, mm/min if G21). The firmware's jgv setter converts to
     // canonical mm/min internally, so units round-trip cleanly.
-    if (hasRatios) {
+    // Gate on the capability probe: on firmware without CYCLE_JGV, ratio
+    // callers (pendant stick, dashboard virtual joystick) must fall through
+    // to the legacy G1 ratio-streaming path below — jgv tokens would just
+    // error and the joystick would be dead.
+    if (hasRatios && this.driver.jgv_supported === true) {
         var vec = {};
         vec[axis.toLowerCase()] = speed * dir;
         if (second_axis) {
             vec[second_axis.toLowerCase()] = speed * second_dir;
         }
 
-        // Soft-limit speed cap for the velocity-jog cycle. The G1 path's
-        // planned-position clip in _renewMoves doesn't apply here — JGV is
-        // a firmware-side velocity setpoint, not queued segments — so we
-        // derive per-axis max velocity directly from the remaining margin
-        // and the configured jerk profile, then cap the requested velocity
-        // against it.
-        //
-        // Formula (jerk-limited S-curve stop):
-        //   stop_distance(v) ≈ v · √(v / j)   →   v_safe(m) ≈ (m² · j)^(1/3)
-        //
-        // Units: vec values are in display-units/min (IPM in G20), margin in
-        // display-units. Math runs in display-units/s; scale by 60 on the way
-        // out. The jerk coefficient scales linearly with xy_jerk so retuning
-        // jerk auto-retunes the cap.
-        //
-        // Lookahead: the formula above is the irreducible physical stop
-        // distance, but the cap → firmware → physical-decel loop has ~150ms
-        // of round-trip lag. Without compensation the tool travels v·τ past
-        // the point where the cap commanded stop. We reserve that distance
-        // up front by subtracting toolpath_speed·LOOKAHEAD_S from each
-        // axis's margin before applying the formula.
-        //
-        // Using the toolpath speed (not per-axis |v|) is an empirical fix
-        // for diagonals: with per-axis |v|, single-axis 6 IPS stops cleanly
-        // but 45° diagonals at 6 IPS total overshoot ~0.25" per axis. The
-        // multi-axis JGV path appears to have either longer effective lag
-        // or reduced per-axis jerk, and scaling reservation by toolpath
-        // speed (which is √2× larger than per-axis on a 45° diagonal)
-        // absorbs the difference without affecting single-axis behavior.
-        //
-        // softlimit_cushion (config) is an additional safety buffer on top
-        // of the lookahead. Default 0 → stop right at the soft limit.
-        //
-        // Per-axis (not toolpath) capping lets the user slide along a wall —
-        // push hard into +X, the stick still moves on Y. Skipped when
-        // softlimits_on is false or the user has overridden that axis.
-        if (config.machine._cache.softlimits_on) {
-            var manualCfg = config.machine._cache.manual || {};
-            var jerkXYCap = manualCfg.xy_jerk || 75;
-            // Z stops on its own (usually lower) jerk profile — capping its
-            // approach speed with the XY jerk would overstate how fast Z can
-            // shed speed and let it ride too hot into the Z limit. Now that
-            // the keypad (not just the XY-dominant pendant stick) rides this
-            // path, the cap must be per-axis.
-            var jerkZCap = manualCfg.z_jerk || jerkXYCap;
-            var buffer = manualCfg.softlimit_cushion || 0;
-            // Multi-axis JGV has more per-cycle timing jitter than single-
-            // axis, so multi-axis gets a slightly larger reservation.
-            var activeAxes = 0;
-            for (var k1 in vec) { if (vec[k1] !== 0) activeAxes++; }
-            var LOOKAHEAD_S = activeAxes > 1 ? 0.18 : 0.15;
-            // Don't let the cap park the tool short of the limit. Below this
-            // velocity the per-cycle stop distance is < 0.02" so we can ride
-            // it right up to the raw boundary safely.
-            var CREEP_IPM = 30;  // 0.5 IPS
-            // The same round-trip lag that motivates the high-speed lookahead
-            // also applies at creep, plus a fixed tail from the firmware's
-            // own decel ramp. Empirically the stop-from-creep distance is
-            // ~0.14" at CREEP_IPM=30 — pre-empt the zero-check by that much
-            // so the actual stop lands at the limit, not past it.
-            var creepStopDist = 0.14;
-            for (var axisKey in vec) {
-                var v = vec[axisKey];
-                if (v === 0) continue;
-                if (this.axisOverrides[axisKey]) continue;
-                var axisUpper = axisKey.toUpperCase();
-                var directionSign = v > 0 ? 1 : -1;
-                var margin = this._getMargin(axisUpper, directionSign);
-                // Only hard-stop when the actual margin (less any cushion
-                // and the creep-speed stop tail) is gone. The lookahead just
-                // sets when the high-speed cap kicks in — it shouldn't be
-                // the parking distance.
-                if (margin - buffer - creepStopDist <= 0) {
-                    vec[axisKey] = 0;
-                    continue;
-                }
-                var lookahead = (speed / 60) * LOOKAHEAD_S;
-                var effectiveMargin = Math.max(margin - buffer - lookahead, 0);
-                var k = (axisKey === "z" ? jerkZCap : jerkXYCap) * 0.18;
-                var vSafeIpm = 60 * Math.cbrt(effectiveMargin * effectiveMargin * k);
-                // Floor at creep so the tool keeps inching toward the limit
-                // instead of parking 0.5–1" short when the cap collapses.
-                if (vSafeIpm < CREEP_IPM) vSafeIpm = CREEP_IPM;
-                if (Math.abs(v) > vSafeIpm) {
-                    vec[axisKey] = directionSign * vSafeIpm;
-                }
-            }
-        }
-
-        this.driver.jogVelocity(vec);
-        // Remembered so maintainMotion (cmd:"maint") can refresh the
-        // firmware's host-silence watchdog for clients that heartbeat with
-        // maint instead of re-sending start.
+        // Soft-limit speed cap: see _capJGVVec. The uncapped request is what
+        // gets remembered, so maintainMotion (cmd:"maint") re-applies the cap
+        // against the current position instead of replaying a stale one.
+        this._sendJGV(vec);
         this._lastJGVVec = vec;
 
         // Track minimal state. analogMode is set here AND stays set through
@@ -639,10 +639,265 @@ ManualDriver.prototype.startMotion = function (axis, speed, second_axis, second_
     }
 };
 
+// ---- Soft-limit speed cap for the firmware velocity-jog cycle ----
+//
+// JGV is a velocity setpoint, not queued segments, so the planned-position
+// clip in _renewMoves doesn't apply. The host instead caps each axis's
+// commanded velocity from its remaining margin, using a model of how the
+// firmware cycle (FabMo-G2-Core cycle_jgv.cpp) responds to a lower setpoint:
+//
+//   1. Dead time. The cycle keeps 8 x 25ms segments queued in the planner,
+//      and a new setpoint only shapes segments appended behind them, so it
+//      reaches the motors ~0.2s later (longer when the feed-rate limit, xfr,
+//      holds the tool below the commanded velocity and stretches the queue).
+//      Bench logs on firmware 101.57.68 (Nov 2026) show 0.21-0.28s from a
+//      setpoint being sent to the tool running at it.
+//   2. Pre-fill. When the cycle starts it fills that queue at once with the
+//      first setpoint, so the first setpoint is committed for a full queue's
+//      worth of travel before any revision can take effect.
+//      Setpoints above the feed-rate limit are scaled down before sending
+//      (_limitJGVToFeed) precisely so the queue is not stretched: at a 720
+//      setpoint against a 300 limit the queue held 0.48s, and a released
+//      key coasted ~4".
+//   3. Linear ramp. The cycle changes velocity at a fixed rate of axis
+//      velocity_max / JGV_RAMP_TIME_S (0.25s). velocity_max is the OpenSBP
+//      jog speed (xvm = jogxy_speed * 60).
+//
+// Two things make the reported margin untrustworthy on its own:
+//   - the dead time: the tool is always executing setpoints sent up to LAG
+//     ago, and
+//   - status reports are not punctual. They normally come every ~100ms, but
+//     gaps of 200-450ms were logged (worst right after a cycle starts), during
+//     which the tool covered 1.75" on a "current" position that never moved.
+// So the cap dead-reckons. It keeps a short history of the setpoints it sent
+// per axis and charges against the margin everything sent since LAG before
+// that axis's position was last reported - travel that has either happened
+// since the report or is still queued:
+//
+//      travel = integral of |v_sent| from (t_report - LAG) to now
+//      m'     = margin - cushion - travel
+//      v_safe : v * HOLD + v^2 / (2a) = m',   a = vmax / RAMP
+//
+// i.e. the fastest speed that can be held for HOLD (a setpoint stays in
+// force until the next keep-alive re-evaluates it) and then ramp to zero
+// inside m'. On the setpoint that starts the cycle HOLD also covers the
+// pre-filled queue. If reports stop arriving the estimate keeps shrinking and the
+// axis stops, rather than running on the last position it heard.
+//
+// The previous cap assumed 0.15s of lag, a punctual position and a
+// jerk-limited stop, which let the tool run 0.2-0.7" past the limit.
+var JGV_RESPONSE_LAG_S = 0.33;
+var JGV_RAMP_TIME_S = 0.25;
+// How long a setpoint is assumed to stay in force before the cap gets to
+// revise it: two ~50ms keep-alive ticks.
+var JGV_HOLD_S = 0.1;
+// Status reports are stamped when the engine processes them, which can be
+// well after the firmware sampled the position (reports were seen arriving
+// in batches). Treat every reported position as at least this old.
+var JGV_REPORT_AGE_S = 0.1;
+// Slowest speed (inches/s) the cap will command. The taper toward the limit
+// is exponential, and left alone it commands ever-smaller speeds (0.002
+// in/min was logged). The firmware turns those into segments that take
+// seconds each, and its queue of eight then blocks every later setpoint -
+// including the one to back away from the limit: the keypad looks locked.
+// So the taper ends in a steady creep, and the axis stops once the creep
+// itself no longer fits in the remaining margin.
+var JGV_CREEP_IN_PER_S = 0.05;
+
+// Fastest speed (units/s) on one axis that can be held for `hold` seconds
+// (default JGV_HOLD_S) and then ramp to a stop within `margin` (units),
+// given that axis's firmware velocity_max (units/s).
+function jgvSafeSpeed(margin, vmax, hold) {
+    if (!(margin > 0) || !(vmax > 0)) return 0;
+    if (hold === undefined) hold = JGV_HOLD_S;
+    var a = vmax / JGV_RAMP_TIME_S;
+    return a * (Math.sqrt(hold * hold + (2 * margin) / a) - hold);
+}
+
+// Firmware velocity_max for an axis in units/s, as the engine last set it
+// (config/opensbp_config.js pushes xvm/yvm/zvm from the jog speeds).
+function jgvAxisVmax(axisLower) {
+    var sbp = (config.opensbp && config.opensbp._cache) || {};
+    var v = sbp[axisLower === "x" || axisLower === "y" ? "jogxy_speed" : "jog" + axisLower + "_speed"];
+    return typeof v === "number" && v > 0 ? v : null;
+}
+
+// Speed (units/s) the firmware will actually run an axis at for a setpoint:
+// the axis feed-rate limit (xfr) clamps it. Unknown limit: no clamp.
+function jgvEffectiveSpeed(axisLower, vPerSec) {
+    var fr = config.driver && config.driver.get ? config.driver.get(axisLower + "fr") : null;
+    if (typeof fr === "number" && fr > 0) {
+        var lim = fr / 60;
+        return Math.max(-lim, Math.min(lim, vPerSec));
+    }
+    return vPerSec;
+}
+
+// True when no nonzero setpoint is in force on any axis, so the next nonzero
+// one starts (or may start) a firmware cycle and gets pre-filled into its
+// queue. A re-press moments after a release is treated as a start even
+// though the old cycle may still be draining: that only over-reserves.
+ManualDriver.prototype._jgvIdle = function () {
+    for (var k in this._jgvSent || {}) {
+        var h = this._jgvSent[k];
+        if (h.length && h[h.length - 1][1] !== 0) return false;
+    }
+    return true;
+};
+
+// Record the setpoints (units/min) just sent to the firmware, per axis.
+ManualDriver.prototype._noteJGVSent = function (vec) {
+    var now = Date.now();
+    var hist = this._jgvSent || (this._jgvSent = {});
+    var starting = this._jgvIdle();
+    var prefill = this._jgvPrefill || (this._jgvPrefill = {});
+    for (var a in vec) {
+        var h = hist[a] || (hist[a] = []);
+        var v = jgvEffectiveSpeed(a, vec[a] / 60);
+        if (starting && v !== 0) {
+            (prefill[a] || (prefill[a] = [])).push([now, v]);
+        }
+        // An entry is "this setpoint from this time on", so a repeat of the
+        // one in force adds nothing (and keep-alives repeat constantly).
+        if (!h.length || h[h.length - 1][1] !== v) h.push([now, v]);
+        // Drop what the reported position already accounts for, keeping the
+        // one entry that was in force when the window opened. Pruning against
+        // the report time (not the clock) means a long report gap never
+        // discards travel that is still unaccounted for.
+        var seen = this._jgvPosSeen && this._jgvPosSeen[a];
+        var start = (seen ? seen.t : now) - (JGV_RESPONSE_LAG_S + JGV_REPORT_AGE_S) * 1000;
+        while (h.length > 1 && h[1][0] <= start) h.shift();
+        var pf = prefill[a];
+        while (pf && pf.length && pf[0][0] <= start) pf.shift();
+    }
+};
+
+// Note which axis positions the status report just refreshed. G2 only
+// reports values that changed, so a position counts as fresh when it changed
+// or when the machine reports itself stopped (the position is then final).
+ManualDriver.prototype._noteJGVPositions = function (status) {
+    var now = Date.now();
+    var seen = this._jgvPosSeen || (this._jgvPosSeen = {});
+    var stopped = status.stat === this.driver.STAT_STOP || status.stat === this.driver.STAT_END;
+    ["x", "y", "z", "a", "b", "c"].forEach(function (a) {
+        var p = status["pos" + a];
+        var rec = seen[a];
+        if (!rec) {
+            seen[a] = { pos: p, t: now };
+        } else if (stopped || p !== rec.pos) {
+            rec.pos = p;
+            rec.t = now;
+        }
+    });
+};
+
+// Travel (units, >= 0) toward `direction` on this axis that is not yet
+// reflected in its reported position: everything sent since LAG before the
+// position was last refreshed.
+ManualDriver.prototype._unreportedJGVTravel = function (axisLower, direction) {
+    var h = this._jgvSent && this._jgvSent[axisLower];
+    if (!h || !h.length) return 0;
+    var now = Date.now();
+    var seen = this._jgvPosSeen && this._jgvPosSeen[axisLower];
+    var start = (seen ? seen.t : now) - (JGV_RESPONSE_LAG_S + JGV_REPORT_AGE_S) * 1000;
+    var travel = 0;
+    for (var i = 0; i < h.length; i++) {
+        var from = Math.max(h[i][0], start);
+        var to = i + 1 < h.length ? h[i + 1][0] : now;
+        if (to <= from) continue;
+        var toward = h[i][1] * direction;
+        if (toward > 0) travel += (toward * (to - from)) / 1000;
+    }
+    // Queue pre-fill at each cycle start: the first setpoint runs for a
+    // queue's worth of time on top of how long it was commanded. That is the
+    // same as the setpoint having been in force for LAG before it was sent,
+    // so charge the part of that span the window covers.
+    var pf = this._jgvPrefill && this._jgvPrefill[axisLower];
+    for (var j = 0; pf && j < pf.length; j++) {
+        var span = Math.min(pf[j][0] - start, JGV_RESPONSE_LAG_S * 1000);
+        var pv = pf[j][1] * direction;
+        if (span > 0 && pv > 0) travel += (pv * span) / 1000;
+    }
+    return travel;
+};
+
+// Returns a copy of a jgv vector ({x: units/min, ...}) with each axis capped
+// so it can stop at its soft limit. Per-axis (not toolpath) capping lets the
+// user slide along a wall: push hard into +X and Y keeps moving. A no-op when
+// softlimits_on is false; axes the user has overridden are left alone.
+ManualDriver.prototype._capJGVVec = function (vec) {
+    var out = {};
+    for (var k0 in vec) out[k0] = vec[k0];
+    if (!config.machine._cache.softlimits_on) return out;
+
+    var manualCfg = config.machine._cache.manual || {};
+    // softlimit_cushion (config) parks the tool that much short of the limit.
+    var buffer = manualCfg.softlimit_cushion || 0;
+    var creep = JGV_CREEP_IN_PER_S * (config.machine._cache.units === "mm" ? 25.4 : 1);
+
+    // The setpoint that starts the firmware cycle is pre-filled into its
+    // queue, committing it for that much longer.
+    var hold = JGV_HOLD_S + (this._jgvIdle() ? JGV_RESPONSE_LAG_S : 0);
+
+    for (var axisKey in out) {
+        var v = out[axisKey];
+        if (!v) continue;
+        if (this.axisOverrides[axisKey]) continue;
+        var dir = v > 0 ? 1 : -1;
+        var margin = this._getMargin(axisKey.toUpperCase(), dir);
+        if (margin === Infinity) continue;
+        var vPerSec = Math.abs(v) / 60;
+        // Unknown velocity_max: assume it is no higher than the request,
+        // which gives the gentlest (longest) ramp consistent with it.
+        var vmax = jgvAxisVmax(axisKey) || vPerSec;
+        var usable = margin - buffer - this._unreportedJGVTravel(axisKey, dir);
+        var vSafe = jgvSafeSpeed(usable, vmax, hold);
+        if (vPerSec <= vSafe) continue;
+        if (vSafe < creep) {
+            // Creep while a creep-speed setpoint still fits (it is committed
+            // for `hold` and then has the queue behind it), otherwise stop.
+            vSafe = usable > creep * (hold + JGV_RESPONSE_LAG_S) ? Math.min(creep, vPerSec) : 0;
+        }
+        out[axisKey] = vSafe ? dir * vSafe * 60 : 0;
+    }
+    return out;
+};
+
+// Scale a jgv vector ({x: units/min, ...}) so no axis exceeds its feed-rate
+// limit (xfr...), keeping its direction. The planner would hold the tool to
+// that limit anyway; asking for more only stretches the cycle's queue, which
+// delays every later setpoint, the stop on key release included.
+function limitJGVToFeed(vec) {
+    var scale = 1;
+    for (var a in vec) {
+        var fr = config.driver && config.driver.get ? config.driver.get(a + "fr") : null;
+        if (typeof fr === "number" && fr > 0 && Math.abs(vec[a]) > fr) {
+            scale = Math.min(scale, fr / Math.abs(vec[a]));
+        }
+    }
+    if (scale === 1) return vec;
+    var out = {};
+    for (var k in vec) out[k] = vec[k] * scale;
+    return out;
+}
+
+// Send a jgv vector through the feed-rate and soft-limit caps and remember
+// what went out.
+ManualDriver.prototype._sendJGV = function (vec) {
+    var capped = this._capJGVVec(limitJGVToFeed(vec));
+    this.driver.jogVelocity(capped);
+    this._noteJGVSent(capped);
+};
+
 // Set the flag that indicates to this driver that motion is still requested along the current heading
 // This function only has any effect if the machine is already moving
 ManualDriver.prototype.maintainMotion = function () {
     if (this.moving) {
+        // A maint keep-alive extends the live gesture, so it accrues travel
+        // against the cap exactly like a re-sent start.
+        if (this._gesture && !this._accrueGesture(this._gesture.speed)) {
+            return;
+        }
         this.keep_moving = true;
         // In analog (jgv) mode the deadman is the firmware's host-silence
         // watchdog, which only actual jgv messages feed — re-send the last
@@ -650,13 +905,163 @@ ManualDriver.prototype.maintainMotion = function () {
         // re-sending start) doesn't get auto-stopped mid-jog. The firmware
         // setter is a no-op when the velocity hasn't changed.
         if (this.analogMode && this._lastJGVVec) {
-            this.driver.jogVelocity(this._lastJGVVec);
+            this._sendJGV(this._lastJGVVec);
         }
     }
 };
 
+// True while a G2 feedhold should be attributed to our own stop dance rather
+// than to an input (stop/limit/driver fault) tripping. The stop dance is
+// feedhold -> one or more stat:6 reports while G2 decelerates -> flush ->
+// stat:3. stop_pending covers only the stretch up to the first stat:6 report
+// (the status handler clears it there), so the reports that follow looked
+// like a hold nobody asked for — and a plain keypad stop, most often when
+// reversing direction at speed, popped the input-hold Resume/Quit dialog.
+// The stamp set in stopMotion() covers the whole dance; it is cleared when
+// the cycle parks (stat:3/4) and expires on its own so a hold that outlives
+// the dance is still handed to the input-hold path.
+ManualDriver.prototype.holdIsOurs = function () {
+    if (this.stop_pending) return true;
+    return !!this._ownHoldAt && Date.now() - this._ownHoldAt < OWN_HOLD_WINDOW_MS;
+};
+
+// ---- continuous-gesture tracking / travel cap ------------------------------
+
+// Heading identity for a start command: axes and signs. A different key is a
+// different gesture as far as the cap is concerned (the operator steered).
+function gestureKey(axis, speed, second_axis, second_speed, primary_ratio, secondary_ratio) {
+    var hasRatios = primary_ratio !== undefined;
+    var s1 = Math.sign(hasRatios ? primary_ratio : speed) || 0;
+    var key = String(axis).toLowerCase() + (s1 < 0 ? "-" : "+");
+    if (second_axis) {
+        var s2 = Math.sign(hasRatios ? secondary_ratio || 0 : second_speed) || 0;
+        key += String(second_axis).toLowerCase() + (s2 < 0 ? "-" : "+");
+    }
+    return key;
+}
+
+ManualDriver.prototype._gestureCapEnabled = function () {
+    var manual = config.machine._cache.manual;
+    return !(manual && manual.gesture_cap === false);
+};
+
+// Longest envelope span among the gesture's axes, in the envelope's (display)
+// units; null when any involved axis has no usable span (rotary, unset).
+ManualDriver.prototype._gestureSpan = function (axis, second_axis) {
+    var envelope = config.machine._cache.envelope;
+    if (!envelope) return null;
+    var span = 0;
+    var axes = second_axis ? [axis, second_axis] : [axis];
+    for (var i = 0; i < axes.length; i++) {
+        var a = String(axes[i]).toLowerCase();
+        var s = envelope[a + "max"] - envelope[a + "min"];
+        if (!(typeof s === "number" && isFinite(s) && s > 0)) return null;
+        if (s > span) span = s;
+    }
+    return span;
+};
+
+// Called for every start command (i.e. every client keep-alive). Opens a
+// gesture record on a fresh heading, accrues commanded travel on a
+// continuing one, and enforces the cap. Returns false if the command must be
+// ignored.
+ManualDriver.prototype._trackGesture = function (axis, speed, second_axis, second_speed, primary_ratio, secondary_ratio) {
+    var key = gestureKey(axis, speed, second_axis, second_speed, primary_ratio, secondary_ratio);
+    if (this._gestureLatch) {
+        if (this._gestureLatch === key) {
+            return false; // capped; waiting for the client to let go
+        }
+        this._gestureLatch = null; // a new heading is a deliberate act
+    }
+    // Per-axis commanded speed (units/min). A two-axis move shares the
+    // toolpath speed; the 45-degree split is the conservative (slowest
+    // accruing) reading for any-angle analog vectors too.
+    var perAxisSpeed = Math.abs(speed) / (second_axis ? Math.SQRT2 : 1);
+    var now = Date.now();
+    var g = this._gesture;
+    if (g && now - g.last > 2 * GESTURE_ACCRUE_MAX_DT_MS) {
+        // The record went stale without any stop path closing it (motion
+        // ended some way we don't track). Close it rather than let a new
+        // gesture inherit its clock.
+        this._endGesture("stalled");
+        g = null;
+    }
+    if (!g || g.key !== key) {
+        // Fresh gesture, or the operator steered onto a new heading (analog
+        // stick sweep): same gesture for logging, new clock for the cap.
+        this._gesture = {
+            key: key,
+            axis: axis,
+            second_axis: second_axis || null,
+            path: primary_ratio !== undefined ? "analog" : "legacy",
+            started: g ? g.started : now,
+            capStarted: now,
+            last: now,
+            travel: 0,
+            speed: perAxisSpeed,
+            span: this._gestureSpan(axis, second_axis),
+        };
+        return true;
+    }
+    return this._accrueGesture(perAxisSpeed);
+};
+
+// Accrue commanded travel since the last keep-alive and enforce the cap.
+// Returns false if the cap tripped (motion has been stopped).
+ManualDriver.prototype._accrueGesture = function (perAxisSpeed) {
+    var g = this._gesture;
+    if (!g) return true;
+    var now = Date.now();
+    var dt = Math.min(Math.max(now - g.last, 0), GESTURE_ACCRUE_MAX_DT_MS);
+    g.travel += (g.speed / 60000) * dt;
+    g.last = now;
+    g.speed = perAxisSpeed;
+    if (!this._gestureCapEnabled()) return true;
+    var held = now - g.capStarted;
+    if (held < GESTURE_CAP_MIN_MS) return true;
+    var over = g.span != null ? g.travel > g.span * GESTURE_CAP_SPAN_FACTOR : held > GESTURE_CAP_FALLBACK_MS;
+    if (!over) return true;
+    log.warn(
+        "Manual gesture travel cap: " + g.key + " held " + (held / 1000).toFixed(1) + "s, commanded travel " +
+            g.travel.toFixed(2) + (g.span != null ? " vs axis span " + g.span : " (no envelope span; time cap)") +
+            " - stopping and ignoring this heading until the client releases it"
+    );
+    var key = g.key;
+    this.cancelNudges();
+    this.stopMotion("travel_cap");
+    this._gestureLatch = key;
+    return false;
+};
+
+// Close out the live gesture record, logging how it ended. No-op when no
+// gesture is live, so every stop path can call it.
+ManualDriver.prototype._endGesture = function (reason, source) {
+    var g = this._gesture;
+    if (!g) return;
+    this._gesture = null;
+    gestureLog.record({
+        reason: reason || "stop",
+        source: source || null,
+        path: g.path,
+        axis: g.axis,
+        second_axis: g.second_axis,
+        duration_ms: Date.now() - g.started,
+        travel: Math.round(g.travel * 1000) / 1000,
+    });
+};
+
 // Stop all movement
-ManualDriver.prototype.stopMotion = function () {
+//   reason - (optional) how the gesture ended, for the manual-gesture log:
+//            "client:<tag>" from a client stop command, or a server-side tag
+//            (lease_expired, client_disconnected, travel_cap, manual_exit).
+//            Omitted = an ordinary stop.
+//   source - (optional) input surface the client reported (keypad/keyboard/...)
+ManualDriver.prototype.stopMotion = function (reason, source) {
+    this._endGesture(reason, source);
+    // Any stop releases a travel-cap latch: either the client let go, or the
+    // motion is being torn down anyway. (The cap sets its latch AFTER its
+    // own stopMotion call.)
+    this._gestureLatch = null;
     this._invalidateSnapPlanned();
     // Analog (firmware velocity-jog cycle) path: emit jogStop and let the
     // firmware cycle ramp down on its own decel. Don't set stop_pending —
@@ -667,12 +1072,14 @@ ManualDriver.prototype.stopMotion = function () {
     // the cycle actually exits.
     if (this.analogMode) {
         this.driver.jogStop();
+        this._noteJGVSent({ x: 0, y: 0, z: 0, a: 0, b: 0, c: 0 });
         this.keep_moving = false;
         this._limShownThisAttempt = false;
         return;
     }
 
     // Legacy (cardinal/keypad) path: feedhold + queue flush.
+    this._ownHoldAt = Date.now();
     this.stop_pending = true;
     this.keep_moving = false;
     this.plannedPos = {};
@@ -1266,6 +1673,11 @@ ManualDriver.prototype._getMargin = function (axis, direction, pos) {
     var envelope = config.machine._cache.envelope;
     if (!envelope) return Infinity;
     var axisLower = axis.toLowerCase();
+    // Z soft limits are disabled (Nov 2026): they were not effective
+    // protection, the physical Z limit switch is. Unlimited margin means Z
+    // jogs and nudges are never clipped, blocked or prompted. X/Y unchanged.
+    // To be replaced by a more useful Z implementation later.
+    if (axisLower === "z") return Infinity;
     var currentPos = (pos !== undefined) ? pos : this.driver.status["pos" + axisLower];
     if (currentPos === undefined) return Infinity;
 
@@ -1273,11 +1685,7 @@ ManualDriver.prototype._getMargin = function (axis, direction, pos) {
     if (envelope[axisLower + "min"] === undefined || envelope[axisLower + "max"] === undefined) return Infinity;
     // Envelope is in table (G53) coords; convert to work coords by subtracting g55 offset.
     var workMin = envelope[axisLower + "min"] - offset;
-    // Z ceiling is fixed at machine_z = 0 (homed top of travel) regardless of
-    // envelope.zmax — work-Z zero shifts every bit change, so the only stable
-    // ceiling is the invariant table-base top.
-    var zmaxTable = (axisLower === "z") ? 0 : envelope[axisLower + "max"];
-    var workMax = zmaxTable - offset;
+    var workMax = envelope[axisLower + "max"] - offset;
 
     var margin;
     if (direction < 0) {
@@ -1345,7 +1753,7 @@ ManualDriver.prototype._renewMoves = function (reason) {
                 log.warn("_renewMoves(): client disconnected during motion - stopping");
                 this.keep_moving = false;
                 this.cancelNudges();
-                this.stopMotion();
+                this.stopMotion("client_disconnected");
                 return;
             }
 
@@ -1533,7 +1941,7 @@ ManualDriver.prototype._renewMoves = function (reason) {
                 log.warn("_renewMoves(): motion lease expired (no client keep-alive) - stopping");
                 this.keep_moving = false;
                 this.cancelNudges();
-                this.stopMotion();
+                this.stopMotion("lease_expired");
                 return;
             }
             if (this.moving && !this.keep_moving) {
@@ -1562,6 +1970,7 @@ ManualDriver.prototype._renewMoves = function (reason) {
 
 // Status handler
 ManualDriver.prototype._onG2Status = function (status) {
+    this._noteJGVPositions(status);
     // Captured before the STAT_STOP case clears it — the flush decision
     // below needs to know whether this report concludes a stop we initiated.
     var hadStopPending = this.stop_pending;
@@ -1601,6 +2010,9 @@ ManualDriver.prototype._onG2Status = function (status) {
             this.stop_pending = false;
         // Fall through is intended here, do not add a break
         case this.driver.STAT_END:
+            // The cycle has parked: any stop dance of ours is over, so a
+            // hold from here on is not ours (see holdIsOurs).
+            this._ownHoldAt = 0;
             // A goto is over once the cycle stops or ends (its trailing M0
             // parks at stat:3), so the goto-context flag must die with it.
             // It must NOT be cleared on STAT_HOLDING — a feedhold mid-goto
@@ -1682,6 +2094,17 @@ ManualDriver.prototype._startExitWatchdog = function () {
                 "Manual exit watchdog: cycle did not end (stat=" + stat + ") - re-sending M30 (attempt " + checks + ")"
             );
             driver._write("M30\n");
+        } else if (stat === driver.STAT_HOLDING) {
+            // An input-forced hold is pinning the cycle — and the parked M30
+            // with it; a directly-written M30 wouldn't execute either. Flush
+            // the hold (discarding any motion parked in the stream so it
+            // can't replay) — the cycle parks at stat:3 and the next check
+            // re-sends the M30 there.
+            log.warn("Manual exit watchdog: cycle is holding (input feedhold?) - flushing the hold (attempt " + checks + ")");
+            if (typeof driver.discardStreamBacklog === "function") {
+                driver.discardStreamBacklog();
+            }
+            driver._write("%\n");
         }
         timer = setTimeout(check, EXIT_WATCHDOG_INTERVAL);
     };
@@ -1701,6 +2124,8 @@ ManualDriver.prototype._done = function () {
     this.fixedQueue = [];
     this.moving = false;
     this.keep_moving = false;
+    this._endGesture("manual_exit");
+    this._gestureLatch = null;
     this.stream = null;
     this.entered = false;
     this.exiting = false; // Reset the flag
@@ -1716,3 +2141,4 @@ module.exports = ManualDriver;
 module.exports._snapNudgeDistance = snapNudgeDistance;
 module.exports._SNAP_ON_LINE_EPS = SNAP_ON_LINE_EPS;
 module.exports._WIRE_MIN_MOVE = WIRE_MIN_MOVE;
+module.exports._jgvSafeSpeed = jgvSafeSpeed;

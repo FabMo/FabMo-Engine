@@ -5,7 +5,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" href="../../css/dashboard.css">
-    <link rel="stylesheet" href="./css/style.css?v=rn1">
+    <link rel="stylesheet" href="./css/style.css?v=rn4">
   </head>
 
   <body>
@@ -26,33 +26,13 @@
     </nav>
 
     <div id="preview" style="display: inline-block;">
-      <!-- AR overlay: live MJPEG behind a transparent canvas, calibration UI on top.
-           ar-video-bg is a blurred full-frame copy used in overhead mode to fill any
-           black gaps where the matrix3d warp doesn't quite reach the canvas edges. -->
+      <!-- AR overlay: live MJPEG behind a transparent canvas. ar-video-bg is a
+           blurred full-frame copy used in overhead mode to fill any black gaps
+           where the matrix3d warp doesn't quite reach the canvas edges.
+           Calibration is authored in the Camera app (machine.cameraCalibration);
+           the previewer only consumes it. -->
       <img id="ar-video-bg" class="ar-video-bg" style="display:none;" alt=""/>
       <img id="ar-video" class="ar-video" style="display:none;" alt=""/>
-      <div id="ar-calibration" class="ar-calibration" style="display:none;">
-        <svg class="ar-cal-svg" preserveAspectRatio="none" viewBox="0 0 1 1">
-          <polygon class="ar-cal-quad" points="" fill="rgba(255,60,60,0.10)" stroke="#ff3c3c" stroke-width="0.003" stroke-linejoin="round"/>
-        </svg>
-        <div class="ar-cal-handle" data-corner="tl">TL</div>
-        <div class="ar-cal-handle" data-corner="tr">TR</div>
-        <div class="ar-cal-handle" data-corner="br">BR</div>
-        <div class="ar-cal-handle" data-corner="bl">BL</div>
-        <!-- Magnifier shown while a handle is held: zoomed crop of the live
-             video with a crosshair at the exact anchor point, so the handle
-             dot doesn't obscure the table corner being aligned. -->
-        <div id="ar-cal-loupe" class="ar-cal-loupe" style="display:none;">
-          <canvas></canvas>
-          <div class="ar-cal-loupe-cross"></div>
-          <div class="ar-cal-loupe-label"></div>
-        </div>
-        <div class="ar-cal-actions">
-          <span class="ar-cal-instruction" data-i18n="previewer.ar.calibration_instruction">Drag the corners to align with your table</span>
-          <button class="ar-cal-save" type="button" data-i18n="previewer.ar.save">Save</button>
-          <button class="ar-cal-cancel" type="button" data-i18n="previewer.ar.cancel">Cancel</button>
-        </div>
-      </div>
 
       <div class="top-readout">
         <div class="code-line" data-i18n-title="previewer.code_line_title" title="Current File Line"></div>
@@ -105,6 +85,7 @@
         <div class="ops-empty" id="ops-empty" style="display: none;" data-i18n="previewer.ops.empty">No operations parsed in file. Use Toolpath Details to set tool defaults, then run the full job.</div>
         <div class="ops-actions">
           <div class="run-now" data-i18n="previewer.ops.run_full_job">Run Full Job</div>
+          <div class="run-not-next" data-i18n-title="previewer.ops.not_next_job_title" title="Only the job at the top of the queue can be run from here" data-i18n="previewer.ops.not_next_job">Job Not at Top of Queue</div>
           <button class="run-trimmed" data-i18n-title="previewer.ops.run_trimmed_title" title="Run only the in/out selection" data-i18n="previewer.ops.run_trimmed">Run Trimmed</button>
           <button class="submit-trimmed" data-i18n-title="previewer.ops.submit_trimmed_title" title="Submit the in/out selection as a new job" data-i18n="previewer.ops.submit_trimmed">Submit Trimmed</button>
           <button class="run-selected-ops" data-i18n-title="previewer.ops.run_selected_title" title="Run only the checked operations" data-i18n="previewer.ops.run_selected">Run Selected</button>
@@ -195,7 +176,10 @@
         <label class="quick-toggle" data-i18n-title="previewer.bottom.material_title" title="Show Material Simulation">
           <input type="checkbox" name="show-material"/> <span data-i18n="previewer.bottom.material">Material</span>
         </label>
-        <span class="ar-recalibrate" id="ar-recalibrate" data-i18n-title="previewer.bottom.recal_title" title="Recalibrate table corners" style="display:none;">⟳ <span data-i18n="previewer.bottom.recalibrate">Recalibrate</span></span>
+        <label class="quick-toggle" data-i18n-title="previewer.bottom.machine_title" title="Show Gantry and Spindle">
+          <input type="checkbox" name="show-machine"/> <span data-i18n="previewer.bottom.machine">Machine</span>
+        </label>
+        <span class="ar-recalibrate" id="ar-recalibrate" data-i18n-title="previewer.bottom.recal_camera_title" title="Open the Camera app to recalibrate the table corners" style="display:none;">⟳ <span data-i18n="previewer.bottom.recalibrate_camera">Calibrate in Camera App</span></span>
         <select name="speed" class="quick-setting" data-i18n-title="previewer.bottom.speed_title" title="Simulation Speed">
           <option value="0.0625">1/16x</option>
           <option value="0.125">1/8x</option>
@@ -268,10 +252,6 @@
           <input name="table-zzoff" type="number" min="-100" max="100"
                  step=".1" value="-1"/>
 
-          <label data-i18n="previewer.settings.lookahead">Live Sync Buffer Compensation (SBP: SBP commands; GCode: gcode lines)</label>
-          <input name="planner-lookahead" type="number" min="0" max="40"
-                step="1" value="5"/>
-
           <h5 data-i18n="previewer.settings.display_opts">Display Options</h5>
 
           <label>
@@ -302,6 +282,20 @@
           <label>
             <input type="checkbox" name="show-tool"/>
             <span data-i18n="previewer.settings.show_tool">Show Tool (Yellow Cone)</span>
+          </label>
+
+          <label>
+            <input type="checkbox" name="show-pivot"/>
+            <span data-i18n="previewer.settings.show_pivot">Show Pivot Trail (5-Axis)</span>
+          </label>
+
+          <label>
+            <span data-i18n="previewer.settings.machine_style">5-Axis Machine Style</span>
+            <select name="machine-style">
+              <option value="outlined" data-i18n="previewer.settings.machine_style_outlined">Outlined</option>
+              <option value="solid" data-i18n="previewer.settings.machine_style_solid">Solid</option>
+              <option value="wireframe" data-i18n="previewer.settings.machine_style_wireframe">Wireframe</option>
+            </select>
           </label>
 
           <label>
@@ -503,6 +497,6 @@
     </div>
 
     <script src="../../static/js/shared-video.js?v=3"></script>
-    <script src="../../preview.js?v=rn1"></script>
+    <script src="../../preview.js?v=rn7"></script>
   </body>
 </html>

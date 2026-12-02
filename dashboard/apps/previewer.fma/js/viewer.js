@@ -17,7 +17,8 @@ var Table         = require('./table');
 var Tool          = require('./tool');
 var Gui           = require('./gui');
 var PointCloud    = require('./pointcloud');
-var Material      = require('./material');  // ADD THIS
+var Material      = require('./material');
+var FiveAxis      = require('./fiveaxis');  // ADD THIS
 
 module.exports = function(container) {
   var self = this;
@@ -83,6 +84,13 @@ module.exports = function(container) {
       tableBounds.offloc.x = tableBounds.loc.x - xoff;      // keeping it simple by offsetting table not scene
       tableBounds.offloc.y = tableBounds.loc.y - yoff;
       tableBounds.offloc.z = zoff;
+  }
+
+
+  // Which axis the gantry beam spans (machine.gantry_axis), for the machine
+  // model that marks the tool position.
+  self.setGantryAxis = function (axis) {
+      self.tool.setGantryAxis(axis);
   }
 
 
@@ -191,29 +199,7 @@ module.exports = function(container) {
           }
       });
 
-      // Z ceiling is fixed at machine_z = 0 (homed top) regardless of envelope.zmax.
-      // No Z min check — low Z in a CAM file is cut depth and depends on bit length.
-      // g55z of exactly 0 means Z has never been zeroed (a real zero always lands
-      // at a fractional offset) — skip the Z check rather than flag every file.
-      var bMaxZ = bounds.max.z;
-      if (typeof bMaxZ === 'number' && g55.z !== 0) {
-          var machineMaxZ = bMaxZ + g55.z;
-          if (machineMaxZ > 0) {
-              violations.push({ axis: 'z', direction: 'max', overage: machineMaxZ });
-          }
-      }
-      // Zeroed or not, the file's own Z range is a hard constraint: if it spans
-      // more than the machine's total Z travel, it goes out of bounds no matter
-      // where Z is zeroed. Travel is ceiling (machine 0 — zmax is not
-      // meaningful for Z) down to envelope.zmin.
-      var bMinZ = bounds.min.z;
-      if (typeof bMaxZ === 'number' && typeof bMinZ === 'number' &&
-          typeof env.zmin === 'number') {
-          var zTravel = -env.zmin;
-          if (zTravel > 0 && bMaxZ - bMinZ > zTravel) {
-              violations.push({ axis: 'z', direction: 'span', overage: bMaxZ - bMinZ - zTravel });
-          }
-      }
+      // Z is deliberately not checked — see runtime/bounds.js checkAgainstEnvelope.
       if (violations.length) {
           self.gui.showSoftLimitWarning(violations, softLimits.units);
       } else {
@@ -248,7 +234,6 @@ module.exports = function(container) {
     self.refresh();
     if (self.ar && (self.ar.enabled || self.ar.overhead)) {
       if (self._syncAROverlayDims) self._syncAROverlayDims();
-      if (typeof _renderCalHandles === 'function' && self.ar.calibrating) _renderCalHandles();
       // While entering or animating AR/overhead, skip camera setup so
       // the in-flight transition can interpolate from / to the right
       // poses without being snapped to ortho or AR each resize tick.
@@ -418,8 +403,14 @@ module.exports = function(container) {
       };
     }
 
+    // Likewise the lowest X/Y any cutting move reaches in the full file
+    // (see stockExtentsXY).
+    if (isFirstLoad) self.originalCutMin = cutMinXY();
+
     // Check the full-file extents against the machine soft-limit envelope.
-    checkSoftLimits(self.originalBounds);
+    // A rotary file's drawn path is wrapped around the work, so its extents
+    // say nothing about axis travel; check what the axes actually do.
+    checkSoftLimits(self.path.rotary || self.path.fiveAxis ? self.path.machineBounds : self.originalBounds);
 
     // Always use original bounds for material, camera, and scene setup
     var sceneBounds = self.originalBounds;
@@ -428,7 +419,8 @@ module.exports = function(container) {
     updateLights(sceneBounds);
     self.dims.update(sceneBounds, self.isMetric());
     self.axes.update(size);
-    self.tool.update(size, self.path.position);
+    self.tool.setBitDiameter(self.defaultTool.toolDiameter);
+    self.tool.update(size, self.path.position, self.isMetric());
 
     // Lift toolpath fractionally so on-surface segments don't z-fight the stock top.
     if (self.path.obj) self.path.obj.position.z = self.isMetric() ? 0.13 : 0.005;
@@ -439,15 +431,16 @@ module.exports = function(container) {
     var materialTop = getEffectiveZOrigin() === 'table' ? stockThickness : 0;
 
     // Expand bounds to include material block
+    var stockXY = stockExtentsXY(sceneBounds);
     var materialBounds = {
       min: {
-        x: sceneBounds.min.x - 0.5,  // Add margin
-        y: sceneBounds.min.y - 0.5,
+        x: stockXY.min.x,
+        y: stockXY.min.y,
         z: materialTop - stockThickness  // Bottom of stock
       },
       max: {
-        x: sceneBounds.max.x + 0.5,
-        y: sceneBounds.max.y + 0.5,
+        x: stockXY.max.x,
+        y: stockXY.max.y,
         z: materialTop  // Top at Z=0
       }
     };
@@ -455,6 +448,10 @@ module.exports = function(container) {
     // Align table surface with the bottom of the material
     var materialBottom = materialTop - stockThickness;
     self.table.setZZoff(materialBottom);
+    buildRotaryStock();
+    buildFiveAxis();
+    self.tool.setBitDiameter(self.defaultTool.toolDiameter);
+    self.tool.refresh();
 
     // Tool info is now per-operation; initial material diameter uses the first
     // operation's tool when available, falling back to the Setup default tool.
@@ -490,29 +487,9 @@ module.exports = function(container) {
       var restored = self.restoreViewState();
 
       // If no saved state, position camera in ISO orientation
-      if (!restored) {
-        var center = util.getCenter(sceneBounds);
-        var dims = util.getDims(sceneBounds);
-        var zoom = 0.75 * size / Math.tan(Math.PI / 8);
-
-        var camera = [center[0], center[1], center[2]];
-        camera[1] -= (zoom + dims[1] / 2) / 1.4;
-        camera[2] += (zoom + dims[2] / 2) / 1.4;
-
-        self.controls.reset();
-        self.camera.position.set(camera[0], camera[1], camera[2]);
-        self.controls.target.set(center[0], center[1], center[2]);
-
-        // Apply zoom and near plane if in ortho mode
-        if (self.isOrtho) {
-          self.orthographicCamera.zoom = 2.0;
-          self.orthographicCamera.near = self.orthoNearClip;
-          self.orthographicCamera.updateProjectionMatrix();
-        }
-
-        self.controls.update();
-      }
+      if (!restored) frameISO(sceneBounds);
     }
+    loadFrame = null;
 
     // Tag each move with tool info so the material simulation can switch
     // bit size/type per operation; with no parsed ops, every move inherits
@@ -538,8 +515,184 @@ module.exports = function(container) {
     });
   }
 
+  // ---- Rotary (indexer) files ----------------------------------------
+  // path.js draws the toolpath wrapped onto the workpiece. Here: a simple
+  // round blank and chuck that turn with it, a fixed headstock, and the
+  // turning of the whole work group to the indexer angle being played.
+  var rotaryParts = [];
+
+  function clearRotaryStock() {
+    rotaryParts.forEach(function (o) {
+      if (o.parent) o.parent.remove(o);
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) o.material.dispose();
+    });
+    rotaryParts = [];
+  }
+
+  function buildRotaryStock() {
+    clearRotaryStock();
+    var r = self.path.rotary;
+    if (!r || !r.centre) return;
+
+    var d = self.isMetric() ? 25.4 : 1;
+    var along = r.axis;                         // 'x' or 'y'
+    var mb = self.path.machineBounds;
+    var lo = mb.min[along] - 1 * d, hi = mb.max[along] + 1 * d;
+    var length = hi - lo;
+    // The deepest cut is the largest round that is certainly still there.
+    var radius = r.minRadius > 0 ? r.minRadius * 0.99 : 0;
+    var outer = Math.max(r.maxRadius || 0, radius, 0.5 * d);
+
+    function place(mesh, centreAlong, parent) {
+      if (along === 'x') mesh.rotation.z = Math.PI / 2;   // cylinder axis Y -> X
+      mesh.position.set(r.centre[0], r.centre[1], r.centre[2]);
+      mesh.position[along] = centreAlong;
+      parent.add(mesh);
+      rotaryParts.push(mesh);
+    }
+
+    if (radius > 0) {
+      place(new THREE.Mesh(
+        new THREE.CylinderBufferGeometry(radius, radius, length, 48),
+        new THREE.MeshPhongMaterial({color: 0xd4b585, shininess: 10})),
+        (lo + hi) / 2, self.path.work);
+    }
+
+    // Chuck turns with the work; the headstock behind it does not.
+    var chuckLen = 1 * d, chuckR = outer * 0.6 + 0.5 * d;
+    place(new THREE.Mesh(
+      new THREE.CylinderBufferGeometry(chuckR, chuckR, chuckLen, 6),
+      new THREE.MeshPhongMaterial({color: 0x4a4a4a, shininess: 30})),
+      lo - chuckLen / 2, self.path.work);
+
+    var headLen = 3 * d, headSize = 2 * chuckR + 1 * d;
+    var head = new THREE.Mesh(
+      new THREE.BoxBufferGeometry(headSize, headLen, headSize),
+      new THREE.MeshPhongMaterial({color: 0x1f3a6e, shininess: 30}));
+    place(head, lo - chuckLen - headLen / 2, self.scene);
+
+    // The table sits under the indexer, not through the middle of the work.
+    self.table.setZZoff(r.centre[2] - headSize / 2);
+  }
+
+  // Turn the work to the angle being played and return where the tool is
+  // on the machine for a path position given on the workpiece.
+  function placeRotaryWork(position) {
+    var r = self.path.rotary;
+    if (!r || !r.centre) return position;
+    var work = self.path.work;
+    var c = new THREE.Vector3(r.centre[0], r.centre[1], r.centre[2]);
+    work.quaternion.setFromAxisAngle(r.axisVector, self.path.workAngle(self.path.angle));
+    // Rotation about the axis through c, not through the origin.
+    work.position.copy(c).sub(c.clone().applyQuaternion(work.quaternion));
+    return self.path.unwrapPoint(position, self.path.angle);
+  }
+
+
+  // ---- 5-axis files ---------------------------------------------------
+  // Ported from the ShopBot Labs 5-axis visualizer: the path is the trail
+  // of the tool tip, a second trail follows the A/B pivot, and the machine
+  // is drawn with its turret and tilting spindle.
+  var fiveModel = null;
+  var pivotTrail = null;
+  var fiveSettings = null;
+
+  self.setFiveAxis = function (config, units) {
+    var k = FiveAxis.settings(config, units === 'mm' ? 25.4 : 1);
+    // The Z column is as long as the machine's Z travel unless told otherwise.
+    var env = softLimits && softLimits.envelope;
+    if (!(config && config.zTravel) && env && isFinite(env.zmax - env.zmin) && env.zmax > env.zmin)
+      k.zTravel = env.zmax - env.zmin;
+    fiveSettings = k;
+    self.path.fiveAxisSettings = k;
+  }
+
+  function machineStyle() { return cookie.get('machine-style', 'outlined'); }
+
+  function clearFiveAxis() {
+    if (fiveModel) FiveAxis.dispose(fiveModel);
+    fiveModel = null;
+    if (pivotTrail) {
+      self.scene.remove(pivotTrail);
+      pivotTrail.geometry.dispose();
+      pivotTrail.material.dispose();
+    }
+    pivotTrail = null;
+  }
+
+  function buildFiveAxis() {
+    clearFiveAxis();
+    var k = self.path.fiveAxis;
+    self.tool.setHidden(!!k);
+    if (!k) return;
+
+    // Gantry posts stand at the table's Y edges; the tip is on the table
+    // at height zero.
+    self.table.setZZoff(0);
+    var table = self.table.table;
+    var half = table.geometry.parameters.height / 2;
+    fiveModel = FiveAxis.buildMachine(k, table.position.y - half, table.position.y + half);
+    FiveAxis.setStyle(fiveModel, machineStyle());
+    fiveModel.root.visible = !!parseInt(cookie.get('show-machine', 1));
+    self.scene.add(fiveModel.root);
+
+    // Pivot trail, set slightly aside so it does not hide the tip trail
+    // where the two coincide.
+    var moves = self.path.moves, pts = [];
+    for (var i = 0; i < moves.length; i++) {
+      var mv = moves[i];
+      if (!mv.m0 || mv.rapid) continue;
+      [[mv.m0, mv.rot0], [mv.m1, mv.rot1]].forEach(function (e) {
+        var p = FiveAxis.pivot(FiveAxis.tune([e[0][0], e[0][1], e[0][2], e[1][0], e[1][1]], k), k);
+        pts.push(p[0] + 0.15 * k.unit, p[1], p[2]);
+      });
+    }
+    var geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    pivotTrail = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({color: 0x4488ff}));
+    pivotTrail.frustumCulled = false;
+    pivotTrail.visible = !!parseInt(cookie.get('show-pivot', 1));
+    self.scene.add(pivotTrail);
+
+    placeFiveAxis();
+  }
+
+  function placeFiveAxis() {
+    var k = self.path.fiveAxis;
+    if (!k || !fiveModel) return;
+    var m = self.path.machineState || [0, 0, 0, 0, 0];
+    FiveAxis.updateMachine(fiveModel, FiveAxis.tune(m, k), k);
+  }
+
+  util.connectSetting('machine-style', machineStyle(), function (style) {
+    cookie.set('machine-style', style);
+    if (fiveModel) FiveAxis.setStyle(fiveModel, style);
+    self.refresh();
+  });
+
+  // The bottom-bar Machine toggle hides the 5-axis machine too (the tool
+  // widget owns the setting and its cookie).
+  util.connectSetting('show-machine', parseInt(cookie.get('show-machine', 1)), function (show) {
+    if (fiveModel) fiveModel.root.visible = !!show;
+    self.refresh();
+  });
+
+  util.connectSetting('show-pivot', parseInt(cookie.get('show-pivot', 1)), function (show) {
+    cookie.set('show-pivot', show ? 1 : 0);
+    if (pivotTrail) pivotTrail.visible = !!show;
+    self.refresh();
+  });
+
+
   function computeMaterial(onDone) {
     if (!self.material || !self.path || !self._materialParams) {
+      if (onDone) onDone();
+      return;
+    }
+    if (self.path.rotary || self.path.fiveAxis) {
+      // The height-map stock cannot represent turned or tilted-tool work.
+      self.material.clear();
       if (onDone) onDone();
       return;
     }
@@ -562,6 +715,51 @@ module.exports = function(container) {
         }
       );
     });
+  }
+
+  // Lowest X and Y reached by any cutting (non-rapid) move in the loaded
+  // path, or null if nothing cuts.
+  function cutMinXY() {
+    var moves = self.path && self.path.moves;
+    if (!moves || !moves.length) return null;
+    var minX = Infinity, minY = Infinity;
+    for (var i = 0; i < moves.length; i++) {
+      var m = moves[i];
+      if (m.rapid) continue;
+      if (m.start[0] < minX) minX = m.start[0];
+      if (m.end[0]   < minX) minX = m.end[0];
+      if (m.start[1] < minY) minY = m.start[1];
+      if (m.end[1]   < minY) minY = m.end[1];
+    }
+    if (!isFinite(minX) || !isFinite(minY)) return null;
+    return { x: minX, y: minY };
+  }
+
+  // X/Y extents of the stock drawn for the material preview.
+  //
+  // The previewer does not know the real sheet, so the stock is the path's
+  // extents plus a margin, there to show the full width of cuts that run
+  // along the edge of the path and a little material around them.
+  //
+  // On the low side that margin used to push the stock past work zero. With
+  // X/Y zeroed at the corner of the sheet (the usual case) that made the
+  // stock hang off the edge of the table and look off-centre. So: on an axis
+  // where no cutting move goes below zero, the stock stops at zero. Where a
+  // cut does go negative (work zero in the middle of the part), the margin
+  // is kept so nothing is lopped off.
+  var STOCK_MARGIN = 0.5;
+  function stockExtentsXY(sceneBounds) {
+    var out = {
+      min: { x: sceneBounds.min.x - STOCK_MARGIN, y: sceneBounds.min.y - STOCK_MARGIN },
+      max: { x: sceneBounds.max.x + STOCK_MARGIN, y: sceneBounds.max.y + STOCK_MARGIN }
+    };
+    var cutMin = self.originalCutMin;
+    ['x', 'y'].forEach(function (a) {
+      // No cutting moves at all: go by every move, rapids included.
+      var lowest = cutMin ? cutMin[a] : sceneBounds.min[a];
+      if (lowest >= -1e-6 && out.min[a] < 0 && out.max[a] > 0) out.min[a] = 0;
+    });
+    return out;
   }
 
   // Assign toolInfo from operations to each move based on sourceLine ranges.
@@ -604,6 +802,110 @@ module.exports = function(container) {
     }
   }
 
+
+  // Point the camera at `b` in the default ISO orientation.
+  function frameISO(b) {
+    var size = util.maxDim(b);
+    var center = util.getCenter(b);
+    var dims = util.getDims(b);
+    var zoom = 0.75 * size / Math.tan(Math.PI / 8);
+
+    var camera = [center[0], center[1], center[2]];
+    camera[1] -= (zoom + dims[1] / 2) / 1.4;
+    camera[2] += (zoom + dims[2] / 2) / 1.4;
+
+    self.controls.reset();
+    self.camera.position.set(camera[0], camera[1], camera[2]);
+    self.controls.target.set(center[0], center[1], center[2]);
+
+    // Apply zoom and near plane if in ortho mode
+    if (self.isOrtho) {
+      self.orthographicCamera.zoom = 2.0;
+      self.orthographicCamera.near = self.orthoNearClip;
+      self.orthographicCamera.updateProjectionMatrix();
+    }
+
+    self.controls.update();
+  }
+
+  // ---- Painting the path while the file is still being processed ----
+  //
+  // The path's line buffers are in the scene as they fill (path.js), so all
+  // this has to do is aim the camera and redraw now and then.
+
+  // Extents the engine recorded for the job when it was queued (set by the
+  // app before the g-code arrives). Lets the camera be aimed at the whole
+  // job from the first paint instead of chasing the path as it grows.
+  var expectedBounds = null;
+  self.setExpectedBounds = function (b) {
+    expectedBounds = usableBox(b) ? b : null;
+  };
+
+  // What the camera was last aimed at during this load: a box, or
+  // 'restored' when a saved view was put back. Cleared when the load ends.
+  var loadFrame = null;
+  var lastLoadPaint = 0;
+  // Redraws get more expensive as the path grows; a few a second is plenty
+  // to watch it arrive and keeps a weak GPU from slowing the load.
+  var LOAD_PAINT_MS = 200;
+
+  function usableBox(b) {
+    if (!b || !b.min || !b.max) return false;
+    return ['x', 'y', 'z'].every(function (a) {
+      return typeof b.min[a] === 'number' && isFinite(b.min[a]) &&
+             typeof b.max[a] === 'number' && isFinite(b.max[a]);
+    }) && (b.max.x > b.min.x || b.max.y > b.min.y || b.max.z > b.min.z);
+  }
+
+  // Is box `inner` inside box `outer`, give or take `slack` of outer's size?
+  function boxContains(outer, inner, slack) {
+    return ['x', 'y', 'z'].every(function (a) {
+      var pad = slack * Math.max(outer.max[a] - outer.min[a], 1e-6) + 1e-6;
+      return inner.min[a] >= outer.min[a] - pad && inner.max[a] <= outer.max[a] + pad;
+    });
+  }
+
+  function copyBox(b) {
+    return { min: { x: b.min.x, y: b.min.y, z: b.min.z }, max: { x: b.max.x, y: b.max.y, z: b.max.z } };
+  }
+
+  function frameWhileLoading() {
+    // Only the first load of a file aims the camera (as in pathLoaded); a
+    // reload for operation filtering keeps the view. AR / overhead poses
+    // come from the camera calibration and must not be touched.
+    if (self.originalBounds) return;
+    if (self.ar && (self.ar.enabled || self.ar.overhead)) return;
+    if (loadFrame === 'restored') return;
+
+    var sofar = self.path.bounds;
+    if (!usableBox(sofar)) return;
+
+    if (loadFrame === null && self.restoreViewState()) {
+      loadFrame = 'restored';
+      return;
+    }
+
+    // Prefer the job's recorded extents, unless the path has already left
+    // them (different units, or a file changed since it was queued).
+    var want = expectedBounds && boxContains(expectedBounds, sofar, 0.1) ? expectedBounds : sofar;
+    if (loadFrame && boxContains(loadFrame, want, 0.02)) return;
+    loadFrame = copyBox(want);
+    frameISO(loadFrame);
+  }
+
+  function pathPartial() {
+    var now = performance.now();
+    if (now - lastLoadPaint < LOAD_PAINT_MS) return;
+    lastLoadPaint = now;
+    try {
+      self.path.showProgress();
+      frameWhileLoading();
+      self.refresh();
+    } catch (e) {
+      // Painting early is a nicety; the load itself must carry on.
+      console.warn('Progressive path paint failed:', e);
+    }
+  }
 
   function pathProgress(progress) {
     self.gui.showLoadingProgress(progress);
@@ -735,14 +1037,17 @@ module.exports = function(container) {
     var materialBottom = materialTop - stockThickness;
     self._materialParams.thickness = stockThickness;
     self._materialParams.materialTop = materialTop;
+    var stockXY = stockExtentsXY(sceneBounds);
     self._materialParams.bounds = {
-      min: { x: sceneBounds.min.x - 0.5, y: sceneBounds.min.y - 0.5, z: materialBottom },
-      max: { x: sceneBounds.max.x + 0.5, y: sceneBounds.max.y + 0.5, z: materialTop }
+      min: { x: stockXY.min.x, y: stockXY.min.y, z: materialBottom },
+      max: { x: stockXY.max.x, y: stockXY.max.y, z: materialTop }
     };
     if (!self.operations || self.operations.length === 0) {
       self._materialParams.toolDia = self.defaultTool.toolDiameter || 0.25;
     }
     self.table.setZZoff(materialBottom);
+    self.tool.setBitDiameter(self.defaultTool.toolDiameter);
+    self.tool.refresh();
     if (self.path.moves && self.path.moves.length) {
       tagMovesWithToolInfo();
       computeMaterial(function() {
@@ -1010,6 +1315,9 @@ module.exports = function(container) {
       self.path.clearPath();
     }
 
+    // Used only for rotary files zeroed on the surface: Setup's material
+    // thickness is taken as the blank's diameter.
+    self.path.rotaryStockRadius = getEffectiveStockThickness() / 2;
     self.path.load(gcode, pathLoaded);
   }
 
@@ -1113,6 +1421,7 @@ module.exports = function(container) {
       self.dims.update(self.path.bounds, metric);
       self.grid.update(tableBounds, metric);
       self.table.update(tableBounds, metric);
+      if (self.tool) self.tool.refresh();
     }
   }
 
@@ -1133,62 +1442,181 @@ module.exports = function(container) {
   }
 
 
+  // ── Live cut tracking ────────────────────────────────────────────────
+  //
+  // status.line is the N-number most recently ACCEPTED BY THE G2 PLANNER,
+  // which runs ahead of the tool by however many moves fit in the planner
+  // buffer — a depth that varies constantly with move length and curvature.
+  // The reported position, by contrast, is the tool's actual location. So:
+  // the position is the ground truth, and the line is only useful as an
+  // upper bound ("the tool cannot be past this move yet").
+  //
+  // Three rules keep the display smooth and honest:
+  //  1. Coalesce: status reports are folded to at most one visual update
+  //     per animation frame (there is no continuous render loop — every
+  //     update renders synchronously, and processing each report during a
+  //     fast cut backlogs the socket queue until the preview replays stale
+  //     history).
+  //  2. Anchor to position: pick the move nearest the reported position
+  //     within the window [last live move .. planner-line move] instead of
+  //     subtracting a fixed "lookahead" constant from the planner line.
+  //  3. Monotonic: within a run the displayed progress never steps
+  //     backwards — a projection that lands slightly behind freezes the
+  //     cone briefly instead of visibly running in reverse.
+  var liveStatus = null;   // newest unprocessed {line, position}
+  var liveRAF = null;      // pending coalescing frame, if any
+  var liveMoveIdx = 0;     // last live move index (monotonic lower bound)
+  var liveTime = 0;        // last displayed path time (monotonic)
+
+  function resetLiveTracking() {
+    liveStatus = null;
+    if (liveRAF !== null) {
+      window.cancelAnimationFrame(liveRAF);
+      liveRAF = null;
+    }
+    liveMoveIdx = 0;
+    liveTime = 0;
+  }
+
   self.updateStatus = function(line, position) {
-    // TODO this is a problem as the line number being reported is a relatively arbitrary
-    // ... gcode N number, not the actual line number in the file
-    // ... and the previewer lines are just an array of lines that are previewer executable
-    // ... which does not include a number of sbp type lines
-    // SO ... as a very crude first approximation, we just look for the gcode start and go from there
-    // DO THAT BY Extracting the line number from the first element of the gcode array
-  
-  
     if (!self.path || !self.path.loaded || !self.path.gcode || !self.path.gcode.length) return;
     if (!self.nLineMap || !line) return;
+    liveStatus = { line: line, position: position };
+    if (liveRAF === null) {
+      liveRAF = window.requestAnimationFrame(function () {
+        liveRAF = null;
+        var s = liveStatus;
+        liveStatus = null;
+        if (s) applyLiveStatus(s.line, s.position);
+      });
+    }
+  }
 
-    // Subtract the planner buffer compensation (in N-numbers).
-    // For GCode files: 1 N-number = 1 gcode line, so comp=20 means "show 20 lines behind planner"
-    // For SBP files:   1 N-number = 1 SBP command, so comp=5 means "5 commands behind planner"
-    var comp = parseInt(cookie.get('planner-lookahead', 5));
-    var targetN = line - comp;
+  function applyLiveStatus(line, position) {
+    if (!self.path || !self.path.loaded || !self.path.moves.length) return;
+    var moves = self.path.moves;
+    // Rotary files: the path is drawn on the workpiece, so the reported
+    // machine position is carried there by the reported indexer (B) angle.
+    var machinePosition = position;
+    if (self.path.rotary && position && typeof position[4] === 'number')
+      position = self.path.wrapPoint(position, position[4]);
+    // 5-axis files are drawn by the tool tip, so match on that.
+    if (self.path.fiveAxis && position && typeof position[4] === 'number')
+      position = FiveAxis.tipOf([position[0], position[1], position[2],
+                                 position[3] || 0, position[4]], self.path.fiveAxis);
 
-    // Backward search: find the largest N <= targetN that has a mapped move.
-    // Handles gaps from preamble lines (no motion), non-motion commands, etc.
-    var moveIdx;
+    // Upper bound: backward search for the largest mapped N <= the planner
+    // line. Handles gaps from preamble lines, non-motion commands, etc.
+    var upperIdx;
     var limit = 200;
-    for (var n = targetN; n >= 0 && limit-- > 0; n--) {
+    for (var n = line; n >= 0 && limit-- > 0; n--) {
       if (n in self.nLineMap) {
-        moveIdx = self.nLineMap[n];
+        upperIdx = self.nLineMap[n];
         break;
       }
     }
+    if (upperIdx === undefined) upperIdx = 0;
+    if (upperIdx >= moves.length) upperIdx = moves.length - 1;
 
-    if (moveIdx === undefined) moveIdx = 0;
-    if (moveIdx >= self.path.moves.length) moveIdx = self.path.moves.length - 1;
+    // nLineMap points at the FIRST move of the mapped line, but arcs are
+    // linearized into hundreds of little moves that all share one gcode
+    // line - extend the bound through the whole same-line run, or progress
+    // along an arc falls outside the window and the cone pins to the arc's
+    // first segment until the next line arrives.
+    var upperLine = moves[upperIdx].getLine();
+    while (upperIdx + 1 < moves.length && moves[upperIdx + 1].getLine() === upperLine)
+      upperIdx++;
 
-    // setMoveLinePosition handles the fine positioning within the move using
-    // the reported hardware coordinates — pins the preview icon to actual position
-    var moveLine = self.path.moves[moveIdx].getLine();
-    self.path.setMoveLinePosition(moveLine, position);
+    if (upperIdx < liveMoveIdx) upperIdx = liveMoveIdx;
 
-    // Show both GCode and (when this is an SBP-derived run) SBP source line.
-    if (self.path.setCurrentLine) {
-      var liveMove = self.path.moves[moveIdx];
-      self.path.setCurrentLine(
-        liveMove.getLine(),
-        self.isSBP ? liveMove.sourceLine : undefined
-      );
+    // Anchor: the move nearest the reported position inside the window.
+    // The window is normally the planner depth (tens of moves) plus the
+    // current line's segment run; cap the scan so opening the previewer
+    // mid-job doesn't walk the whole file (the first update then snaps
+    // into the right neighborhood).
+    var first = liveMoveIdx;
+    if (upperIdx - first > 2000) first = upperIdx - 2000;
+    var best = upperIdx;
+    var bestDist;
+    var t;
+    if (position && typeof position[0] === 'number') {
+      for (var i = first; i <= upperIdx; i++) {
+        var d = moves[i].distanceTo(position);
+        if (bestDist === undefined || d < bestDist) {
+          best = i;
+          bestDist = d;
+        }
+      }
+      t = moves[best].timeNearest(position);
+
+      // Off-path motion: the entry jog (the preview's path starts at
+      // 0,0,0, but the real tool rapids in from wherever it was parked)
+      // or a keypad reposition during a feedhold. There is nothing on
+      // the path to project onto, so track reality: park the path state
+      // where it is and put the cone on the reported position. As the
+      // tool converges on the path the distance drops under the
+      // tolerance and tracking snaps back on seamlessly. The tolerance
+      // leaves room for small real deviations (e.g. Z leveling).
+      var offPathTol = self.isMetric() ? 6 : 0.25;
+      if (bestDist > offPathTol) {
+        self.path.pause();
+        self.tool.setPosition(machinePosition);
+        self.refresh();
+        return;
+      }
+    } else {
+      t = moves[best].getStartTime();
+    }
+    if (t < liveTime) t = liveTime;
+
+    liveMoveIdx = best;
+    liveTime = t;
+
+    self.path.pause();
+    self.path.setMoveTime(t);
+  }
+
+  // Follow the physical tool outside of job tracking (manual keypad /
+  // pendant jogs): move only the cone, leaving path/progress state alone.
+  // Coalesced to one render per animation frame, like the live updates.
+  var trackPos = null;
+  var trackRAF = null;
+  self.trackPosition = function (position) {
+    if (!position || typeof position[0] !== 'number') return;
+    trackPos = position;
+    if (trackRAF === null) {
+      trackRAF = window.requestAnimationFrame(function () {
+        trackRAF = null;
+        var p = trackPos;
+        trackPos = null;
+        if (p) {
+          self.tool.setPosition(p);
+          self.refresh();
+        }
+      });
     }
   }
-  
+
   // Called when G2 finishes streaming (state leaves 'running' while job exists).
   // Animates the remaining moves in the planner buffer before any modal appears.
   self.finishLive = function() {
+    // Drop any coalesced status still pending — applying it after play()
+    // starts would pause() the finishing animation.
+    liveStatus = null;
+    if (liveRAF !== null) {
+      window.cancelAnimationFrame(liveRAF);
+      liveRAF = null;
+    }
     self.path.play();
   }
 
-  self.jobStarted = function () {container.addClass('live')}
+  self.jobStarted = function () {
+    resetLiveTracking();
+    container.addClass('live');
+  }
 
   self.jobEnded = function () {
+    resetLiveTracking();
     // If finishLive() animation is still running, let it finish naturally.
     // If not (e.g. direct-to-idle with no pause), jump to end instantly.
     if (typeof self.path.animationFrame === 'undefined') {
@@ -1198,7 +1626,8 @@ module.exports = function(container) {
   }
 
   function updatePosition (position) {
-    self.tool.setPosition(position);
+    placeFiveAxis();
+    self.tool.setPosition(placeRotaryWork(position));
     if (self.gui) self.gui.updateTimeline(self.path.moveTime);
     self.refresh();
   }
@@ -1462,7 +1891,22 @@ module.exports = function(container) {
   })();
 
   // Method to save current view state
+  // A camera pose is only worth keeping (or restoring) if every number is
+  // finite and the camera isn't sitting on its own orbit target — at radius
+  // ~0 OrbitControls scales every rotate/pan/zoom to nothing and the view
+  // is frozen. NaN poses additionally stringify to null, so one bad save
+  // used to freeze every later previewer load in the tab.
+  function viewPoseUsable(pos, target) {
+    var vals = [pos.x, pos.y, pos.z, target.x, target.y, target.z];
+    for (var i = 0; i < vals.length; i++) {
+      if (typeof vals[i] !== 'number' || !isFinite(vals[i])) return false;
+    }
+    var dx = pos.x - target.x, dy = pos.y - target.y, dz = pos.z - target.z;
+    return (dx * dx + dy * dy + dz * dz) > 1e-12;
+  }
+
   self.saveViewState = function() {
+    if (!viewPoseUsable(self.camera.position, self.controls.target)) return;
     var viewState = {
       mode: self.isOrtho ? 'ortho' : 'perspective',
       position: {
@@ -1488,12 +1932,21 @@ module.exports = function(container) {
       if (!viewStateStr) return false;
       
       var viewState = JSON.parse(viewStateStr);
-      
+
       // Make sure we're using the right camera before restoring
       if (viewState.mode !== (self.isOrtho ? 'ortho' : 'perspective')) {
         return false;
       }
-      
+
+      // Refuse a degenerate saved pose (older builds could persist a
+      // NaN-poisoned camera as nulls) — drop it and let the caller fall
+      // back to default framing instead of restoring a frozen view.
+      if (!viewState.position || !viewState.target ||
+          !viewPoseUsable(viewState.position, viewState.target)) {
+        sessionStorage.removeItem('preview-view-state');
+        return false;
+      }
+
       if (viewState.position) {
         self.camera.position.set(
           viewState.position.x,
@@ -1562,7 +2015,7 @@ module.exports = function(container) {
   self.grid = new Grid(self.scene, self.refresh);
   self.table = new Table(self.scene, self.refresh);
   self.axes = new Axes(self.scene, self.refresh);
-  self.tool = new Tool(self.scene, self.refresh);
+  self.tool = new Tool(self.scene, self.refresh, function () { return self.table.table; });
   self.pointcloud = new PointCloud(self.scene, self.refresh);
   self.material = new Material(self.scene, self.refresh);
 
@@ -1570,6 +2023,7 @@ module.exports = function(container) {
   self.path = new Path(self.scene, {
     metric: self.setPathMetric,
     progress: pathProgress,
+    partial: pathPartial,
     position: updatePosition,
     update: self.refresh,
     materialUpdate: function(start, end, isArcSegment) {
@@ -2013,11 +2467,6 @@ module.exports = function(container) {
   // Units
   util.connectSetting('units', self.units, self.setUnits);
 
-  // Planner lookahead compensation
-  util.connectSetting('planner-lookahead', parseInt(cookie.get('planner-lookahead', 5)), function(v) {
-      cookie.set('planner-lookahead', v);
-  });
-
   // Add method to load point cloud from config
   self.loadPointCloud = function(config) {
     if (config && config.opensbp && config.opensbp.transforms &&
@@ -2047,8 +2496,15 @@ module.exports = function(container) {
       calibrating: false,
       cameraPort: null,
       corners: null,           // persisted {tl, tr, br, bl} as {x,y} fractions [0..1]
+      edges: null,             // persisted barrel-correction midpoints: subset of
+                               // {tm, rm, bm, lm} as {x,y} fractions — only the
+                               // handles the user actually moved are stored;
+                               // absent keys mean "projective default" (no bow)
       _draftCorners: null,     // working copy during drag-to-calibrate
+      _draftEdges: null,       // working edge midpoints during calibration
+      _edgeTouched: null,      // {tm:bool,...} - which edges the user has moved
       _backupCorners: null,    // pre-calibration snapshot for Cancel
+      _backupEdges: null,
       _dragging: null,
       _savedView: null,
       // 2D zoom/pan applied as CSS transform on top of the AR composite
@@ -2105,6 +2561,55 @@ module.exports = function(container) {
       ].map(function (n) { return n.toFixed(8); }).join(',') + ')';
   }
 
+  // Apply a 3x3 homography to a 2D point.
+  function _h_apply(H, p) {
+      var w = H[2][0] * p[0] + H[2][1] * p[1] + H[2][2];
+      return [(H[0][0] * p[0] + H[0][1] * p[1] + H[0][2]) / w,
+              (H[1][0] * p[0] + H[1][1] * p[1] + H[1][2]) / w];
+  }
+
+  // ---- Barrel-distortion edge handles ------------------------------------
+  //
+  // A single 4-corner homography keeps straight lines straight, but lens
+  // (barrel) distortion bows the table's edges in the raw video — so the
+  // overlay aligns at the corners and drifts at mid-edge. The edge-midpoint
+  // handles (tm/rm/bm/lm) let the user mark where each table edge's midpoint
+  // ACTUALLY appears. Until touched they track the projective midpoint
+  // (below), which carries zero correction; once dragged, the warp switches
+  // to four piecewise homography patches over the 3x3 lattice of corners,
+  // edge midpoints and a Coons-interpolated center.
+
+  var EDGE_KEYS = ['tm', 'rm', 'bm', 'lm'];
+  // Edge key → [cornerA, cornerB] index into TL,TR,BR,BL order.
+  var EDGE_PAIRS = { tm: [0, 1], rm: [1, 2], bm: [2, 3], lm: [3, 0] };
+
+  // Where the midpoints of the table edges land in the raw video if the lens
+  // had no distortion: map the canvas-space envelope edge midpoints back
+  // through the inverse of the 4-corner homography. Returns fractions, or
+  // null if the canvas has no size yet. Framing-independent (the same dst
+  // frame builds the homography and the midpoints, so it cancels).
+  function _projectiveEdgeDefaults(corners) {
+      var size = _previewSize();
+      if (!size.w || !size.h) return null;
+      var src = [
+          [corners.tl.x * size.w, corners.tl.y * size.h],
+          [corners.tr.x * size.w, corners.tr.y * size.h],
+          [corners.br.x * size.w, corners.br.y * size.h],
+          [corners.bl.x * size.w, corners.bl.y * size.h],
+      ];
+      var dst = _envelopeCornersInCanvasPx();
+      var Hinv = _h_quadToQuad(dst, src);  // canvas → video px
+      var out = {};
+      EDGE_KEYS.forEach(function (k) {
+          var pair = EDGE_PAIRS[k];
+          var mid = [(dst[pair[0]][0] + dst[pair[1]][0]) / 2,
+                     (dst[pair[0]][1] + dst[pair[1]][1]) / 2];
+          var v = _h_apply(Hinv, mid);
+          out[k] = { x: v[0] / size.w, y: v[1] / size.h };
+      });
+      return out;
+  }
+
   // Return the canvas pixel positions of the 4 grid corners by projecting
   // them through the current camera. With aspect-preserving framing the
   // corners are inside the canvas (letterboxed), not at the edges — but
@@ -2142,7 +2647,15 @@ module.exports = function(container) {
       if (!self.ar.enabled && !self.ar.overhead) return;
       var c = self.renderer.domElement;
       var pRect = container[0].getBoundingClientRect();
+      // Measure the canvas's layout box, not its zoomed/panned one:
+      // getBoundingClientRect includes the AR view transform, and the
+      // overlays get that same transform applied on top of these
+      // dimensions. Sizing them from the transformed rect zoomed the video
+      // twice, so it no longer lined up with the toolpath.
+      var prevTransform = c.style.transform;
+      c.style.transform = '';
       var rect = c.getBoundingClientRect();
+      c.style.transform = prevTransform;
       var css = {
           left:   (rect.left - pRect.left) + 'px',
           top:    (rect.top  - pRect.top)  + 'px',
@@ -2241,12 +2754,38 @@ module.exports = function(container) {
   //   • Convert OpenCV pose to three.js: same +X axis, but +Y and +Z flip
   //     (three.js camera has +Y up and looks down -Z; OpenCV is +Y down,
   //     looking +Z).
+  //
+  // The solve must run in the CAMERA's own pixel shape, not the canvas's.
+  // The video is stretched to fill the canvas (and was stretched to fill
+  // the Camera app's window when the corners were marked), and the corners
+  // are stored as fractions of the frame — so they are stretch-proof, but
+  // the canvas is generally not the camera's aspect ratio. Solving in
+  // canvas pixels treats that stretch as if the lens had square pixels of
+  // that shape; no single focal length fits, and the recovered pose lays
+  // the grid visibly off the table (the Camera app's flat homography is
+  // immune, which is why the two disagreed). So: image points are laid out
+  // on a frame of the camera's native aspect, and _applyARCamera gives the
+  // three.js camera that same native aspect — rendering it into the
+  // stretched canvas then stretches the scene exactly as the video is.
+  function _arNativeAspect() {
+      var img = container.find('.ar-video')[0];
+      if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+          self.ar._nativeAspect = img.naturalWidth / img.naturalHeight;
+      }
+      return self.ar._nativeAspect || null;
+  }
+
   function _solveCameraPose() {
       var c = self.ar.calibrating ? self.ar._draftCorners : self.ar.corners;
       if (!c) return null;
       var w = self.renderer.domElement.clientWidth;
       var h = self.renderer.domElement.clientHeight;
       if (!w || !h) return null;
+      // Frame of the camera's native shape, canvas-height tall. Until the
+      // first video frame reports its size, fall back to the canvas shape
+      // (the pose is re-solved when the frame arrives — see enterAR).
+      var nativeAspect = _arNativeAspect();
+      if (nativeAspect) w = h * nativeAspect;
       var halfX = (tableBounds.max.x - tableBounds.min.x) / 2;
       var halfY = (tableBounds.max.y - tableBounds.min.y) / 2;
       var cwx = tableBounds.loc.x;
@@ -2267,6 +2806,11 @@ module.exports = function(container) {
       ];
 
       var H = _h_quadToQuad(worldPts, imgPts);
+      // Fix the homography's free sign so the table centre has positive
+      // depth (w) — everything below reads w as "in front of the camera".
+      if (H[2][0] * cwx + H[2][1] * cwy + H[2][2] < 0) {
+          H = H.map(function (row) { return row.map(function (v) { return -v; }); });
+      }
       // Shift principal point: H' = T·H with T translating image origin to center.
       var pcx = w / 2, pcy = h / 2;
       var Hp = [
@@ -2329,7 +2873,65 @@ module.exports = function(container) {
       var ey = [-r1[1], -r2[1], -r3[1]];
       var ez = [-r1[2], -r2[2], -r3[2]];
 
-      return { ex: ex, ey: ey, ez: ez, C: C, f: f, w: w, h: h };
+      // Hybrid projection P (3x4, world [X,Y,Z,1] -> image [u,v,w] in this
+      // frame's pixels, w = depth along the view axis).
+      //
+      // The pose above is an ESTIMATE: it assumes an ideal lens centred on
+      // the frame, and any departure from that shows up as the grid sitting
+      // off the table. The Camera app has no such problem because it never
+      // estimates anything — it warps the table plane straight through the
+      // 4-corner homography H. So do the same here for the plane: the X, Y
+      // and offset columns of P are H itself (scaled by lambda so w is true
+      // depth), which puts every z=0 point exactly where the Camera app's
+      // grid puts it. Only the Z column — which way "up off the table"
+      // leans in the picture — comes from the estimated pose (K·r3).
+      // If the estimate is perfect this P equals the estimated camera's
+      // own projection; where it isn't, the table plane stays exact and
+      // only the height direction carries the error.
+      var r3c = [                       // world +Z in camera axes (pre any flip: t_z > 0 here)
+          r1[1]*r2[2] - r1[2]*r2[1],
+          r1[2]*r2[0] - r1[0]*r2[2],
+          r1[0]*r2[1] - r1[1]*r2[0],
+      ];
+      var Zc = [f * r3c[0] + pcx * r3c[2], f * r3c[1] + pcy * r3c[2], r3c[2]];
+      var P = [0, 1, 2].map(function (i) {
+          return [lambda * H[i][0], lambda * H[i][1], Zc[i], lambda * H[i][2]];
+      });
+
+      return { ex: ex, ey: ey, ez: ez, C: C, f: f, w: w, h: h, P: P };
+  }
+
+  // Turn the hybrid image projection into the three.js camera's projection
+  // matrix. World -> clip is M (image px -> NDC, plus a standard depth row
+  // from w); the renderer applies projectionMatrix x matrixWorldInverse, so
+  // projectionMatrix = M x matrixWorld makes the product exactly M while
+  // the camera keeps its estimated position/orientation for everything
+  // else that reads them (lighting, sorting, billboards).
+  function _applyHybridProjection(cam, pose) {
+      var P = pose.P;
+      if (!P) return;
+      var n = cam.near, fr = cam.far;
+      var A = (fr + n) / (fr - n), B = -2 * fr * n / (fr - n);
+      var sx = 2 / pose.w, sy = 2 / pose.h;
+      var r0 = [], r1 = [], r2 = [], r3 = [];
+      for (var j = 0; j < 4; j++) {
+          r0[j] = sx * P[0][j] - P[2][j];          // x_ndc = 2u/W - 1
+          r1[j] = P[2][j] - sy * P[1][j];          // y_ndc = 1 - 2v/H  (image y runs down)
+          r2[j] = A * P[2][j] + (j === 3 ? B : 0); // z_ndc = A + B/w
+          r3[j] = P[2][j];                         // w = depth
+      }
+      for (var k = 0; k < 4; k++) {
+          if (!isFinite(r0[k]) || !isFinite(r1[k]) || !isFinite(r2[k]) || !isFinite(r3[k])) return;
+      }
+      var M = new THREE.Matrix4();
+      M.set(r0[0], r0[1], r0[2], r0[3],
+            r1[0], r1[1], r1[2], r1[3],
+            r2[0], r2[1], r2[2], r2[3],
+            r3[0], r3[1], r3[2], r3[3]);
+      cam.projectionMatrix.multiplyMatrices(M, cam.matrixWorld);
+      if (cam.projectionMatrixInverse) {
+          cam.projectionMatrixInverse.getInverse(cam.projectionMatrix);
+      }
   }
 
   function _applyARCamera() {
@@ -2363,10 +2965,25 @@ module.exports = function(container) {
       ));
       cam.fov = 2 * Math.atan(pose.h / (2 * pose.f)) * 180 / Math.PI;
       cam.aspect = pose.w / pose.h;
-      cam.near = 0.01;
-      cam.far = 100000;
+      // Fit the depth range to the scene. A fixed 0.01..100000 range spends
+      // nearly all of the depth buffer's precision in the first fraction of
+      // a unit in front of the lens: at table distance two surfaces a few
+      // hundredths apart got the same depth value and z-fought, which showed
+      // as stripes and patches across the material in AR. Bracketing the
+      // camera-to-table distance keeps sub-thousandth resolution there.
+      var tdx = pose.C[0] - tableBounds.loc.x;
+      var tdy = pose.C[1] - tableBounds.loc.y;
+      var tableDist = Math.sqrt(tdx * tdx + tdy * tdy + pose.C[2] * pose.C[2]);
+      if (!isFinite(tableDist) || tableDist <= 0) tableDist = 100;
+      cam.near = Math.max(0.01, tableDist / 50);
+      cam.far = tableDist * 50;
       cam.updateMatrixWorld(true);
       cam.updateProjectionMatrix();
+      // Replace the estimated camera's projection with the hybrid one, so
+      // the table plane matches the Camera app's grid exactly. (Anything
+      // that calls updateProjectionMatrix() later resets it; the resize
+      // path re-enters here, which puts it back.)
+      _applyHybridProjection(cam, pose);
       self.camera = cam;
       self.controls.object = cam;
       // Re-apply the 2D view transform (zoom/pan) to the canvas; AR
@@ -2383,222 +3000,33 @@ module.exports = function(container) {
       self.renderer.domElement.style.transformOrigin = '';
   }
 
-  function _saveCalibration() {
-      if (!window.fabmo || !self.ar.corners) return;
-      window.fabmo.setConfig({
-          machine: { cameraCalibration: {
-              corners: self.ar.corners,
-              port: self.ar.cameraPort || 0,
-              savedAt: Date.now(),
-              calibrated: true,
-          }}
-      }, function (err) {
-          if (err) console.warn('AR calibration save failed:', err);
-      });
-  }
+  // Calibration is authored in the Camera app now (single source of truth
+  // for machine.cameraCalibration); this module only consumes it.
 
   function _loadCalibration(config) {
       var cal = config && config.machine && config.machine.cameraCalibration;
       if (cal && cal.calibrated && cal.corners && cal.corners.tl && cal.corners.tr && cal.corners.br && cal.corners.bl) {
           self.ar.corners = cal.corners;
+          self.ar.edges = cal.edges || null;
           if (cal.port) self.ar.cameraPort = cal.port;
           if (typeof _refreshOverheadToggleVisibility === 'function') _refreshOverheadToggleVisibility();
       }
   }
   self.loadARCalibration = _loadCalibration;
 
-  function _renderCalHandles() {
-      if (!self.ar._draftCorners) return;
-      var size = _previewSize();
-      ['tl', 'tr', 'br', 'bl'].forEach(function (k) {
-          var p = self.ar._draftCorners[k];
-          container.find('.ar-cal-handle[data-corner="' + k + '"]').css({
-              left: (p.x * size.w) + 'px',
-              top:  (p.y * size.h) + 'px',
-          });
-      });
-      var c = self.ar._draftCorners;
-      var pts = [c.tl, c.tr, c.br, c.bl].map(function (p) { return p.x + ',' + p.y; }).join(' ');
-      container.find('.ar-cal-quad').attr('points', pts);
-  }
-
-  function _startCalibration() {
-      // Reset 2D zoom/pan so the user marks corners against the raw,
-      // unscaled video frame. _applyARViewTransform also wipes transforms
-      // when calibrating=true, so the canvas/video render at 1:1.
-      _resetARView();
-      self.ar._backupCorners = self.ar.corners ? JSON.parse(JSON.stringify(self.ar.corners)) : null;
-      if (self.ar.corners) {
-          self.ar._draftCorners = JSON.parse(JSON.stringify(self.ar.corners));
-      } else {
-          // Default the handles to the projected grid corners, then lift the
-          // bottom two by 100px so they're not jammed against the bottom of
-          // the window (where they're hard to grab). The initial warp is a
-          // mild trapezoid; the user fixes it by dragging.
-          var size = _previewSize();
-          var src = _envelopeCornersInCanvasPx();
-          var bottomPad = Math.min(100, size.h * 0.2);
-          self.ar._draftCorners = {
-              tl: { x: src[0][0] / size.w, y: src[0][1] / size.h },
-              tr: { x: src[1][0] / size.w, y: src[1][1] / size.h },
-              br: { x: src[2][0] / size.w, y: (src[2][1] - bottomPad) / size.h },
-              bl: { x: src[3][0] / size.w, y: (src[3][1] - bottomPad) / size.h },
-          };
-      }
-      self.ar.calibrating = true;
-      container.find('.ar-calibration').show();
-      _renderCalHandles();
-      // In overhead mode the user marks corners on the *raw* video — strip
-      // the matrix3d warp off the <img> so the calibration handles align
-      // with where the table actually appears in the camera feed. The
-      // 3D scene stays in top-down ortho with no canvas transform; live
-      // homography preview is suppressed (would re-warp the raw video).
-      if (self.ar.overhead) {
-          container.find('.ar-video').css('transform', '');
-      } else {
-          _applyHomography();
-      }
-  }
-
-  // --- Calibration loupe -------------------------------------------------
-  // The 32px corner handles sit exactly on top of the table corner the user
-  // is trying to hit. While a handle is held, hide it and show a circular
-  // magnifier instead: a zoomed crop of the raw MJPEG <img> (drawn to a
-  // canvas each animation frame, so it stays live) with a crosshair at the
-  // precise anchor point. On touch the loupe rides above the finger,
-  // iOS-style; the crosshair still marks the anchor regardless.
-  var LOUPE_ZOOM = 3;        // magnification relative to the on-screen video
-  var LOUPE_TOUCH_LIFT = 90; // px the loupe sits above the anchor on touch
-  var _loupeRAF = null;
-
-  function _drawLoupe(key, touchLift) {
-      var $loupe = container.find('#ar-cal-loupe');
-      var canvas = $loupe.find('canvas')[0];
-      var p = self.ar._draftCorners && self.ar._draftCorners[key];
-      if (!canvas || !p) return;
-      var size = _previewSize();
-      var diamCss = $loupe.width() || 148;
-      var dpr = window.devicePixelRatio || 1;
-      var diamDev = Math.round(diamCss * dpr);
-      if (canvas.width !== diamDev) canvas.width = canvas.height = diamDev;
-      var ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      var img = container.find('.ar-video')[0];
-      if (img && img.naturalWidth && img.naturalHeight && size.w && size.h) {
-          // The video is object-fit:fill, so X and Y display scales differ.
-          // Crop in source pixels whatever (diam/zoom) screen pixels show,
-          // per axis — the loupe then matches what's on screen, only bigger.
-          var cropW = (diamCss / LOUPE_ZOOM) * (img.naturalWidth  / size.w);
-          var cropH = (diamCss / LOUPE_ZOOM) * (img.naturalHeight / size.h);
-          var sx = p.x * img.naturalWidth  - cropW / 2;
-          var sy = p.y * img.naturalHeight - cropH / 2;
-          // Clamp the source rect to the frame by hand and map only the
-          // visible part onto the matching canvas sub-rect — browsers
-          // disagree on drawImage with out-of-bounds source rects.
-          var vx0 = Math.max(0, sx), vy0 = Math.max(0, sy);
-          var vx1 = Math.min(img.naturalWidth,  sx + cropW);
-          var vy1 = Math.min(img.naturalHeight, sy + cropH);
-          if (vx1 > vx0 && vy1 > vy0) {
-              var kx = canvas.width / cropW, ky = canvas.height / cropH;
-              try {
-                  ctx.drawImage(img, vx0, vy0, vx1 - vx0, vy1 - vy0,
-                      (vx0 - sx) * kx, (vy0 - sy) * ky,
-                      (vx1 - vx0) * kx, (vy1 - vy0) * ky);
-              } catch (err) { /* stream not decodable yet — leave black */ }
-          }
-      }
-      $loupe.css({
-          left: (p.x * size.w) + 'px',
-          top:  (p.y * size.h - touchLift) + 'px',
-      });
-  }
-
-  function _showLoupe(key, isTouch) {
-      var lift = isTouch ? LOUPE_TOUCH_LIFT : 0;
-      container.find('.ar-cal-handle[data-corner="' + key + '"]').addClass('loupe-active');
-      var $loupe = container.find('#ar-cal-loupe');
-      $loupe.find('.ar-cal-loupe-label').text(String(key).toUpperCase());
-      $loupe.show();
-      var tick = function () {
-          if (!self.ar._dragging) return;
-          _drawLoupe(key, lift);
-          _loupeRAF = requestAnimationFrame(tick);
-      };
-      _drawLoupe(key, lift);
-      _loupeRAF = requestAnimationFrame(tick);
-  }
-
-  function _hideLoupe() {
-      if (_loupeRAF) { cancelAnimationFrame(_loupeRAF); _loupeRAF = null; }
-      container.find('#ar-cal-loupe').hide();
-      container.find('.ar-cal-handle').removeClass('loupe-active');
-  }
-
-  function _onHandleDown(e) {
-      if (!self.ar.calibrating) return;
-      e.preventDefault();
-      var key = $(e.currentTarget).data('corner');
-      self.ar._dragging = key;
-      _showLoupe(key, e.type === 'touchstart');
-      var move = function (ev) {
-          if (!self.ar._dragging) return;
-          var src = (ev.touches && ev.touches[0]) ? ev.touches[0] : ev;
-          var rect = container[0].getBoundingClientRect();
-          var x = (src.clientX - rect.left) / rect.width;
-          var y = (src.clientY - rect.top)  / rect.height;
-          x = Math.max(0, Math.min(1, x));
-          y = Math.max(0, Math.min(1, y));
-          self.ar._draftCorners[self.ar._dragging] = { x: x, y: y };
-          _renderCalHandles();
-          // In overhead recalibration the video must stay un-warped so the
-          // user can mark actual table corners on the raw feed.
-          if (!self.ar.overhead) _applyHomography();
-      };
-      var up = function () {
-          self.ar._dragging = null;
-          _hideLoupe();
-          $(document).off('mousemove.arcal touchmove.arcal mouseup.arcal touchend.arcal');
-      };
-      $(document).on('mousemove.arcal touchmove.arcal', move);
-      $(document).on('mouseup.arcal touchend.arcal', up);
-  }
-
-  function _saveCalibrationDraft() {
-      if (!self.ar._draftCorners) return;
-      _hideLoupe();
-      self.ar.corners = self.ar._draftCorners;
-      self.ar._draftCorners = null;
-      self.ar._backupCorners = null;
-      self.ar.calibrating = false;
-      container.find('.ar-calibration').hide();
-      _saveCalibration();
-      _refreshOverheadToggleVisibility();
-      // Re-apply the active mode's warp with the new corners.
-      if (self.ar.overhead) _applyOverheadWarp();
-      else                  _applyHomography();
-  }
-
-  function _cancelCalibration() {
-      _hideLoupe();
-      self.ar.calibrating = false;
-      self.ar._draftCorners = null;
-      container.find('.ar-calibration').hide();
-      if (self.ar._backupCorners) {
-          self.ar.corners = self.ar._backupCorners;
-          self.ar._backupCorners = null;
-          if (self.ar.overhead) _applyOverheadWarp();
-          else                  _applyHomography();
-      } else {
-          // No prior calibration to restore — leave AR but unwarped, or exit.
-          self.exitAR();
-      }
-  }
+  // The drag-to-calibrate editor (corner/edge handles, loupe, save/cancel)
+  // moved to the Camera app, which owns machine.cameraCalibration. The warp
+  // machinery below still consumes corners + barrel-correction edges.
 
   self.enterAR = function () {
       if (self.ar.enabled) return;
       if (!self.ar.cameraPort) return;
+      if (!self.ar.corners) {
+          // No saved calibration — it's authored in the Camera app now.
+          container.find('input[name="show-ar"]').prop('checked', false);
+          self.recalibrateAR();
+          return;
+      }
 
       var fromOverhead = !!self.ar.overhead;
 
@@ -2648,6 +3076,15 @@ module.exports = function(container) {
               _applyARStyling();
           }
           var $video0 = container.find('.ar-video');
+          // The pose needs the camera's native frame shape, known only once
+          // a frame has arrived: re-solve then if it is news.
+          $video0.off('load.arAspect').on('load.arAspect', function () {
+              var before = self.ar._nativeAspect || null;
+              var now = _arNativeAspect();
+              if (now && now !== before && self.ar.enabled && !self.ar._animating && !self.ar._entering && !self.ar._flyingToAR) {
+                  _applyARCamera();
+              }
+          });
           $video0.attr('src', _videoUrl(self.ar.cameraPort)).css('opacity', 0).show();
           self.controls.enabled = false;
       }
@@ -2667,31 +3104,17 @@ module.exports = function(container) {
               onComplete: function () {
                   container.find('.ar-video').css('transform', '');
                   container.find('.ar-video-bg').hide().css('opacity', '');
-                  if (self.ar.corners) _applyARCamera();
-                  else                 _setTopDownCamera();
+                  _applyARCamera();
                   self.renderer.setClearAlpha(0);
-                  _fadeAR({ videoTo: 1, bgTo: 0, clearTo: 0, durationMs: 200,
-                      onComplete: function () {
-                          if (!self.ar.corners) _startCalibration();
-                      }
-                  });
+                  _fadeAR({ videoTo: 1, bgTo: 0, clearTo: 0, durationMs: 200 });
               }
           });
           return;
       }
 
-      // Regular → AR: the cool camera-tilt animation.
-      if (self.ar.corners) {
-          _animateToAR(1200);
-      } else {
-          // No saved calibration — go straight to top-down ortho for the
-          // calibration UI; no animation makes sense without a target pose.
-          self.renderer.setClearAlpha(0);
-          container.find('.ar-video').css('opacity', 1);
-          _setTopDownCamera();
-          self.refresh();
-          _startCalibration();
-      }
+      // Regular → AR: the cool camera-tilt animation. Corners are
+      // guaranteed by the entry gate above.
+      _animateToAR(1200);
   };
 
   // Snap the scene's AR styling — table mesh hidden, grid moved to table z and
@@ -2701,6 +3124,8 @@ module.exports = function(container) {
           self.ar._tableWasVisible = self.table.table.visible;
           self.table.table.visible = false;
       }
+      // The camera shows the real gantry; fall back to the cone marker.
+      if (self.tool) self.tool.setSuppressMachine(true);
       if (self.grid && self.grid.grid && typeof self.ar._gridZ === 'undefined') {
           self.ar._gridZ = self.grid.grid.position.z;
           // Sit the grid at the calibration plane (scene z=0), where the user
@@ -2789,6 +3214,9 @@ module.exports = function(container) {
       var endFov = 2 * Math.atan(pose.h / (2 * pose.f)) * 180 / Math.PI;
       var canvasAspect = (self.renderer.domElement.clientWidth || pose.w) /
                          (self.renderer.domElement.clientHeight || pose.h);
+      // The AR pose renders at the camera's native aspect (see
+      // _solveCameraPose); ease into it so the final snap doesn't jump.
+      var endAspect = pose.w / pose.h;
 
       var endCam = new THREE.PerspectiveCamera();
       endCam.position.copy(endPos);
@@ -2804,16 +3232,20 @@ module.exports = function(container) {
 
       var startTime = Date.now();
       var animId = (self.ar._animId = (self.ar._animId || 0) + 1);
+      self.ar._flyingToAR = true;   // cleared by the final snap below
 
       function tick() {
-          if (!self.ar.enabled || self.ar._animId !== animId) return;
+          if (!self.ar.enabled || self.ar._animId !== animId) {
+              if (self.ar._animId === animId) self.ar._flyingToAR = false;
+              return;
+          }
           var t = Math.min(1, (Date.now() - startTime) / durationMs);
           var ease = t * t * (3 - 2 * t);  // smoothstep
 
           self.camera.position.lerpVectors(startPos, endPos, ease);
           THREE.Quaternion.slerp(startQuat, endQuat, self.camera.quaternion, ease);
           self.camera.fov = startFov + (endFov - startFov) * ease;
-          self.camera.aspect = canvasAspect;
+          self.camera.aspect = canvasAspect + (endAspect - canvasAspect) * ease;
           self.camera.updateProjectionMatrix();
 
           $video.css('opacity', ease);
@@ -2825,6 +3257,7 @@ module.exports = function(container) {
               requestAnimationFrame(tick);
           } else {
               // Final snap to ensure exact pose + transparent canvas.
+              self.ar._flyingToAR = false;
               self.renderer.setClearAlpha(0);
               _applyARCamera();
           }
@@ -2851,6 +3284,7 @@ module.exports = function(container) {
   function _exitARTeardown() {
       container.removeClass('ar-mode overhead-mode');
       _clearHomography();
+      _ensureVideoPatches(false);
       container.find('.ar-video').hide().attr('src', '').css({ transform: '', opacity: '' });
       container.find('.ar-video-bg').hide().attr('src', '').css('opacity', '');
       self.renderer.setClearColor(0xebebeb, 1);
@@ -2860,6 +3294,7 @@ module.exports = function(container) {
           self.table.table.visible = self.ar._tableWasVisible;
           delete self.ar._tableWasVisible;
       }
+      if (self.tool) self.tool.setSuppressMachine(false);
       if (self.grid && self.grid.grid && typeof self.ar._gridZ !== 'undefined') {
           self.grid.grid.position.z = self.ar._gridZ;
           if (self.grid.grid.material && typeof self.ar._gridOpacity !== 'undefined') {
@@ -2901,7 +3336,15 @@ module.exports = function(container) {
   }
 
   self.recalibrateAR = function () {
-      if (self.ar.enabled || self.ar.overhead) _startCalibration();
+      // Calibration lives in the Camera app; take the user there. The
+      // previewer reloads on return and picks up the fresh calibration.
+      if (window.fabmo && window.fabmo.notify) {
+          window.fabmo.notify('info',
+              'Camera calibration is set up in the Camera app — use "Calibrate AR" there, then return to the Previewer.');
+      }
+      if (window.fabmo && window.fabmo.launchApp) {
+          window.fabmo.launchApp('video');
+      }
   };
 
   self.isARAvailable = function () {
@@ -2929,6 +3372,7 @@ module.exports = function(container) {
       // so wipe all transforms (including any overhead warp + zoom/pan)
       // and let CSS-driven defaults apply.
       if (self.ar.calibrating) {
+          _ensureVideoPatches(false);
           if (canvas) canvas.style.transform = '';
           $video.css({ 'transform-origin': '', transform: '' });
           $cal.css({ 'transform-origin': '', transform: '' });
@@ -2950,6 +3394,38 @@ module.exports = function(container) {
       // Compose with the overhead matrix3d homography when applicable.
       // Order: matrix3d (warps the raw camera frame onto the envelope),
       // then scale (zoom), then translate (pan) — read right-to-left.
+      //
+      // With barrel-correction edges placed, the single homography becomes
+      // four piecewise homography patches over the 3x3 lattice (corners,
+      // edge midpoints, Coons center): each patch is a clone of the video
+      // element clipped to its source sub-quad and warped by its own
+      // matrix3d. Pure CSS - no per-frame drawing.
+      if (self.ar.overhead && self.ar.corners && self.ar.edges) {
+          var lat = _overheadLattice();
+          if (lat) {
+              var els = _ensureVideoPatches(true);
+              // Patch sub-quads in TL,TR,BR,BL order over the lattice.
+              var S = lat.src, D = lat.dst;
+              var quads = [
+                  [[S.c[0], S.e.tm, S.ctr, S.e.lm], [D.c[0], D.e.tm, D.ctr, D.e.lm]],
+                  [[S.e.tm, S.c[1], S.e.rm, S.ctr], [D.e.tm, D.c[1], D.e.rm, D.ctr]],
+                  [[S.ctr, S.e.rm, S.c[2], S.e.bm], [D.ctr, D.e.rm, D.c[2], D.e.bm]],
+                  [[S.e.lm, S.ctr, S.e.bm, S.c[3]], [D.e.lm, D.ctr, D.e.bm, D.c[3]]],
+              ];
+              for (var qi = 0; qi < 4 && qi < els.length; qi++) {
+                  var sq = quads[qi][0], dq = quads[qi][1];
+                  var m3d = _h_toMatrix3d(_h_quadToQuad(sq, dq));
+                  els[qi].css({
+                      'transform-origin': '0 0',
+                      'transform': view ? (view + ' ' + m3d) : m3d,
+                      'clip-path': _clipPolygon(sq),
+                  });
+              }
+              return;
+          }
+      }
+
+      _ensureVideoPatches(false);
       var warp = '';
       if (self.ar.overhead && self.ar.corners) {
           var size = _previewSize();
@@ -2969,6 +3445,90 @@ module.exports = function(container) {
           'transform-origin': '0 0',
           'transform': (view && warp) ? (view + ' ' + warp) : (view || warp || '')
       });
+  }
+
+  // The 3x3 overhead warp lattice in pixels: video-space (src) and
+  // canvas-space (dst) corners, edge midpoints, and center. Canvas-side
+  // midpoints are exact (ortho projection is affine); video-side edges are
+  // the user's handles (or the projective default) and the video-side
+  // center is the projective center shifted by a Coons blend of the edge
+  // corrections (corner corrections are zero by construction).
+  function _overheadLattice() {
+      var size = _previewSize();
+      if (!size.w || !size.h) return null;
+      var c = self.ar.corners;
+      var src = [
+          [c.tl.x * size.w, c.tl.y * size.h],
+          [c.tr.x * size.w, c.tr.y * size.h],
+          [c.br.x * size.w, c.br.y * size.h],
+          [c.bl.x * size.w, c.bl.y * size.h],
+      ];
+      var dst = _envelopeCornersInCanvasPx();
+      var dstE = {}, dstCtr = [0, 0];
+      EDGE_KEYS.forEach(function (k) {
+          var pair = EDGE_PAIRS[k];
+          dstE[k] = [(dst[pair[0]][0] + dst[pair[1]][0]) / 2,
+                     (dst[pair[0]][1] + dst[pair[1]][1]) / 2];
+      });
+      for (var i = 0; i < 4; i++) {
+          dstCtr[0] += dst[i][0] / 4;
+          dstCtr[1] += dst[i][1] / 4;
+      }
+      var defaults = _projectiveEdgeDefaults(c);
+      if (!defaults) return null;
+      var srcE = {}, dSum = [0, 0];
+      EDGE_KEYS.forEach(function (k) {
+          var e = (self.ar.edges && self.ar.edges[k]) || defaults[k];
+          srcE[k] = [e.x * size.w, e.y * size.h];
+          dSum[0] += srcE[k][0] - defaults[k].x * size.w;
+          dSum[1] += srcE[k][1] - defaults[k].y * size.h;
+      });
+      var Hinv = _h_quadToQuad(dst, src);
+      var ctr0 = _h_apply(Hinv, dstCtr);
+      var srcCtr = [ctr0[0] + dSum[0] / 2, ctr0[1] + dSum[1] / 2];
+      return {
+          src: { c: src, e: srcE, ctr: srcCtr },
+          dst: { c: dst, e: dstE, ctr: dstCtr },
+      };
+  }
+
+  // clip-path polygon for a source sub-quad, inflated ~1.5px from its
+  // centroid so adjacent patches overlap slightly instead of showing a
+  // hairline seam (the overlapping content is identical video, so the
+  // overlap itself is invisible).
+  function _clipPolygon(quad) {
+      var cx = 0, cy = 0;
+      for (var i = 0; i < 4; i++) { cx += quad[i][0] / 4; cy += quad[i][1] / 4; }
+      var pts = quad.map(function (p) {
+          var dx = p[0] - cx, dy = p[1] - cy;
+          var len = Math.sqrt(dx * dx + dy * dy) || 1;
+          return (p[0] + dx / len * 1.5).toFixed(2) + 'px ' +
+                 (p[1] + dy / len * 1.5).toFixed(2) + 'px';
+      });
+      return 'polygon(' + pts.join(',') + ')';
+  }
+
+  // Create (or tear down) the three extra video elements used as warp
+  // patches. Returns the four patch elements in quadrant order, the
+  // original .ar-video serving as patch 0. Clones share the MJPEG src -
+  // on-tool that's localhost, and mjpg-streamer encodes each frame once
+  // regardless of client count.
+  function _ensureVideoPatches(active) {
+      var $v = container.find('.ar-video').first();
+      if (!active) {
+          container.find('.ar-video-patch').remove();
+          $v.css('clip-path', '');
+          return [$v];
+      }
+      while (container.find('.ar-video-patch').length < 3) {
+          $v.clone(false)
+            .removeAttr('id')
+            .addClass('ar-video-patch')
+            .insertAfter(container.find('.ar-video').last());
+      }
+      var els = [$v];
+      container.find('.ar-video-patch').each(function () { els.push($(this)); });
+      return els;
   }
 
   // Reset view to identity. Called on entry/exit and at calibration start.
@@ -3097,8 +3657,24 @@ module.exports = function(container) {
   // Toolpath drawer: the tab (and the Toolpath Details header) slide the
   // panel into the right frame edge instead of rolling it up. Delegated
   // so re-renders of the panel contents can't double-bind.
+  //
+  // The operator's choice is remembered across reloads (localStorage, so it
+  // also survives closing the dashboard). Only an explicit click on the tab
+  // is saved: the places that force the drawer out (Arrange mode, a
+  // soft-limit warning) open it for that session without changing the
+  // preference.
+  var OPS_COLLAPSED_KEY = 'preview-ops-collapsed';
+  try {
+      if (localStorage.getItem(OPS_COLLAPSED_KEY) === '1') {
+          container.find('#operations-panel').addClass('collapsed');
+      }
+  } catch (e) { /* storage unavailable: start expanded */ }
   container.on('click', '.ops-drawer-tab, .ops-setup-header', function () {
-      container.find('#operations-panel').toggleClass('collapsed');
+      var $panel = container.find('#operations-panel');
+      $panel.toggleClass('collapsed');
+      try {
+          localStorage.setItem(OPS_COLLAPSED_KEY, $panel.hasClass('collapsed') ? '1' : '0');
+      } catch (e) { /* not remembered, still toggles */ }
   });
 
   // Wire UI: AR toggle, Top toggle, recalibrate, calibration click capture, cancel.
@@ -3124,15 +3700,6 @@ module.exports = function(container) {
   });
   container.on('click', '#ar-recalibrate', function () {
       self.recalibrateAR();
-  });
-  container.on('mousedown touchstart', '.ar-cal-handle', _onHandleDown);
-  container.on('click', '.ar-cal-save', function (e) {
-      e.stopPropagation();
-      _saveCalibrationDraft();
-  });
-  container.on('click', '.ar-cal-cancel', function (e) {
-      e.stopPropagation();
-      _cancelCalibration();
   });
 
   // 2D zoom/pan on the AR composite (canvas + warped video). Wheel zooms
@@ -3316,6 +3883,7 @@ module.exports = function(container) {
     self.grid = null;
     self.table = null;
     self.axes = null;
+    if (self.tool && self.tool.dispose) self.tool.dispose();
     self.tool = null;
     self.pointcloud = null;
     self.gui = null;

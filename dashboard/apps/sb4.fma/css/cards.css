@@ -80,9 +80,67 @@ body {
     padding: 6px 8px;
     background: #fafbfc;
 }
+.ts-job { flex-wrap: wrap; }   /* on a narrow card the icon row drops under the name */
 .ts-job .ts-iconbtn { padding: 4px 3px; }
+.ts-job-actions { display: flex; align-items: center; gap: 5px; margin-left: auto; flex: 0 0 auto; }
+/* Job Manager icon files, drawn as masks so they follow the button's colour */
+.ts-job-icon {
+    display: block;
+    width: 1.05em;
+    height: 1.05em;
+    background-color: currentColor;
+    -webkit-mask: center / contain no-repeat;
+    mask: center / contain no-repeat;
+}
+.ts-job-icon-preview  { -webkit-mask-image: url(../assets/job_preview.svg);  mask-image: url(../assets/job_preview.svg); }
+.ts-job-icon-ghost    { -webkit-mask-image: url(../assets/job_ghost.svg);    mask-image: url(../assets/job_ghost.svg); }
+.ts-job-icon-edit     { -webkit-mask-image: url(../assets/job_edit.png);     mask-image: url(../assets/job_edit.png); }
+.ts-job-icon-download { -webkit-mask-image: url(../assets/job_download.svg); mask-image: url(../assets/job_download.svg); }
+.ts-job-icon-delete   { -webkit-mask-image: url(../assets/job_delete.svg);   mask-image: url(../assets/job_delete.svg); }
+.ts-job-repeat { position: relative; }
+.ts-job .ts-job-repeat.on,
+body[class*="theme-"] .ts-job .ts-job-repeat.on { color: #32b433; }
+.ts-repeat-badge {
+    display: none;
+    position: absolute;
+    top: -3px;
+    right: -5px;
+    min-width: 13px;
+    height: 13px;
+    padding: 0 3px;
+    border-radius: 7px;
+    background: #32b433;
+    color: #fff;
+    font-size: 9px;
+    font-weight: bold;
+    line-height: 13px;
+    text-align: center;
+}
+.ts-repeat-badge.visible { display: inline-block; }
+.ts-modal.ts-modal-small { width: min(420px, 94vw); }
+.ts-modal-intro { font-size: 0.88em; margin: 0 0 10px; }
+.ts-radio-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.ts-radio-row input { margin: 0; }
+.ts-radio-row label { margin: 0; font-weight: 600; }
+.ts-radio-opts { margin: 4px 0 6px 22px; }
 .ts-job .ts-job-delete:hover { color: #c0392b; }
-.ts-job.next { border-color: #2980b9; background: #eef6fc; }
+/* The pending queue sits in a tinted frame so it reads as the live part of
+   the card, apart from the history below it. */
+#job-queue {
+    border: 2px solid #9cc3e0;
+    border-radius: 6px;
+    padding: 6px;
+    background: #eaf3fa;
+}
+#job-queue .ts-empty { padding: 4px 2px; }
+/* The next job up: the brightest row on the card, with an accent bar */
+.ts-job.next {
+    border-color: #2980b9;
+    border-left-width: 5px;
+    background: #fff;
+    padding: 9px 8px;
+}
+.ts-job.next .ts-job-name { font-size: 1em; }
 .ts-drag-handle {
     color: #b2bec3;
     cursor: grab;
@@ -98,7 +156,7 @@ body {
 .ts-job-sortable:active .ts-drag-handle { cursor: grabbing; }
 .ts-drag-ghost { opacity: 0.4; }
 .ts-drag-chosen { border-color: #2980b9; box-shadow: 0 2px 6px rgba(41, 128, 185, 0.3); }
-.ts-job-info { flex: 1; min-width: 0; }
+.ts-job-info { flex: 1 1 110px; min-width: 0; }
 .ts-job-name {
     font-weight: 600;
     font-size: 0.92em;
@@ -125,6 +183,15 @@ body {
 .ts-empty { font-size: 0.85em; color: #b2bec3; padding: 8px 2px; }
 .ts-history-title { margin-top: 12px; }
 .ts-job-history .ts-job { background: #fff; }
+/* History rows on the card are slim one-liners (name, then date/result) so
+   the pending queue carries the weight. The full-history dialog keeps the
+   regular two-line rows. */
+.ts-job-history { gap: 2px; }
+.ts-job-history .ts-job { padding: 1px 8px; flex-wrap: nowrap; }
+.ts-job-history .ts-job-info { display: flex; align-items: baseline; gap: 8px; flex: 1 1 0; }
+.ts-job-history .ts-job-name { flex: 1 1 0; min-width: 0; font-weight: 500; font-size: 0.85em; }
+.ts-job-history .ts-job-meta { flex: 0 0 auto; white-space: nowrap; font-size: 0.72em; }
+.ts-job-history .ts-iconbtn { padding: 1px 3px; }
 
 /* USB browser */
 .ts-usb-list {
@@ -678,8 +745,9 @@ body {
 /* Buttons */
 .ts-btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .ts-btn-grid-single { grid-template-columns: 1fr; margin-top: 8px; }
-/* Tools card row: Measure Tool = half width, two quarter-width macro buttons */
-.ts-btn-grid-tools { grid-template-columns: 2fr 1fr 1fr; margin-top: 8px; }
+/* Tools card buttons: two rows of two (Measure Tool, Empty Spindle / Plate
+   Offset, Calibrate) */
+.ts-btn-grid-tools { grid-template-columns: 1fr 1fr; margin-top: 8px; }
 .ts-btn-grid-tools .ts-cmd {
     min-width: 0;
     padding-left: 4px;
@@ -860,6 +928,22 @@ body.ts-editing .ts-card { outline: 1px dashed #94b8d4; outline-offset: 2px; }
 .ts-settings-table col.dia, .ts-settings-table col.len, .ts-settings-table col.ang { width: 5.2em; }
 
 /* Tool rack row */
+/* Tools card: automatic / manual tool-change switch ($ATC.Manual) */
+.ts-tc-mode { display: flex; align-items: center; margin-bottom: 8px; font-size: 0.85em; }
+.ts-tc-mode-label { margin-right: 8px; color: #7f8c8d; }
+.ts-tc-mode-btn {
+    padding: 4px 10px;
+    border: 1px solid #b8c8d4;
+    background: #eef3f7;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+.ts-tc-mode-btn:first-of-type { border-radius: 5px 0 0 5px; }
+.ts-tc-mode-btn:last-of-type { border-radius: 0 5px 5px 0; border-left: 0; }
+.ts-tc-mode-btn.active { background: #2980b9; border-color: #2471a3; color: #fff; cursor: default; }
+.ts-tc-mode-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.ts-tc-mode-btn.active:disabled { opacity: 0.75; }
 .ts-rack { display: flex; flex-wrap: wrap; gap: 6px; }
 .ts-clip {
     min-width: 46px;
@@ -1070,17 +1154,21 @@ body[class*="theme-"] .ts-fillin-modal .ts-modal-header {
     transform-origin: 0 0;
     pointer-events: none;
 }
+/* Exit X: upper right corner of the floating control palette (it lives
+   inside #st-ar-float, so it travels with the palette when dragged). */
 #st-ar-exit {
     position: absolute;
-    top: 10px;
-    left: 10px;
+    top: 3px;
+    right: 6px;
     z-index: 2;
-    font-size: 1.3em;
+    font-size: 1.2em;
+    line-height: 1;
     color: #fff;
-    background: rgba(44, 62, 80, 0.55);
+    background: rgba(44, 62, 80, 0.75);
     border-radius: 6px;
-    padding: 4px 10px;
+    padding: 3px 8px;
 }
+#st-ar-exit:hover { background: #c0392b; }
 /* Floating control palette: semitransparent, draggable by the grip
    strip. Starts docked top-right; stArEnter restores the last dragged
    position. max-height + scroll so tall panels never pin the exit

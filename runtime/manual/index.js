@@ -7,6 +7,7 @@
 var log = require("../../log").logger("manual");
 var stream = require("stream");
 var ManualDriver = require("./driver");
+var gestureLog = require("./gesture_log");
 
 // TODO - member of the instance rather than global to this file?!
 var currentCmd;
@@ -65,6 +66,13 @@ ManualRuntime.prototype.disconnect = function () {
 
 // Enter the manual drive state (and thus, the machining cycle)
 ManualRuntime.prototype.enter = function (mode, hideKeypad) {
+    // Guard against re-entry before previous cycle context is cleaned up
+    if (this.stream) {
+        log.warn("Cannot enter manual mode - stream still active from previous session");
+        this._retryEnter(mode, hideKeypad);
+        return;
+    }
+
     this.stream = new stream.PassThrough();
 
     // At a high level, this opens a stream to the driver, that subsequent commands
@@ -127,6 +135,52 @@ ManualRuntime.prototype.enter = function (mode, hideKeypad) {
     this.machine.setState(this, "manual");
 };
 
+// An enter that arrived while the previous session was still closing: wait
+// for that session's stream to finish, then enter again THROUGH THE MACHINE.
+//
+// When the old stream finishes, the machine goes idle and switches away from
+// this runtime (disconnecting it). Calling this.enter() directly at that point
+// opened a new stream on a runtime the machine no longer listened to: the
+// "manual" state change was ignored, the stream never ended, and every later
+// enter was refused until the engine was restarted. Going back through
+// machine.executeRuntimeCode makes this runtime current again first.
+var ENTER_RETRY_INTERVAL = 100;
+var ENTER_RETRY_LIMIT = 20;
+ManualRuntime.prototype._retryEnter = function (mode, hideKeypad) {
+    // One wait at a time; the most recent request wins.
+    this._pendingEnter = { mode: mode, hideKeypad: hideKeypad, tries: 0 };
+    if (this._enterRetryTimer) {
+        return;
+    }
+    var tick = function () {
+        this._enterRetryTimer = null;
+        var pending = this._pendingEnter;
+        if (!pending) {
+            return;
+        }
+        if (this.stream) {
+            pending.tries += 1;
+            if (pending.tries >= ENTER_RETRY_LIMIT) {
+                this._pendingEnter = null;
+                log.error("Stream still active after retry, giving up");
+                return;
+            }
+            this._enterRetryTimer = setTimeout(tick, ENTER_RETRY_INTERVAL);
+            return;
+        }
+        this._pendingEnter = null;
+        if (this.machine.status.state !== "idle") {
+            // Something else took the machine in the meantime (a file, a
+            // fault). Don't open the keypad underneath it.
+            log.warn("Not retrying manual enter - machine is " + this.machine.status.state);
+            return;
+        }
+        log.info("Stream cleaned up, retrying manual enter");
+        this.machine.executeRuntimeCode("manual", { cmd: "enter", mode: pending.mode, hideKeypad: pending.hideKeypad });
+    }.bind(this);
+    this._enterRetryTimer = setTimeout(tick, ENTER_RETRY_INTERVAL);
+};
+
 // Execute a command.  Command structure follows:
 // {cmd:"start",axis:"X",speed:2} - Start moving in +X direction at 2ips
 // TODO: The 2-axis form of 'start' is bonkers, we should just get to specify an N-dimensional speed vector
@@ -163,6 +217,10 @@ ManualRuntime.prototype.executeCode = function (code) {
             global.CLIENT_DISCONNECTED = false;
             break;
     }
+    // Closing the keypad cancels an enter that is still waiting its turn.
+    if (code.cmd === "exit") {
+        this._pendingEnter = null;
+    }
     switch (code.cmd) {
         case "enter":
             this.enter(code.mode, code.hideKeypad || false);
@@ -194,7 +252,9 @@ ManualRuntime.prototype.executeCode = function (code) {
                     break;
 
                 case "stop":
-                    this.helper.stopMotion();
+                    // reason/source: optional diagnostic tags from the
+                    // dashboard (how the gesture ended, which input surface).
+                    this.helper.stopMotion(gestureLog.clientReason(code.reason), gestureLog.cleanSource(code.source));
                     break;
 
                 case "softLimitOverride":
@@ -301,6 +361,26 @@ ManualRuntime.prototype._onG2Status = function (status) {
             log.debug("Feedhold detected in goto mode");
             this.machine.setState(this, "paused");
         }
+    } else if (
+        status.inFeedHold === true &&
+        this.helper &&
+        // Not a hold from our own stop dance. holdIsOurs() rather than bare
+        // stop_pending: stop_pending is cleared on the first stat:6 report,
+        // and G2 sends more of them while it decelerates.
+        !(typeof this.helper.holdIsOurs === "function" ? this.helper.holdIsOurs() : this.helper.stop_pending) &&
+        this.machine.status.state === "manual"
+    ) {
+        // A feedhold we didn't initiate: a stop/limit/driver-fault input
+        // tripped while the keypad was up. G2 stays held until a resume or
+        // flush, and the hold pauses the cycle stream, so anything written to
+        // it (including exit's M30) just buffers — left in the manual state
+        // the keypad could never be dismissed. Hand the hold to setState,
+        // which re-classifies "paused" through the interlock table
+        // (lock/limit/driverFault) and puts up the standard dialog with a
+        // working Resume/Quit. Holds we initiated (stop_pending) and goto
+        // holds (above) keep their existing handling.
+        log.warn("Input-forced feedhold detected in manual mode - leaving the manual state");
+        this.machine.setState(this, "paused");
     }
     // Update machine status further because of inconsistent list match
     this.machine.status.currentCmd = currentCmd;

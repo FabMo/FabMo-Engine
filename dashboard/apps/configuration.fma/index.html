@@ -5,7 +5,7 @@
   <title>Configuration</title>
   <meta charset="utf-8" />
   <link rel="stylesheet" href="../../css/dashboard.css">
-  <link rel="stylesheet" href="./css/style.css">
+  <link rel="stylesheet" href="./css/style.css?v=users2">
   <meta name="viewport" content="width=device-width, initial-scale=1">
 </head>
 
@@ -115,6 +115,35 @@
                  data-i18n="config.software.advanced"
                  title="Open the FabMo Updater page (firmware tools, settings, update history)"
                  data-i18n-title="config.software.open_updater">Advanced</a>
+            </div>
+
+            <!-- Remote support: lets a ShopBot technician connect for two hours
+                 (js/remote_support.js; engine routes/support.js). One of the
+                 three states below is shown at a time. -->
+            <div class="large-12 columns" id="support-block">
+              <a id="btn-support-request" class="button radius small"
+                 data-i18n="config.software.support_get_code">Get a code for remote support</a>
+
+              <div id="support-waiting" style="display:none;">
+                <div id="support-code" style="display:inline-block; font:700 30px/1.1 Menlo,Consolas,monospace; letter-spacing:.14em; padding:10px 16px; background:#f2f3f5; border:1px solid #d9dce1; border-radius:6px; user-select:all;"></div>
+                <div id="support-wait-text" style="margin:6px 0;"></div>
+                <a id="btn-support-cancel" class="button secondary radius tiny"
+                   data-i18n="config.software.support_cancel">Cancel</a>
+              </div>
+
+              <div id="support-open" style="display:none;">
+                <div id="support-open-text" style="display:inline-block; font-weight:bold; margin-bottom:8px; padding:6px 10px; background:#fff8ec; border:1px solid #c77700; border-radius:5px;"></div>
+                <div>
+                  <a id="btn-support-elevate" class="button radius small"
+                     data-i18n="config.software.support_grant">Grant Full Access</a>
+                  <span id="support-elevated" style="display:none; font-weight:bold; margin-right:12px;"
+                        data-i18n="config.software.support_granted">Full access granted</span>
+                  <a id="btn-support-stop" class="button alert radius small"
+                     data-i18n="config.software.support_end">End session</a>
+                </div>
+              </div>
+
+              <div id="support-msg" style="color:#b3261e; font-size:0.9em;"></div>
             </div>
 
           </fieldset>
@@ -1460,6 +1489,22 @@
               The corner dots set where machine <strong>0,0</strong> lives.
             </p>
 
+            <div class="row" style="margin-bottom: 12px;">
+              <div class="large-4 columns">
+                <label><span data-i18n="config.layout.gantry_axis">Gantry Beam Runs Along</span> <span class="tooltip tooltip-right">i
+                  <span class="tooltiptext" data-i18n="config.layout.gantry_axis_tooltip">
+                    The axis the gantry beam spans (the axis the Z carriage rides along). The gantry itself travels along the other axis. Used to draw the machine in the previewer.
+                  </span>
+                </span>
+                </label>
+                <select id="machine-gantry_axis" class="machine-input">
+                  <option value="y" data-i18n="config.layout.gantry_axis_y">Y axis</option>
+                  <option value="x" data-i18n="config.layout.gantry_axis_x">X axis</option>
+                  <option value="none" data-i18n="config.layout.gantry_axis_none">No gantry</option>
+                </select>
+              </div>
+            </div>
+
             <div class="layout-orientation-container" style="display: flex; gap: 24px; align-items: flex-start;">
 
               <!-- Overhead view of the machine. Prototype geometry — replace
@@ -2118,6 +2163,103 @@
                 </div>
               </div>
 
+              <!-- A/B keypad speeds and jerk. 0 (the default) = the axis jog/move speed and Maximum Jerk. -->
+              <div class="row collapse">
+                <label> <span data-i18n="config.machine.a_speed_fast">A Speed Fast</span> <span class="tooltip">i
+                  <span class="tooltiptext" data-i18n-html="config.machine.a_speed_fast_tooltip">
+                    The "fast" A speed used when driving the tool with the <br>
+                    Motion Keypad. [ &lt;&lt; &gt;&gt; ] Starts out as the A jog speed. <br>
+                  </span>
+                </span>
+                </label>
+                <div class="small-9 columns">
+                  <input type="number" id="machine-manual-a_fast_speed" class="machine-input" min="0" step="any" />
+                </div>
+                <div class="small-3 columns">
+                  <span class="postfix a-axis-unit">&nbsp;</span>
+                </div>
+              </div>
+
+              <div class="row collapse">
+                <label> <span data-i18n="config.machine.a_speed_slow">A Speed Slow</span> <span class="tooltip">i
+                  <span class="tooltiptext" data-i18n-html="config.machine.a_speed_slow_tooltip">
+                    The "slow" A speed used when driving the tool with the <br>
+                    Motion Keypad. [ &lt; &gt; ] Starts out as the A move speed. <br>
+                  </span>
+                </span>
+                </label>
+                <div class="small-9 columns">
+                  <input type="number" id="machine-manual-a_slow_speed" class="machine-input" min="0" step="any" />
+                </div>
+                <div class="small-3 columns">
+                  <span class="postfix a-axis-unit">&nbsp;</span>
+                </div>
+              </div>
+
+              <div class="row collapse">
+                <label> <span data-i18n="config.machine.a_max_jerk">A Max Jerk</span> <span class="tooltip">i
+                  <span class="tooltiptext" data-i18n-html="config.machine.a_max_jerk_tooltip">
+                    A acceleration for the Motion Keypad. Starts out as <br>
+                    the A axis Maximum Jerk. <br>
+                  </span>
+                </span>
+                </label>
+                <div class="small-9 columns">
+                  <input type="number" id="machine-manual-a_jerk" class="machine-input" min="0" step="any" />
+                </div>
+                <div class="small-3 columns">
+                  <span class="postfix a-axis-jerk-unit">&nbsp;</span>
+                </div>
+              </div>
+
+              <div class="row collapse">
+                <label> <span data-i18n="config.machine.b_speed_fast">B Speed Fast</span> <span class="tooltip">i
+                  <span class="tooltiptext" data-i18n-html="config.machine.b_speed_fast_tooltip">
+                    The "fast" B speed used when driving the tool with the <br>
+                    Motion Keypad. [ &lt;&lt; &gt;&gt; ] Starts out as the B jog speed. <br>
+                  </span>
+                </span>
+                </label>
+                <div class="small-9 columns">
+                  <input type="number" id="machine-manual-b_fast_speed" class="machine-input" min="0" step="any" />
+                </div>
+                <div class="small-3 columns">
+                  <span class="postfix b-axis-unit">&nbsp;</span>
+                </div>
+              </div>
+
+              <div class="row collapse">
+                <label> <span data-i18n="config.machine.b_speed_slow">B Speed Slow</span> <span class="tooltip">i
+                  <span class="tooltiptext" data-i18n-html="config.machine.b_speed_slow_tooltip">
+                    The "slow" B speed used when driving the tool with the <br>
+                    Motion Keypad. [ &lt; &gt; ] Starts out as the B move speed. <br>
+                  </span>
+                </span>
+                </label>
+                <div class="small-9 columns">
+                  <input type="number" id="machine-manual-b_slow_speed" class="machine-input" min="0" step="any" />
+                </div>
+                <div class="small-3 columns">
+                  <span class="postfix b-axis-unit">&nbsp;</span>
+                </div>
+              </div>
+
+              <div class="row collapse">
+                <label> <span data-i18n="config.machine.b_max_jerk">B Max Jerk</span> <span class="tooltip">i
+                  <span class="tooltiptext" data-i18n-html="config.machine.b_max_jerk_tooltip">
+                    B acceleration for the Motion Keypad. Starts out as <br>
+                    the B axis Maximum Jerk. <br>
+                  </span>
+                </span>
+                </label>
+                <div class="small-9 columns">
+                  <input type="number" id="machine-manual-b_jerk" class="machine-input" min="0" step="any" />
+                </div>
+                <div class="small-3 columns">
+                  <span class="postfix b-axis-jerk-unit">&nbsp;</span>
+                </div>
+              </div>
+
               <div class="row collapse">
                 <label><span data-i18n="config.machine.fixed_move_delay">Fixed Move Delay</span> <span class="tooltip">i
                   <span class="tooltiptext" data-i18n-html="config.machine.fixed_move_delay_tooltip">
@@ -2590,11 +2732,11 @@
                 </div>
               </div>
             </div>
-            <div class="large-4 columns" id="section-user-isAdmin">
+            <div class="large-4 columns" id="section-user-role">
               <div class="row collapse">
-                <label data-i18n="config.users_tab.admin_permission">Admin permission</label>
-                <div class="small-1 columns">
-                  <input type="checkbox" id="user-isAdmin" disabled/>
+                <label data-i18n="config.users_tab.role">Role</label>
+                <div class="small-12 columns">
+                  <input type="text" id="user-role" class="input" disabled/>
                 </div>
               </div>
             </div>
@@ -2629,14 +2771,14 @@
         <div class="row hidden" id="user-manager-container">
           <fieldset>
             <legend data-i18n="config.users_tab.user_management">User Management</legend>
+            <p style="margin: 0.3rem 0 0.6rem 0.3rem; font-size: 0.85rem; color: #555;" data-i18n="config.users_tab.role_hint">Admins manage the machine and its users. Users get the full dashboard. Operators get only the Console app and the manual keypad &mdash; all settings are locked.</p>
             <div class="large-4 columns" id="section-user-manager">
               <table id="usermanager-table">
                 <thead>
                   <tr>
                     <th class="small-2" data-i18n="config.users_tab.username">Username</th>
-                    <th class="small-1" data-i18n="config.users_tab.admin">Admin</th>
+                    <th class="small-2" data-i18n="config.users_tab.role">Role</th>
                     <th class="small-2" data-i18n="config.users_tab.created">Created</th>
-                    <th class="small-1"></th>
                     <th class="small-1"></th>
                     <th class="small-1"></th>
                   </tr>

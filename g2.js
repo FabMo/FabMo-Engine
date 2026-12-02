@@ -166,7 +166,14 @@ function G2() {
     this._currentData = [];
     this._currentGCodeData = [];
     this.g2_status = { stat: null, posx: 0, posy: 0, posz: 0 };
-    this.status = { stat: "idle", posx: 0, posy: 0, posz: 0 };
+    this.status = {
+        stat: "idle",
+        posx: 0,
+        posy: 0,
+        posz: 0,
+        qr: null, // G2 planner buffer remaining slots (0-48)
+        fabmo_gcode_queue: 0, // FabMo host gcode_queue length
+    };
     this._seen_ready = false;
     this.gcode_queue = new Queue();
     this.command_queue = new Queue();
@@ -203,6 +210,7 @@ function G2() {
     events.EventEmitter.call(this);
     this.setMaxListeners(50);
     this.lines_to_send = 4;
+    this._gcode_unacked = 0; // g-code lines written to G2 that it has not yet acknowledged (see allGcodeAcknowledged)
     this._ignored_responses = 0;
     this._primed = false;
     this._streamDone = false;
@@ -257,6 +265,7 @@ G2.prototype._resetInternalState = function () {
 
     // Streaming state
     this.lines_to_send = 4;
+    this._gcode_unacked = 0; // g-code lines written to G2 that it has not yet acknowledged (see allGcodeAcknowledged)
     this._ignored_responses = 0;
     this._primed = false;
     this._streamDone = false;
@@ -1466,6 +1475,7 @@ G2.prototype.handleStatusReport = function (response) {
                     case STAT_END:
                         log.info("Clearing the quit pending state.");
                         this.lines_to_send = 4;
+                        this._gcode_unacked = 0;
                         this.quit_pending = false;
                         this.pause_flag = false;
                         this.status.inFeedHold = false;
@@ -1533,6 +1543,8 @@ G2.prototype.handleStatusReport = function (response) {
             }
         }
 
+        // Update FabMo queue length in status before emitting
+        this.status.fabmo_gcode_queue = this.gcode_queue.getLength();
         this.emit("status", this.status); // ##==> Primary low level 'g2.status' update; communicated to 'machine.status'
 
         //If an input induced feedhold is received during a resume then adjust so that
@@ -1562,6 +1574,9 @@ G2.prototype.onMessage = function (response) {
             this._ignored_responses--;
         } else {
             this.lines_to_send += 1;
+            if (this._gcode_unacked > 0) {
+                this._gcode_unacked -= 1;
+            }
             this.sendMore();
         }
         var r = response.r;
@@ -1577,6 +1592,23 @@ G2.prototype.onMessage = function (response) {
     // new motion can start.
     if (response.jgv === 0) {
         this.emit("jogv_exit");
+    }
+
+    // Handle queue reports from G2 ({qv:1} enables them; off by default, see
+    // g2_config). A queue report is the number of free slots in G2's planner
+    // buffer (out of 48). This lets apps monitor queue depth for
+    // joystick-style control.
+    //
+    // Record it, but do NOT emit "status" here: a queue report arrives the
+    // moment the planner changes, often before the status report that carries
+    // the new stat. Emitting status with the stale stat re-runs every stat
+    // handler (manual driver nudge/goto/exit logic, once("status") waiters)
+    // on bad data. The value rides out on the next real status report;
+    // anything that needs it sooner can listen for "qr".
+    if (response.qr !== undefined) {
+        this.status.qr = response.qr;
+        this.status.fabmo_gcode_queue = this.gcode_queue.getLength();
+        this.emit("qr", response.qr);
     }
 
     // Deal with G2 status (top priority)
@@ -1647,6 +1679,7 @@ G2.prototype.queueFlush = function (callback) {
     log.debug("Sending FabMo Queue Clear");
     this.flushcallback = callback;
     this.lines_to_send = 4;
+    this._gcode_unacked = 0;
     this.gcode_queue.clear(); // clear FabMo
     this._write("%\n"); // clear G2, though redundant in case of quitting a file
 };
@@ -2019,6 +2052,30 @@ G2.prototype.runStream = function (s, manualPrime = false) {
     return this.context;
 };
 
+// True when G2 has acknowledged every g-code line handed to this driver: nothing is waiting in the cycle
+// stream, the line buffer or the g-code queue, and every line written has had its {"r":...} response.
+//
+// Why a runtime needs this: a stat:3 (stop) report does not say WHICH line it belongs to. G2 reports stat:3
+// for an M0, at the end of a probe cycle, and after any JSON command, so a stop can arrive just after a move
+// has been written but before G2 has taken it in. A runtime waiting for "everything before me has finished"
+// must not trust a stop while this is false. Once it is true, a {stat:null} query is reliable: G2 answers
+// stat:5 as soon as an acknowledged move is planned (bench-verified Nov 2026). Note that the query must be
+// sent AFTER the acknowledgements arrive; G2 answers JSON queries ahead of g-code sent in the same burst.
+//
+// This is read-only bookkeeping (_gcode_unacked shadows lines_to_send); it does not affect what is sent.
+G2.prototype.allGcodeAcknowledged = function () {
+    if (this.gcode_queue.getLength() > 0 || this._gcode_unacked > 0) {
+        return false;
+    }
+    if (this.lineBuffer && this.lineBuffer.length > 0) {
+        return false;
+    }
+    if (this.context && this.context._stream && this.context._stream.readableLength > 0) {
+        return false;
+    }
+    return true;
+};
+
 // G2 begins running G-Codes as soon as it recieves them, and in certain cases, it is possible for
 // G2 to "plan to a stop" when this is not the desired behavior.  This typically happens at the start of
 // of a run, when the host has only sent a few moves down, and G2's planner outpaces the moves coming in.
@@ -2084,6 +2141,7 @@ G2.prototype.sendMore = function () {
                 codes.push("");
                 if (codes.length > 1) {
                     this.lines_to_send -= to_send /*-offset*/;
+                    this._gcode_unacked += to_send;
                     this._write(codes.join("\n"), function () {});
                 }
             }
@@ -2099,17 +2157,54 @@ G2.prototype.sendMore = function () {
     }
 };
 
+// Scale factor for sending one axis of a saved machine position back to G2 with G28.3.
+// The saved position is G2's "mpo": always mm for linear axes, degrees for rotary ones.
+// G2 reads a G28.3 value in the current units for X/Y/Z, so mm must become inches on an
+// inch machine. For A/B/C it takes the value as-is (degrees) unless the axis is in linear
+// mode (2) - see cm_set_absolute_origin in FabMo-G2-Core, v101.57.52 and later. Scaling a
+// rotary axis here shrank its table base position by 25.4 on every restart or reconnect.
+//       axis - "x".."c"
+//       unit - current units, "in" or "mm"
+//   axisMode - G2 axis mode for a/b/c (aam/bam/cam): 1 rotary, 2 linear, 3 radius
+function positionRestoreScale(axis, unit, axisMode) {
+    if (unit === "mm") {
+        return 1;
+    }
+    if ((axis === "a" || axis === "b" || axis === "c") && Number(axisMode) !== 2) {
+        return 1;
+    }
+    return 1 / 25.4;
+}
+
+// Current G2 axis modes for A/B/C, from the driver config (aam/bam/cam).
+// Required at call time: config loads this module.
+G2.prototype._axisModes = function () {
+    try {
+        var driverConfig = require("./config").driver;
+        return {
+            a: driverConfig.get("aam"),
+            b: driverConfig.get("bam"),
+            c: driverConfig.get("cam"),
+        };
+    } catch (e) {
+        log.warn("Axis modes unavailable for position restore; treating A/B/C as rotary. (" + e.message + ")");
+        return {};
+    }
+};
+
 // Set the position of the motion system using the G28.3 code (on start)
 // position - An object mapping axes to position values. Axes that are not included will not be updated.
 G2.prototype.setMachinePosition = function (position, callback) {
     var axes = ["x", "y", "z", "a", "b", "c"];
     var gcodes = new stream.Readable();
-    let mult = this.status.unit === "mm" ? 1 : 1 / 25.4; // Convert saved position from mm to current for restore
+    var unit = this.status.unit;
+    var modes = this._axisModes();
     // ** UPDATE INITIAL LOCATION (offsets + values) **
     gcodes.push("G55 \n"); // Set coordinate system to G55 to match FabMo
     axes.forEach(function (axis) {
         // For each axis, if it is in the position object, add a G28.3 command to the stream
         if (position[axis] != undefined) {
+            var mult = positionRestoreScale(axis, unit, modes[axis]);
             gcodes.push("G28.3 " + axis + (position[axis] * mult).toFixed(5) + "\n");
         }
     });
@@ -2191,6 +2286,7 @@ var states = {
 
 // export the class
 exports.G2 = G2;
+exports.positionRestoreScale = positionRestoreScale;
 
 // Convenient names for states
 exports.STAT_INIT = STAT_INIT;

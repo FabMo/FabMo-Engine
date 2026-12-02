@@ -51,6 +51,7 @@ global.CLIENT_DISCONNECTED = false; // Special purpose kludge to stop any ongoin
 // TODO - One day, a folder-scan and auto-registration process might be nice here, this is all sort of hand-rolled.
 var GCodeRuntime = require("./runtime/gcode").GCodeRuntime;
 var SBPRuntime = require("./runtime/opensbp").SBPRuntime;
+var simService = require("./runtime/sim_service");
 var ManualRuntime = require("./runtime/manual").ManualRuntime;
 var PassthroughRuntime = require("./runtime/passthrough").PassthroughRuntime;
 var IdleRuntime = require("./runtime/idle").IdleRuntime;
@@ -149,6 +150,8 @@ function Machine(control_path, callback) {
         lastState: null,
         clientDisconnected: false,
         softLimit: null,
+        qr: null, // G2 planner queue report: remaining buffer slots (0-48)
+        fabmo_gcode_queue: 0, // FabMo host gcode_queue length
     };
 
     this.fireButtonDebounce = false;
@@ -293,6 +296,7 @@ function Machine(control_path, callback) {
             // operator sees it during the firmware-feedhold pause rather than
             // waiting until they click Resume to discover the lockout.
             this._checkInterlockEdge();
+            this._checkDriverFaultEdge();
 
             var auth_input = "in" + config.machine.get("auth_input");
             var quit_input = "in" + config.machine.get("quit_input");
@@ -476,7 +480,7 @@ function Machine(control_path, callback) {
 }
 util.inherits(Machine, events.EventEmitter);
 
-// Ask the firmware for the velocity-jog watchdog setting ($jvto). A valid
+// Ask the firmware for the velocity-jog watchdog setting ($jgvto). A valid
 // response means CYCLE_JGV exists and the manual driver may route continuous
 // keypad jogging through it; an error or timeout means legacy G1 segment
 // streaming only. The result is cached on the driver object so the manual
@@ -484,12 +488,12 @@ util.inherits(Machine, events.EventEmitter);
 // without re-probing.
 Machine.prototype._probeJGVSupport = function () {
     this.driver.get(
-        "jvto",
+        "jgvto",
         function (err, value) {
             this.driver.jgv_supported = !err && value !== undefined && value !== null;
             log.info(
                 this.driver.jgv_supported
-                    ? "Firmware velocity-jog cycle detected (jvto=" + value + ") - keypad jog can use JGV"
+                    ? "Firmware velocity-jog cycle detected (jgvto=" + value + ") - keypad jog can use JGV"
                     : "Firmware has no velocity-jog cycle - keypad jog will use legacy G1 streaming"
             );
         }.bind(this)
@@ -1229,6 +1233,42 @@ Machine.prototype._checkInterlockEdge = function () {
     this._interlockWasActive = active;
 };
 
+// True iff a stepper-driver fault input is physically active: any input
+// assigned the "driverFault" action, or input 15 when it has no assignment
+// (the same fallback checkForInterlocks() applies).
+Machine.prototype.isDriverFaultInputActive = function () {
+    for (let pin = 1; pin < 16; pin++) {
+        let assigned = config.machine.get("di" + pin + "ac");
+        if (typeof assigned === "string" && assigned.toLowerCase() === "none") {
+            assigned = "";
+        }
+        if (!this.driver.status["in" + pin]) continue;
+        if (assigned && typeof assigned === "string" && assigned.toLowerCase() === "driverfault") return true;
+        if (pin === 15 && !assigned) return true;
+    }
+    return false;
+};
+
+// A drive fault means a motor may have lost steps, so the machine's position
+// can no longer be trusted. On the rising edge of the fault input, mark XY
+// and Z as not homed — the same XYHOMED / ZHOMED temp variables the homing
+// macros (2, 3, 9) maintain and the Console's Home buttons display. They are
+// already absent after an engine start, so restart and drive fault now both
+// leave the machine showing "not homed" until it is homed again.
+Machine.prototype._checkDriverFaultEdge = function () {
+    var active = this.isDriverFaultInputActive();
+    if (active && !this._driverFaultWasActive) {
+        log.warn("Driver fault input active — marking XY and Z as not homed.");
+        config.opensbp.setTempVariable({ name: "XYHOMED" }, "false", function (err) {
+            if (err) log.error("Could not clear XYHOMED after driver fault: " + err);
+            config.opensbp.setTempVariable({ name: "ZHOMED" }, "false", function (err2) {
+                if (err2) log.error("Could not clear ZHOMED after driver fault: " + err2);
+            });
+        });
+    }
+    this._driverFaultWasActive = active;
+};
+
 // Returns null if the (out, val) write is permitted, or a reason string if it
 // must be blocked. Only blocks turning ON outputs 1 or 2 (the spindle relays)
 // while an interlock input is active. OFF writes always pass.
@@ -1492,6 +1532,22 @@ Machine.prototype.runJob = function (job) {
     );
 };
 
+// Run a ghost (dry-run) pass. `job` is a transient Job (see db.js) that is
+// never stored; `filename` is the file to run; `zLift` (optional, OpenSBP
+// files only) raises this one run in Z without changing any saved setting.
+Machine.prototype.runGhost = function (job, filename, zLift) {
+    log.info("Ghost run of " + filename + (zLift ? " lifted Z" + zLift : ""));
+    this.status.job = job;
+    this._ghostZLift = zLift || 0;
+    this._runFile(filename);
+    // _runFile drops the job when it refuses to run (file missing,
+    // interlock). Nothing else will end a ghost job then, so end it here
+    // and let it clean up after itself.
+    if (this.status.job !== job) {
+        job.fail(function () {});
+    }
+};
+
 // Set the preferred units to the provided value ('in' or 'mm')
 // Changing the preferred units is a heavy duty operation. See below.
 Machine.prototype.setPreferredUnits = async function (units, lastunits, callback) {
@@ -1603,12 +1659,18 @@ Machine.prototype.getGCodeForFile = function (filename, callback) {
                     var tx = this.driver.status.posx;
                     var ty = this.driver.status.posy;
                     var tz = this.driver.status.posz;
-                    new SBPRuntime().simulateString(data, tx, ty, tz, function (err, gcode, info) {
-                        if (info && info.partial) {
-                            log.warn("Preview simulation truncated for " + filename + " (likely unbounded GOTO/loop); rendering partial result.");
+                    // The simulation runs in a separate process (see
+                    // runtime/sim_service.js) so a large file does not hold
+                    // up the engine while its preview is prepared.
+                    simService.simulate(
+                        { kind: "sbp", code: data, start: { x: tx, y: ty, z: tz }, want: { gcode: true } },
+                        function (err, result) {
+                            if (result && result.partial) {
+                                log.warn("Preview simulation truncated for " + filename + " (likely unbounded GOTO/loop); rendering partial result.");
+                            }
+                            callback(err, result && result.gcode);
                         }
-                        callback(err, gcode);
-                    });
+                    );
                 } else {
                     fs.readFile(filename, callback);
                 }
@@ -1620,6 +1682,15 @@ Machine.prototype.getGCodeForFile = function (filename, callback) {
 // Run a file given a filename on disk.  Choose the runtime that is appropriate for that file.
 Machine.prototype._runFile = function (filename) {
     var ext = path.extname(filename).toLowerCase();
+
+    // A ghost-run Z lift applies to this run only. Take it now, so that a
+    // run refused below cannot leave it behind for the next one, and hand
+    // it to the runtime on every run so a normal job always gets zero.
+    var zLift = this._ghostZLift || 0;
+    this._ghostZLift = 0;
+    if (this.sbp_runtime) {
+        this.sbp_runtime.pendingZLift = ext === ".sbp" ? zLift : 0;
+    }
 
     // Guard: the file must actually exist on disk. A job whose file was removed
     // (e.g. an update wiped /opt/fabmo/files while the job DB survived) would
@@ -2598,3 +2669,4 @@ exports.connect = connect;
 
 //Any export below this line is for unit testing purposes only
 exports.private_decideNextAction = decideNextAction;
+exports.private_Machine = Machine;
