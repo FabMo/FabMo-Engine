@@ -20,6 +20,8 @@
       "TRIG_READ_FREQ": 2001,
       "SET_FREQUENCY": 2101,
       "READ_RATED_CURRENT": null,
+      "READ_LOAD_PERCENT": 2006,
+      "LOAD_PERCENT_MULT": 0.1,
       "RPM_MULT": 0.6,
       "READ_AMPS_HI": false,
       "AMP_MULT": 10,

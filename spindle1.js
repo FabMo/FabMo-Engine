@@ -136,7 +136,11 @@ Spin.prototype.readRatedCurrent = function() {
     const settings = this.settings.VFD_Settings;
     const reg = settings.Registers.READ_RATED_CURRENT;
     if (reg === null || reg === undefined) {
-        log.info("VFD: no READ_RATED_CURRENT register configured; load % disabled");
+        if (settings.Registers.READ_LOAD_PERCENT != null) {
+            log.info("VFD: load % comes from the drive (READ_LOAD_PERCENT); no rated-current read");
+        } else {
+            log.info("VFD: no READ_RATED_CURRENT register configured; load % disabled");
+        }
         return Promise.resolve(null);
     }
     return readVFD(reg, 1)
@@ -239,7 +243,24 @@ Spin.prototype.startSpindleVFD = function() {
 
                 // Load % relative to motor rated current (read once at connect).
                 // Capped at 999 so a wildly bad rated value can't blow up the bar.
-                if (this.status.vfdRatedAmps && this.status.vfdRatedAmps > 0) {
+                //
+                // A drive that reports load itself (Lenze i510: reg 2006,
+                // motor current as 0.1 % of motor rated current) sets
+                // READ_LOAD_PERCENT inside the polled block and that value is
+                // used directly. Such a drive has no rated-current register
+                // to read, so the rated current the UI wants before it shows
+                // the bar is worked back from the first reading under load.
+                var loadReg = settings.Registers.READ_LOAD_PERCENT;
+                if (loadReg != null) {
+                    var rawLoad = data[loadReg - trigReg];
+                    if (rawLoad > 32767) rawLoad -= 65536; // signed 16-bit
+                    var drivePct = Math.max(0, rawLoad * (settings.Registers.LOAD_PERCENT_MULT || 1));
+                    this.status.vfdLoadPct = Math.min(Math.round(drivePct * 10) / 10, 999);
+                    if (!this.status.vfdRatedAmps && drivePct >= 10 && vCur > 0) {
+                        this.status.vfdRatedAmps = Math.round(vCur / (drivePct / 100));
+                        log.info(`VFD: motor rated current estimated at ${(this.status.vfdRatedAmps / 100).toFixed(1)}A from drive-reported load`);
+                    }
+                } else if (this.status.vfdRatedAmps && this.status.vfdRatedAmps > 0) {
                     var pct = (vCur / this.status.vfdRatedAmps) * 100;
                     this.status.vfdLoadPct = Math.min(Math.round(pct * 10) / 10, 999);
                 } else {
