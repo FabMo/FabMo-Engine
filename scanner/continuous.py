@@ -112,9 +112,14 @@ class _FrameLog(threading.Thread):
                 self.n += 1
 
 
-def open_raw(dev=None, fps=60):
-    """Camera in raw-MJPEG mode (retrieve() returns the JPEG bytes)."""
+def open_raw(dev=None, fps=None):
+    """Camera in raw-MJPEG mode (retrieve() returns the JPEG bytes). fps:
+    60 for laser frames; 30 for the texture photo pass - its 30 ms exposure
+    does not fit 60 fps: the camera then gives ~34 fps with a colour shift
+    (red 10% down under this shop's light, 2026-12-03)."""
     import camera
+    if fps is None:
+        fps = 30 if camera.EXPOSURE_KIND[0] == "texture" else 60
     dev = dev or camera.find_device()
     camera.lock_controls(dev)
     for _ in range(4):
@@ -126,8 +131,8 @@ def open_raw(dev=None, fps=60):
     if not cap.isOpened():
         raise RuntimeError("could not open %s (camera busy?)" % dev)
     cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, camera.WIDTH)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, camera.HEIGHT)
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, camera.frame_size()[0])
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, camera.frame_size()[1])
     cap.set(cv2.CAP_PROP_FPS, fps)
     cap.set(cv2.CAP_PROP_CONVERT_RGB, 0)
     camera.apply_exposure(dev, cap)         # only takes effect once streaming
@@ -1298,6 +1303,21 @@ def _tri_live(args):
     i, P = _tri(tri_args)
     if photo is None or len(P) == 0 or P.shape[1] < 6:
         return i, P, None
+    if isinstance(photo, (tuple, list)):
+        # photo pass at a larger camera mode (texture_resolution): same view,
+        # s times the pixels. Only the rows the line is on are decoded.
+        import jpegband
+        photo, s = photo
+        import camera
+        pr, pc = camera.photo_pixel(P[:, 4], P[:, 5], s)
+        pr, pc = np.round(pr).astype(int), np.round(pc).astype(int)
+        top = max(0, int(pr.min()))
+        img = jpegband.read(photo, top, int(pr.max()) + 1)
+        if img is None or not len(img):
+            return i, P, None
+        r = np.clip(pr - top, 0, img.shape[0] - 1)
+        c = np.clip(pc, 0, img.shape[1] - 1)
+        return i, P, np.ascontiguousarray(img[r, c, ::-1])
     img = cv2.imread(photo)
     if img is None:
         return i, P, None

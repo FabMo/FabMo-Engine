@@ -255,8 +255,8 @@ function sweepParams() {
         p.speed = parseFloat($("sw-speed").value);
         p.two_pass = $("sw-twopass").checked;
         p.detail = $("sw-detail").value;
-        if ($("sw-texture").checked) { p.texture = true; }
-        if ($("sw-cross").checked) { p.cross = true; p.cross_heading = 90; delete p.texture; }
+        if ($("sw-texture").value) { p.texture = true; p.texture_quality = $("sw-texture").value; }
+        if ($("sw-cross").checked) { p.cross = true; p.cross_heading = 90; delete p.texture; delete p.texture_quality; }
     }
     if (isMulti(hs)) {
         p.mode = "stops";                 // multi-heading scans are stop-and-go
@@ -264,6 +264,7 @@ function sweepParams() {
         delete p.two_pass;
         delete p.detail;
         delete p.texture;
+        delete p.texture_quality;
         delete p.cross;
         delete p.cross_heading;
         p.headings = hs;
@@ -314,7 +315,7 @@ function sweepEstimate() {
                 "(clockwise from above), and the same rows along X. ~" + Math.round(2 * tmove) +
                 " s of motion + ~" + Math.round(2 * tproc) + " s processing, plus your turn of " +
                 "the head. Axis and First row at are not used." +
-                ($("sw-texture").checked ? " Texture is not recorded on cross scans." : "");
+                ($("sw-texture").value ? " Texture is not recorded on cross scans." : "");
             return p;
         }
         if (p.rows > 1) {
@@ -324,13 +325,15 @@ function sweepEstimate() {
         } else if (p.row_start) {
             rowtxt = " Row at " + OA + " " + sg(p.row_start) + " in.";
         }
-        var ttex = p.texture ? ((p.end - p.start + 0.6) / 0.2 + 8) * p.rows : 0;   // photo pass at 0.2 in/s
+        var thigh = p.texture_quality === "high";          // 4K photo pass at 0.06 in/s
+        var ttex = p.texture ? ((p.end - p.start + 0.6) / (thigh ? 0.06 : 0.2) + 8) * p.rows : 0;
         $("sw-estimate").textContent = "Continuous" +
             (p.two_pass ? ", two passes (laser off, then on): head moves " : ": laser on, head moves ") + A + " from " + sg(p.start) +
             " to " + sg(p.end) + " in at " + p.speed + " in/s, relative to the current position." +
             rowtxt + (p.texture ? " A photo pass with the laser off is made first (~" + Math.round(ttex) +
-                " s); the preview is painted with it." : "") +
-            " ~" + Math.round(tmove) + " s of motion + ~" + Math.round(tproc + (p.texture ? 70 : 0)) +
+                " s" + (thigh ? ", 4K, ~" + Math.round((p.end - p.start) * p.rows * 0.17 * 10) / 10 + " GB of photos" : "") +
+                "); the preview is painted with it." : "") +
+            " ~" + Math.round(tmove) + " s of motion + ~" + Math.round(tproc + (p.texture ? (thigh ? 150 : 70) : 0)) +
             " s processing. Head returns to its start; laser is switched off at the end.";
         return p;
     }
@@ -549,7 +552,8 @@ function renderSessions() {
                     }, 6000);
                     return;
                 }
-                startOp("/texture", { session: s.session }, "Photo pass for " + s.session);
+                startOp("/texture", { session: s.session, texture_quality: $("sw-texture").value || "standard" },
+                    "Photo pass for " + s.session + ($("sw-texture").value === "high" ? " (high detail, 4K)" : ""));
                 return;
             }
             if (e.target.dataset && e.target.dataset.act === "fillgaps") {

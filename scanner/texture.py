@@ -46,6 +46,17 @@ MAX_LINE_GAP = 3.5          # ... or further apart along the sweep than this man
 BORROW_GAP_STEPS = 3.0      # photo frames further apart than this many frame steps: a gap
 #                             (camera stall) — filled from the frames on either side
 MAX_BORROW_MM = 5.0         # ... up to this far away
+# What the app's Texture choice means. "high": 4K photos only show in the
+# texture with a slow pass and small texels (test of 2026-12-03: clearly
+# sharper than standard; ~5 x the photo-pass time, ~6 x the photo files).
+# "standard" = the texture_* settings as they are.
+QUALITY = {"standard": {},
+           "high": {"texture_resolution": "4k", "texture_speed_ips": 0.06,
+                    "texture_texel_mm": 0.07}}
+KEEP_STEP_IN = 0.004        # photo frames kept at most this often at 1080p (finer in
+#                             proportion at the larger camera modes)
+FINE_COL_JUMP_PX = 3.0      # larger photo mode: neighbouring scan columns whose line rows
+#                             differ by more are not interpolated between
 
 
 def has_texture(capdir):
@@ -69,7 +80,7 @@ def plan_rows(origin, axis, start, end, rows=1, row_spacing=0.0, row_start=0.0,
 
 
 def capture(fabmo, cap_box, capdir, progress=None, abort=None, log=print, settings=None,
-            plan=None):
+            plan=None, quality=None):
     """Photo pass over a continuous scan (single sweep or rows): a finished
     one (read from its manifest), or one about to be made (`plan`, see
     plan_rows). cap_box = [camera, open_fn]; the camera is reopened at the
@@ -78,7 +89,11 @@ def capture(fabmo, cap_box, capdir, progress=None, abort=None, log=print, settin
     import camera
     import continuous
     import scan_settings
-    st = settings or scan_settings.load()
+    st = dict(settings or scan_settings.load())
+    if quality:
+        if quality not in QUALITY:
+            raise RuntimeError("texture quality must be one of %s" % ", ".join(QUALITY))
+        st.update(QUALITY[quality])
     if plan is None:
         with open(os.path.join(capdir, "manifest.json")) as fh:
             man = json.load(fh)
@@ -89,14 +104,27 @@ def capture(fabmo, cap_box, capdir, progress=None, abort=None, log=print, settin
         man, rows = plan, plan["rows"]
     ax = man["axis"]
     speed = float(st["texture_speed_ips"])
+    res_name = str(st.get("texture_resolution") or "1080p").lower()
+    if res_name not in camera.SIZES:
+        raise RuntimeError("texture_resolution must be one of %s" % ", ".join(camera.SIZES))
+    size = camera.SIZES[res_name]
+    scale = size[0] / float(camera.WIDTH)
     tdir = os.path.join(capdir, TEX_DIR)
     os.makedirs(tdir, exist_ok=True)
     home = fabmo.pose()
     out = {"exposure": int(st["camera_exposure_texture"]), "speed_ips": speed, "axis": ax,
-           "created": time.strftime("%Y-%m-%d %H:%M:%S"), "rows": [], "complete": False}
+           "created": time.strftime("%Y-%m-%d %H:%M:%S"), "rows": [], "complete": False,
+           "resolution": res_name, "size": list(size), "scale": scale,
+           "texel_mm": float(st["texture_texel_mm"]), "quality": quality or "standard"}
     camera.EXPOSURE_KIND[0] = "texture"
+    camera.FRAME_SIZE[0] = size if scale != 1.0 else None
     try:
-        continuous.reopen_camera(cap_box, abort=abort, log=log)   # picks up the exposure
+        continuous.reopen_camera(cap_box, abort=abort, log=log)   # picks up exposure and size
+        got = (int(cap_box[0].get(cv2.CAP_PROP_FRAME_WIDTH)),
+               int(cap_box[0].get(cv2.CAP_PROP_FRAME_HEIGHT)))
+        if got != tuple(size):
+            raise RuntimeError("camera gives %d x %d, not the %s asked for (texture_resolution)"
+                               % (got[0], got[1], res_name))
         time.sleep(1.0)
         for n, (r, o, sub) in enumerate(rows):
             cur = fabmo.pose()
@@ -115,7 +143,7 @@ def capture(fabmo, cap_box, capdir, progress=None, abort=None, log=print, settin
                 res = continuous.run_photo_sweep(
                     fabmo, cap_box[0], os.path.join(tdir, name), ax, man["start"], man["end"],
                     speed, int(man["laser_output"]), float(man.get("latency_ms", 0.0)),
-                    row_progress, abort, log)
+                    row_progress, abort, log, min_step_in=KEEP_STEP_IN / scale)
                 if not res["missing"]:
                     break
                 log("texture: camera dropped out during the photo sweep — again")
@@ -125,6 +153,7 @@ def capture(fabmo, cap_box, capdir, progress=None, abort=None, log=print, settin
         out["complete"] = True
     finally:
         camera.EXPOSURE_KIND[0] = "scan"
+        camera.FRAME_SIZE[0] = None
         with open(os.path.join(tdir, "texture.json"), "w") as fh:
             json.dump(out, fh)
         try:
@@ -158,11 +187,14 @@ def live_lookup(capdir, tex):
     (row, position_in) -> path of the photo frame taken nearest that head
     position on that row, or None."""
     table = {}
+    s = float(tex.get("scale") or 1.0)
     for tr in tex.get("rows", []):
         fr = sorted(tr["frames"])
         if fr:
-            table[tr["row"]] = (np.array([p for p, _ in fr]),
-                                [os.path.join(capdir, TEX_DIR, tr["dir"], f) for _, f in fr])
+            paths = [os.path.join(capdir, TEX_DIR, tr["dir"], f) for _, f in fr]
+            if s != 1.0:                 # larger photo mode: continuous._tri_live scales
+                paths = [(q, s) for q in paths]
+            table[tr["row"]] = (np.array([p for p, _ in fr]), paths)
 
     def find(row, pos):
         e = table.get(row)
@@ -185,6 +217,7 @@ def dense_points(capdir, man, shots, P, sid, log=print, progress=None):
     with open(os.path.join(capdir, TEX_DIR, "texture.json")) as fh:
         tex = json.load(fh)
     ax = man["axis"]
+    scale = float(tex.get("scale") or 1.0)
     ok = np.isfinite(P[:, 4]) & np.isfinite(P[:, 5])
     P, sid = P[ok], sid[ok]
     row_of_shot = np.array([s.get("row") or 0 for s in shots])
@@ -236,6 +269,13 @@ def dense_points(capdir, man, shots, P, sid, log=print, progress=None):
                 xyz = XYZ[i0] * (1 - w) + XYZ[i1] * w
             if not good.any():
                 continue
+            if scale != 1.0:
+                got = _fine_samples(rr, xyz, good, scale, os.path.join(tdir, f),
+                                    (p_at - p) * IN_TO_MM, ax)
+                if got is not None:
+                    out_xyz.append(got[0])
+                    out_bgr.append(got[1])
+                continue
             c = cols[good]
             if p_at != p:
                 # no photo at this head position: the frame f was taken
@@ -272,6 +312,45 @@ def dense_points(capdir, man, shots, P, sid, log=print, progress=None):
     if not out_xyz:
         raise RuntimeError("the photo pass and the scan lines do not overlap")
     return _stack(out_xyz, np.float32), _stack(out_bgr, np.uint8)
+
+
+def _fine_samples(rr, xyz, good, s, path, shift_mm, axis):
+    """One photo frame of a LARGER camera mode than the scan (s x the
+    pixels, same view): a coloured point for every photo column. rr, xyz,
+    good: line row, position and validity per SCAN column at this head
+    position; they are interpolated between neighbouring scan columns.
+    shift_mm: how much further along the frame was taken (borrowed frames).
+    -> xyz (M, 3) float32, BGR (M, 3) uint8, or None"""
+    W = len(rr)
+    if W < 2:
+        return None
+    u = (np.arange(int(round(W * s))) + 0.5) / s - 0.5        # photo columns, in scan px
+    i0 = np.clip(np.floor(u).astype(int), 0, W - 2)
+    with np.errstate(invalid="ignore"):
+        k = np.flatnonzero(good[i0] & good[i0 + 1] &
+                           (np.abs(rr[i0] - rr[i0 + 1]) < FINE_COL_JUMP_PX))
+    if not len(k):
+        return None
+    i0, cw = i0[k], u[k]
+    w = np.clip(cw - i0, 0.0, 1.0).astype(np.float32)
+    rw = rr[i0] * (1 - w) + rr[i0 + 1] * w
+    pts = xyz[i0] * (1 - w)[:, None] + xyz[i0 + 1] * w[:, None]
+    if shift_mm:
+        rw, cw = _pixel_from(rw, cw, shift_mm, axis)
+    pr, pc = camera.photo_pixel(rw, cw, s)
+    inside = (pr >= 0) & (pr < camera.HEIGHT * s - 1.001) & (pc >= 0) & \
+        (pc < camera.WIDTH * s - 1.001)
+    if not inside.any():
+        return None
+    pr, pc, pts = pr[inside], pc[inside], pts[inside]
+    top, bot = int(np.floor(pr.min())), int(np.floor(pr.max())) + 2
+    img = jpegband.read(path, top, bot)
+    if img is None or len(img) < bot - top or img.shape[1] < int(pc.max()) + 2:
+        return None
+    col = cv2.remap(img, pc.astype(np.float32).reshape(-1, 1),
+                    (pr - top).astype(np.float32).reshape(-1, 1),
+                    cv2.INTER_LINEAR).reshape(-1, 3)
+    return pts.astype(np.float32), col
 
 
 def _stack(parts, dtype):
@@ -363,6 +442,13 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
     import scan_settings
     st = settings or scan_settings.load()
     texel = float(st["texture_texel_mm"])
+    try:                               # the photo pass says how fine it was made for
+        with open(os.path.join(capdir, TEX_DIR, "texture.json")) as fh:
+            tj = json.load(fh)
+        if not settings and tj.get("texel_mm"):
+            texel = float(tj["texel_mm"])
+    except (OSError, ValueError):
+        tj = {}
     cell = float(st["texture_mesh_cell_mm"])
     t0 = time.time()
     xyz, bgr = dense_points(capdir, man, shots, P, sid, log, progress)
@@ -429,7 +515,9 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
             rec["p"] = xyz[k0:k0 + 2000000]
             rec["c"] = bgr[k0:k0 + 2000000, ::-1]
             rec.tofile(fh)
-    info = {"texel_mm": texel, "origin_mm": lo.tolist(), "width": W, "height": H,
+    info = {"texel_mm": texel, "quality": tj.get("quality", "standard"),
+            "resolution": tj.get("resolution", "1080p"),
+            "origin_mm": lo.tolist(), "width": W, "height": H,
             "mesh_cell_mm": cell, "mesh_triangles": int(n_tri), "samples": int(len(xyz)),
             "covered_pct": round(100.0 * float(mask.mean()), 1),
             "files": ["texture.jpg", "model.obj", "model.mtl", "cloud_rgb.ply"] +

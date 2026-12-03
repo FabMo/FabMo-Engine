@@ -341,7 +341,8 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
                 plan = texture.plan_rows(fabmo.pose(), axis, start, end, rows, row_spacing,
                                          row_start, int(s["laser_output"]),
                                          float(s["continuous_latency_ms"]))
-                tex = texture.capture(fabmo, box, outdir, progress_cb, ABORT, plan=plan)
+                tex = texture.capture(fabmo, box, outdir, progress_cb, ABORT, plan=plan,
+                                      quality=body.get("texture_quality") or None)
                 if not tex["complete"]:
                     return {"message": "photo pass stopped early", "session": session}
                 lookup = texture.live_lookup(outdir, tex)
@@ -548,7 +549,8 @@ def job_texture(body):
             _cap[0] = None
         box = [continuous.open_raw(), continuous.open_raw]
         try:
-            tex = texture.capture(fabmo, box, capdir, progress_cb, ABORT)
+            tex = texture.capture(fabmo, box, capdir, progress_cb, ABORT,
+                                  quality=body.get("texture_quality") or None)
         finally:
             box[0].release()
     if not tex["complete"]:

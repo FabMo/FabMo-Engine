@@ -74,6 +74,13 @@ DEFAULTS = {
     "camera_wb_texture": 2800,
     "texture_speed_ips": 0.2,       # head speed of the photo pass (see continuous_speed_ips)
     "texture_texel_mm": 0.15,       # size of one texture pixel on the part
+    # camera mode of the photo pass: "1080p", "1440p" or "4k" (the laser pass
+    # is always 1080p). The larger modes only show in the texture with a slow
+    # photo pass and small texels: the exposure smears 0.15 mm at 0.2 in/s
+    # and every photo frame colours ONE line across the sweep, so 4k wants
+    # about texture_speed_ips 0.05 and texture_texel_mm 0.07 (4 x the sweep
+    # time, ~4 x the photo files).
+    "texture_resolution": "1080p",
     "texture_mesh_cell_mm": 0.5,    # grid of the textured mesh (OBJ)
     # Best detail: smooth the surface harder (sweep.smooth_surface_strong).
     # Flat areas come out flat; real relief under ~0.5 mm is lost with the noise.

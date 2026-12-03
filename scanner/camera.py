@@ -14,6 +14,31 @@ import cv2
 
 WIDTH = 1920
 HEIGHT = 1080
+# The scan, the calibrations and every stored image row/column are in the
+# 1920x1080 frame. The texture photo pass may use a larger mode of the same
+# camera (texture_resolution): on the EMEET they show exactly the same field
+# of view (measured 2026-12-03: 4K = 2.000 x, 1440p = 1.333 x, shift < 1 px),
+# so a photo pixel is a scan pixel times the size ratio.
+SIZES = {"1080p": (1920, 1080), "1440p": (2560, 1440), "4k": (3840, 2160)}
+FRAME_SIZE = [None]            # set for the photo pass, None = WIDTH x HEIGHT
+
+
+def frame_size():
+    return FRAME_SIZE[0] or (WIDTH, HEIGHT)
+
+
+PHOTO_COL_SHIFT = 0.5      # scan px: the larger modes sit half a 1080p pixel to the side
+
+
+def photo_pixel(rows, cols, s):
+    """Scan-frame (1920x1080) pixel -> the same spot in a frame of a mode s
+    times larger. Pixel centres scale about the image corner; on top of that
+    the EMEET's larger modes are shifted by half a 1080p pixel in the columns
+    (phase correlation of stills, 2026-12-03: 0.50 px at both 4K and 1440p,
+    rows 0.01; 0.05 px left after this)."""
+    import numpy as np
+    return ((np.asarray(rows, np.float64) + 0.5) * s - 0.5,
+            (np.asarray(cols, np.float64) + 0.5 + PHOTO_COL_SHIFT) * s - 0.5)
 
 
 def find_device():
@@ -223,8 +248,8 @@ def open_camera(dev=None):
         time.sleep(1.0)
     if cap.isOpened():
         cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, WIDTH)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, HEIGHT)
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, frame_size()[0])
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, frame_size()[1])
         apply_exposure(dev, cap)
     else:
         # video.fma's camera-server usually owns the device; read its

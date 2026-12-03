@@ -41,6 +41,7 @@ IN_TO_MM = 25.4
 WALL_RISE, WALL_MIN_MM = 1.5, 0.4     # as in viewer.js / texture.py
 CAND_STEP_MM = 6.0       # head positions tried per row, this far apart
 MIN_FACING = 0.12        # cos of the angle between the face normal and the sight line
+PAINT_CHUNK = 400000     # wall texels projected into a photo at a time
 ROUNDS = 8               # next-best frames tried when the best one is blocked
 MARGIN_PX = 6            # stay this far inside the photo
 PAD = 1                  # texels around each patch
@@ -167,6 +168,9 @@ def _sample(img, rows, cols, wide=4096):
     m = -(-n // wide) * wide
     mr = np.zeros(m, np.float32)
     mc = np.zeros(m, np.float32)
+    s = img.shape[1] / float(camera.WIDTH)
+    if s != 1.0:        # photo pass at a larger camera mode: same view, s x the pixels
+        rows, cols = camera.photo_pixel(rows, cols, s)
     mr[:n], mc[:n] = rows, cols
     out = cv2.remap(img, mc.reshape(-1, wide), mr.reshape(-1, wide), cv2.INTER_LINEAR)
     return out.reshape(-1, 3)[:n]
@@ -426,20 +430,27 @@ def paint(capdir, name, tex, shots, P, sid, Z, lo, cell, texel, mosaic=None, mos
         img = cv2.imread(f)
         if img is None:
             continue
-        k0 = first[bounds[g]]
-        own = np.repeat(np.arange(len(ids)), cnt[bounds[g]:bounds[g + 1]])
-        loc = np.arange(first[bounds[g + 1]] - k0) - np.repeat(first[bounds[g]:bounds[g + 1]] - k0,
-                                                              cnt[bounds[g]:bounds[g + 1]])
-        ti = ids[own]
-        ix, iy = loc % pw[ti], loc // pw[ti]
-        ss = smin[ti] + (ix + 0.5 - PAD) * texel
-        tt = tmin[ti] + (iy + 0.5 - PAD) * texel
-        Q = V[ti, 0] + es[ti] * ss[:, None] + et[ti] * tt[:, None]
-        pr, pc, _d = project(Q, views[r], pose, cal)
-        inside = (pr >= 0) & (pr <= camera.HEIGHT - 1) & (pc >= 0) & (pc <= camera.WIDTH - 1)
-        col = _even(_sample(img, pr, pc), pr, pc, gain)
-        ay, axx = y0[ti] + iy, x0[ti] + ix
-        atlas[ay[inside], axx[inside]] = col[inside]
+        # in pieces: all the texels of one photo's faces at once took several
+        # GB with small texels (4K photo pass, 2026-12-03)
+        a = bounds[g]
+        while a < bounds[g + 1]:
+            b = int(np.searchsorted(first, first[a] + PAINT_CHUNK, side="right")) - 1
+            b = min(max(b, a + 1), bounds[g + 1])
+            ids = order[a:b]
+            k0 = first[a]
+            own = np.repeat(np.arange(len(ids)), cnt[a:b])
+            loc = np.arange(first[b] - k0) - np.repeat(first[a:b] - k0, cnt[a:b])
+            a = b
+            ti = ids[own]
+            ix, iy = loc % pw[ti], loc // pw[ti]
+            ss = smin[ti] + (ix + 0.5 - PAD) * texel
+            tt = tmin[ti] + (iy + 0.5 - PAD) * texel
+            Q = V[ti, 0] + es[ti] * ss[:, None] + et[ti] * tt[:, None]
+            pr, pc, _d = project(Q, views[r], pose, cal)
+            inside = (pr >= 0) & (pr <= camera.HEIGHT - 1) & (pc >= 0) & (pc <= camera.WIDTH - 1)
+            col = _even(_sample(img, pr, pc), pr, pc, gain)
+            ay, axx = y0[ti] + iy, x0[ti] + ix
+            atlas[ay[inside], axx[inside]] = col[inside]
 
     # the gaps between patches take their neighbours' colour, so the JPEG
     # has no hard black edges to ring into the patches
