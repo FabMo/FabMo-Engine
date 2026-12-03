@@ -3044,6 +3044,63 @@ input[type='range']:focus {
 	
 }
 
+/* Fixed-distance field with its pair of step arrows (built in main.js) */
+.fixed-step-wrap {
+	display: inline-flex;
+	align-items: stretch;
+	vertical-align: middle;
+}
+
+.fixed-step-arrows {
+	display: flex;
+	flex-direction: column;
+	margin-left: 2px;
+}
+
+.fixed-step-arrow {
+	flex: 1 1 0;
+	position: relative;
+	width: 22px;
+	min-height: 13px;
+	margin: 0;
+	padding: 0;
+	background: rgba(0,0,0,0.3);
+	border: 1px solid rgba(0,0,0,0.3);
+	border-radius: 3px;
+	cursor: pointer;
+}
+
+.fixed-step-arrow + .fixed-step-arrow {
+	margin-top: 1px;
+}
+
+.fixed-step-arrow:hover {
+	background: rgba(0,0,0,0.45);
+}
+
+.fixed-step-arrow:active {
+	background: rgba(0,0,0,0.6);
+}
+
+/* The arrowhead is drawn, not a text glyph, so it needs no font or label */
+.fixed-step-arrow::before {
+	content: "";
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	margin: -3px 0 0 -5px;
+	border-left: 5px solid transparent;
+	border-right: 5px solid transparent;
+}
+
+.fixed-step-up::before {
+	border-bottom: 6px solid #fff;
+}
+
+.fixed-step-down::before {
+	border-top: 6px solid #fff;
+}
+
 #manual-move-speed {
 	width: 100%;
     /* position: absolute;

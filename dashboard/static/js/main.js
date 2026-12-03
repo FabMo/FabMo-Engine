@@ -29,6 +29,7 @@ var FabMoUI = require("./libs/fabmoui.js");
 var Keyboard = require("./libs/keyboard.js");
 var Keypad = require("./libs/keypad.js");
 var KeypadOrientation = require("./libs/keypad_orientation.js");
+var StepLadder = require("./libs/stepladder.js");
 
 var keypad, keyboard;
 
@@ -2868,6 +2869,66 @@ $(".fixed-step-value").on("focus", function (e) {
     e.stopPropagation();
     $(this).select();
     keyboard.setEnabled(false);
+});
+
+// Each fixed-distance field gets a pair of small on-screen arrows that step
+// it through a ladder of simple sizes (0.001, 0.005, 0.01, 0.05 ...; see
+// libs/stepladder.js). The field stays free entry — the arrows are only a
+// shortcut. They are on-screen buttons, not the keyboard arrows, because the
+// keyboard arrows belong to jogging: they move the tool even while one of
+// these fields has focus.
+//
+// The buttons never take focus (so keyboard jogging carries on as it was)
+// and do not go through the field's "change" handler, which turns keyboard
+// jogging off for typing. The new distance takes effect at once — nudges read
+// engine.config.machine.manual — and is written to the config a beat after
+// the last click, so a run of clicks is one write.
+var FIXED_STEP_FIELDS = {
+    xy: { selector: ".xy-fixed", key: "xy_increment" },
+    z: { selector: ".z-fixed", key: "z_increment" },
+    abc: { selector: ".abc-fixed", key: "abc_increment" },
+};
+var fixedStepSaveTimers = {};
+function stepFixedField(name, dir) {
+    var field = FIXED_STEP_FIELDS[name];
+    var $input = $(field.selector);
+    var driver = (engine.config && engine.config.driver) || {};
+    var ladder = StepLadder.ladderFor(name, dashboard.engine.status.unit, [driver.aam, driver.bam, driver.cam]);
+    var next = StepLadder.step($input.val(), dir, ladder);
+    if (String(next) === $input.val()) {
+        return; // already at that end of the ladder
+    }
+    $input.val(next);
+    if (engine.config && engine.config.machine && engine.config.machine.manual) {
+        engine.config.machine.manual[field.key] = next;
+    }
+    clearTimeout(fixedStepSaveTimers[name]);
+    fixedStepSaveTimers[name] = setTimeout(function () {
+        var manual = {};
+        manual[field.key] = next;
+        dashboard.engine.setConfig({ machine: { manual: manual } }, function (err) {
+            if (err) {
+                console.log(err);
+            }
+        });
+    }, 300);
+}
+Object.keys(FIXED_STEP_FIELDS).forEach(function (name) {
+    var $input = $(FIXED_STEP_FIELDS[name].selector);
+    $input.wrap('<span class="fixed-step-wrap"></span>');
+    var $arrows = $('<span class="fixed-step-arrows"></span>');
+    [1, -1].forEach(function (dir) {
+        $('<button type="button" class="fixed-step-arrow" tabindex="-1"></button>')
+            .addClass(dir > 0 ? "fixed-step-up" : "fixed-step-down")
+            .on("mousedown pointerdown", function (e) {
+                e.preventDefault(); // leave focus where it is
+            })
+            .on("click", function () {
+                stepFixedField(name, dir);
+            })
+            .appendTo($arrows);
+    });
+    $input.after($arrows);
 });
 
 // manual keypad movement
