@@ -78,8 +78,13 @@ def fit_views(shots, P, sid, cal, log=print, n_fit=150000, rc=None):
         k = np.nonzero(ok & (row_of[sid] == r))[0]
         if len(k) > n_fit:
             k = rng.choice(k, n_fit, replace=False)
-        G = _on_sheet(rc[k, 0], rc[k, 1], cal) + pose[sid[k]]
-        M = np.c_[G, np.ones(len(G))]
+        # a head turned by hand (scan from several directions): the sheet
+        # point turns with the head, the head position does not, so the two
+        # get a map each: finished = A @ sheet point + B @ position + b
+        turned = abs(float(shots[int(sid[k[0]])]["pose"].get("b") or 0.0)) > 0.01
+        S = _on_sheet(rc[k, 0], rc[k, 1], cal)
+        M = np.c_[S, pose[sid[k]], np.ones(len(S))] if turned else \
+            np.c_[S + pose[sid[k]], np.ones(len(S))]
         T = P[k, :3].astype(np.float64)
         good = np.ones(len(k), bool)
         for _ in range(3):                               # points moved by averaging: out
@@ -87,7 +92,10 @@ def fit_views(shots, P, sid, cal, log=print, n_fit=150000, rc=None):
             res = np.linalg.norm(M @ co - T, axis=1)
             good = res < max(3 * np.median(res), 0.05)
         rms = float(np.sqrt((res[good] ** 2).mean()))
-        views[int(r)] = (co[:3].T.copy(), co[3].copy(), rms)
+        if turned:
+            views[int(r)] = (co[:3].T.copy(), co[6].copy(), rms, co[3:6].T.copy())
+        else:
+            views[int(r)] = (co[:3].T.copy(), co[3].copy(), rms)
         log("walls: camera placed in row %d from %d points, rms %.3f mm (%.0f%% used)"
             % (r, len(k), rms, 100.0 * good.mean()))
     return views
@@ -97,7 +105,10 @@ def project(Q, view, pose_mm, cal):
     """Finished-scan points Q (N, 3) -> image rows, cols and depth along the
     camera axis, for the camera at head position pose_mm."""
     A, b = view[0], view[1]
-    Pc = (np.asarray(Q, np.float64) - b) @ np.linalg.inv(A).T - pose_mm
+    if len(view) > 3:                    # turned head: position mapped by its own matrix
+        Pc = (np.asarray(Q, np.float64) - b - view[3] @ pose_mm) @ np.linalg.inv(A).T
+    else:
+        Pc = (np.asarray(Q, np.float64) - b) @ np.linalg.inv(A).T - pose_mm
     corr = cal.get("corr")
     if corr is not None:
         Pc[:, 2] += np.interp(Pc[:, 0], corr[0], corr[1])
@@ -109,7 +120,7 @@ def project(Q, view, pose_mm, cal):
 
 def centre(view, pose_mm):
     """Camera centre in finished-scan coordinates."""
-    return view[0] @ pose_mm + view[1]
+    return (view[3] if len(view) > 3 else view[0]) @ pose_mm + view[1]
 
 
 # --------------------------------------------------------------- geometry
@@ -333,7 +344,7 @@ def paint(capdir, name, tex, shots, P, sid, Z, lo, cell, texel, mosaic=None, mos
         want = np.arange(pos[0], pos[-1], CAND_STEP_MM / IN_TO_MM)
         for j in np.unique(np.clip(np.searchsorted(pos, want), 0, len(fr) - 1)):
             pose = np.array([tr["origin"]["x"], tr["origin"]["y"], tr["origin"]["z"]], float)
-            pose["xyz".index(ax)] = pos[j]
+            pose["xyz".index(tr.get("axis") or ax)] = pos[j]
             cands.append((r, pose * IN_TO_MM, os.path.join(capdir, texture.TEX_DIR, tr["dir"],
                                                            fr[j][1])))
     score = np.full((len(tri), len(cands)), -np.inf, np.float32)

@@ -308,15 +308,20 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
         raise RuntimeError("more than one row needs a row spacing")
     cross = bool(body.get("cross"))
     cross_heading = float(body.get("cross_heading") or 90.0)
+    # the further directions of a scan from several sides: [90] = Y then X,
+    # [90, 180, -90] = all four (each a quarter turn clockwise from the last)
+    cross_headings = [float(h) for h in (body.get("cross_headings") or [cross_heading])]
     if cross:
         if s["use_pan"]:
             raise RuntimeError("cross scans are for the hand-turned head")
         idx = float(s["pan_index_deg"])
-        if abs(cross_heading / idx - round(cross_heading / idx)) > 1e-6:
-            raise RuntimeError("the head indexes in %g° steps" % idx)
+        for h in cross_headings:
+            if abs(h / idx - round(h / idx)) > 1e-6:
+                raise RuntimeError("the head indexes in %g° steps" % idx)
     set_state(phase="%s %s at %.2f in/s%s%s"
-              % ("cross scan" if cross else "continuous sweep",
-                 "Y then X" if cross else axis.upper(), speed,
+              % ("scan from %d directions" % (len(cross_headings) + 1) if cross
+                 else "continuous sweep",
+                 "(Y, X…)" if cross else axis.upper(), speed,
                  " (two passes)" if two_pass else "",
                  ", %d rows" % rows if rows > 1 else ""),
               progress={"done": 0, "total": 100})
@@ -354,7 +359,11 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
                 man = continuous.run_cross(
                     fabmo, box, outdir, start, end, speed, int(s["laser_output"]), rows,
                     row_spacing, turn_head, cross_heading, float(s["continuous_latency_ms"]),
-                    progress_cb, ABORT, on_live=on_live, two_pass=two_pass)
+                    progress_cb, ABORT, on_live=on_live, two_pass=two_pass,
+                    headings=cross_headings, row_start=row_start,
+                    texture_quality=(body.get("texture_quality") or "standard")
+                    if body.get("texture") else None,
+                    on_phase=lambda t: set_state(phase=t, progress={"done": 0, "total": 100}))
             elif rows > 1 or row_start:
                 man = continuous.run_continuous_rows(
                     fabmo, box, outdir, axis, start, end, speed, int(s["laser_output"]),
@@ -406,9 +415,10 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
             else "; texture %d x %d px" % (tx["width"], tx["height"])
     for r in stats.get("registration") or []:
         if r.get("aligned") is False:
-            note += ". WARNING: the X pass could not be aligned to the Y pass (%s)" % r["error"]
+            note += ". WARNING: the direction at %+g° could not be aligned to the first (%s)" \
+                % (r.get("b") or 0, r["error"])
         elif r.get("aligned"):
-            note += "; passes aligned to %.2f mm" % r["rms_after"]
+            note += "; %+g° aligned to %.2f mm" % (r.get("b") or 0, r["rms_after"])
             if "asked_b" in r:
                 note += " (the head was at %+g°, not %+g°)" % (r["b"], r["asked_b"])
     result = {"session": session, "stats": stats,

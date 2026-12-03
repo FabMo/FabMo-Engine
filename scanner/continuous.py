@@ -783,43 +783,107 @@ def line_position(capdir, man, n=8):
     return np.median(P[:, :3], axis=0)
 
 
-CROSS_MARGIN_IN = 3.0   # room allowed for re-centring the turned pass (pre-check only)
+CROSS_MARGIN_IN = 3.0   # room allowed for re-centring a turned pass (pre-check only)
+CROSS_DIRS = {0.0: "pass_y", 90.0: "pass_x", 180.0: "pass_y180", -90.0: "pass_xm90"}
+
+
+def cross_layout(start, end, rows, row_spacing, row_start, heading):
+    """The sweeps one pass of a cross scan makes so that EVERY heading covers
+    the same rectangle: the one `rows` sweeps along Y from start to end,
+    row_spacing apart, first row at X row_start, cover at heading 0 (inches,
+    relative to where the scan starts). With the head a quarter turn round
+    the sweeps run along X instead: as long as the rectangle is wide
+    (rows x spacing) and as many of them as its length needs at the same
+    spacing - 3 rows of 10 in, 2 in apart become 5 rows of 6 in. (Sweeping
+    the same rows both ways, as before 2026-12-03, made a cross shape with
+    only its middle seen from both directions.)
+    -> (axis, start, end, rows, row_start)"""
+    rows = int(rows)
+    if abs(abs(float(heading)) - 90.0) > 1.0:            # 0 / 180: the rows as asked
+        return "y", float(start), float(end), rows, float(row_start)
+    if rows == 1 or row_spacing <= 0:                    # a single strip: same sweep, turned
+        half = (end - start) / 2.0
+        return "x", row_start - half, row_start + half, 1, (start + end) / 2.0
+    width = rows * row_spacing
+    xc = row_start + (rows - 1) / 2.0 * row_spacing
+    n = max(1, int(np.ceil((end - start) / row_spacing - 1e-6)))
+    return "x", xc - width / 2.0, xc + width / 2.0, n, \
+        (start + end) / 2.0 - (n - 1) / 2.0 * row_spacing
+
+
+def _pass_corners(origin, shift, lay, margin=0.0):
+    ax, s0, s1, n, r0 = lay[0], lay[1], lay[2], lay[3], lay[4]
+    r1 = r0 + (n - 1) * lay[5]
+    out = []
+    for a in (s0 - RUN_IN - margin, s1 + RUN_IN + margin):
+        for r in (r0 - margin, r1 + margin):
+            dx, dy = (a, r) if ax == "x" else (r, a)
+            out.append((origin["x"] + shift[0] + dx, origin["y"] + shift[1] + dy))
+    return out
 
 
 def run_cross(fabmo, cap_box, outdir, start, end, speed_ips, laser_out, rows, row_spacing,
               turn_head, heading=90.0, latency_ms=0.0, progress=None, abort=None, log=print,
-              on_live=None, colour=None, two_pass=False):
-    """Cross scan: `rows` continuous sweeps along Y (rows side by side in X,
-    centred on the current position), then the operator turns the camera
-    head to `heading` (turn_head(heading) must block until that is done),
-    and the same pattern is swept along X (rows side by side in Y) over the
-    same spot. The turned head looks at a different place relative to the
-    gantry, so the second pass is re-centred from where the first pass saw
-    the laser line (line_position) and the head model (sweep.head_turn).
+              on_live=None, colour=None, two_pass=False, headings=None, row_start=None,
+              texture_quality=None, on_phase=None):
+    """Scan from several directions: continuous rows at heading 0, then for
+    each further heading (default: `heading` only; (0, 90, 180, -90) = all
+    four sides) the operator turns the camera head (turn_head(h) must block
+    until that is done) and the SAME rectangle is swept again - along X at
+    the quarter turns, see cross_layout. The turned head looks at a
+    different place relative to the gantry, so each pass is re-centred from
+    where the first pass saw the laser line (line_position) and the head
+    model (sweep.head_turn).
 
-    Each pass is a run_continuous_rows capture (pass_y/, pass_x/) with its
+    row_start: X of the first row from the starting position, as in a plain
+    row scan (None: rows centred on it). texture_quality ("standard" /
+    "high"): every pass is preceded by a laser-off photo pass of its own
+    sweeps (texture.capture into the pass folder); the first heading at
+    that quality, the others at "standard" - they are for the faces the
+    first cannot see, and 4K photos of all four would not fit the disk.
+
+    Each pass is a run_continuous_rows capture in its own folder with its
     own drop-out repair; the manifest written to outdir (kind "cross")
-    lists the passes, and sweep.process_dir registers the second onto the
-    first. The head returns to where it started; it is left TURNED."""
+    lists the passes, and sweep.process_dir registers them onto the first.
+    The head returns to where it started; it is left TURNED."""
     import sweep
     rows = int(rows)
-    row_start = -(rows - 1) / 2.0 * row_spacing
+    hs = [0.0] + [float(h) for h in (headings if headings is not None else [heading])
+                  if abs(float(h)) > 0.01]
+    for h in hs:
+        if h not in CROSS_DIRS:
+            raise ValueError("cross scan headings are 0, 90, 180 and -90 (got %g)" % h)
+    if len(set(hs)) != len(hs):
+        raise ValueError("a heading is listed twice")
+    if row_start is None:
+        row_start = -(rows - 1) / 2.0 * row_spacing
     if fabmo.status()["state"] != "idle":
         raise RuntimeError("machine is %s (must be idle)" % fabmo.status()["state"])
     origin = fabmo.pose()
-    # both passes must fit before anything moves; the second one's exact
-    # centre is only known after the first, so allow CROSS_MARGIN_IN around it
-    half = (rows - 1) / 2.0 * row_spacing
-    a0, a1 = start - RUN_IN - CROSS_MARGIN_IN, end + RUN_IN + CROSS_MARGIN_IN
-    fabmo.check_envelope(
-        [(origin["x"] + dx, origin["y"] + dy) for dx in (-half, half)
-         for dy in (start - RUN_IN, end + RUN_IN)] +
-        [(origin["x"] + dx, origin["y"] + dy) for dx in (a0, a1)
-         for dy in (-half - CROSS_MARGIN_IN, half + CROSS_MARGIN_IN)])
+    lays = {h: cross_layout(start, end, rows, row_spacing, row_start, h) + (row_spacing,)
+            for h in hs}
+    # every pass must fit before anything moves; a turned pass's exact place
+    # is only known after the first, so allow CROSS_MARGIN_IN around it here
+    # and check again, exactly, before the operator is asked to turn the head
+    corners = _pass_corners(origin, (0.0, 0.0), lays[0.0])
+    try:                         # where the line should be, from the calibration alone
+        import walltex
+        L0 = walltex._on_sheet([1000.0], [960.0], sweep.load_cal())[0]
+    except Exception:
+        L0 = None
+    for h in hs[1:]:
+        if L0 is None:
+            corners += _pass_corners(origin, (0.0, 0.0), lays[h], CROSS_MARGIN_IN * (2 if abs(h) > 90 else 1))
+        else:                    # (a half turn moves the gantry twice the line's distance)
+            M, c = sweep.head_turn(h)
+            corners += _pass_corners(origin, (L0[:2] - (M @ L0 + c)[:2]) / IN_TO_MM, lays[h], 1.0)
+    fabmo.check_envelope(corners)
     os.makedirs(outdir, exist_ok=True)
     man = {"kind": "cross", "units": "inches", "origin": origin, "axis": "both",
            "start": start, "end": end, "speed_ips": speed_ips, "rows": rows,
-           "row_spacing": row_spacing, "laser_output": laser_out, "two_pass": bool(two_pass),
+           "row_spacing": row_spacing, "row_start": row_start, "headings": hs,
+           "laser_output": laser_out, "two_pass": bool(two_pass),
+           "texture_quality": texture_quality or None,
            "created": time.strftime("%Y-%m-%d %H:%M:%S"), "complete": False,
            "passes": [], "shots": [], "missing": []}
 
@@ -827,43 +891,77 @@ def run_cross(fabmo, cap_box, outdir, start, end, speed_ips, laser_out, rows, ro
         with open(os.path.join(outdir, "manifest.json"), "w") as fh:
             json.dump(man, fh)
 
-    def one_pass(name, axis, head_at, k):
-        def pass_progress(i, n):
-            if progress:
-                progress(int((k + i / float(max(n, 1))) * 50), 100)
-        pm = run_continuous_rows(fabmo, cap_box, os.path.join(outdir, name), axis, start, end,
-                                 speed_ips, laser_out, rows, row_spacing, row_start,
-                                 latency_ms, pass_progress, abort, log, on_live=on_live,
-                                 colour=colour, two_pass=two_pass)
-        man["passes"].append({"dir": name, "axis": axis, "heading": float(head_at),
-                              "frames": len(pm["shots"]), "complete": bool(pm["complete"]),
+    def one_pass(h, k):
+        name = CROSS_DIRS[h]
+        axis, s0, s1, n, r0, sp = lays[h]
+        pdir = os.path.join(outdir, name)
+        share = 0.6 if texture_quality else 0.0          # of the pass's progress: photos
+
+        def part(lo, hi):
+            def cb(i, m):
+                if progress:
+                    progress(int((k + lo + (hi - lo) * i / float(max(m, 1))) * 100.0 / len(hs)),
+                             100)
+            return cb
+        live_photo = None
+        if texture_quality:
+            import texture
+            q = texture_quality if k == 0 else "standard"
+            if on_phase:
+                on_phase("direction %d of %d: photo pass (laser off%s)"
+                         % (k + 1, len(hs), ", 4K" if q == "high" else ""))
+            plan = texture.plan_rows(fabmo.pose(), axis, s0, s1, n, sp, r0, laser_out,
+                                     latency_ms, as_rows=True)
+            tex = texture.capture(fabmo, cap_box, pdir, part(0.0, share), abort, log, plan=plan,
+                                  quality=q)
+            if not tex["complete"]:
+                raise RuntimeError("photo pass stopped early")
+            live_photo = texture.live_lookup(pdir, tex)
+        if on_phase:
+            on_phase("direction %d of %d: %d row%s along %s, head at %+g°"
+                     % (k + 1, len(hs), n, "" if n == 1 else "s", axis.upper(), h))
+        pm = run_continuous_rows(fabmo, cap_box, pdir, axis, s0, s1, speed_ips, laser_out, n,
+                                 sp, r0, latency_ms, part(share, 1.0), abort, log,
+                                 on_live=on_live, colour=colour, two_pass=two_pass,
+                                 live_photo=live_photo)
+        man["passes"].append({"dir": name, "axis": axis, "heading": float(h),
+                              "start": s0, "end": s1, "rows": n, "row_spacing": sp,
+                              "row_start": r0, "frames": len(pm["shots"]),
+                              "complete": bool(pm["complete"]),
                               "missing": pm.get("missing") or []})
         man["laser_color"] = pm.get("laser_color")
         save()
         return pm
     try:
-        log("cross scan, pass 1 of 2: %d rows along Y" % rows)
-        py = one_pass("pass_y", "y", 0.0, 0)
+        log("cross scan, direction 1 of %d: %d rows along Y" % (len(hs), lays[0.0][3]))
+        py = one_pass(0.0, 0)
         if not py["complete"]:
             return man
-        L = line_position(os.path.join(outdir, "pass_y"), py)
-        M, c = sweep.head_turn(heading)
-        Lt = M @ L + c                               # the line with the head turned
-        shift = (L[:2] - Lt[:2]) / IN_TO_MM          # gantry move that puts it back
-        log("cross scan: laser line %.0f, %.0f mm from the gantry; turned to %+g deg it is at "
-            "%.0f, %.0f -> second pass centred %+.2f, %+.2f in from the start"
-            % (L[0], L[1], heading, Lt[0], Lt[1], shift[0], shift[1]))
-        man["pass_x_shift_in"] = [round(float(v), 4) for v in shift]
-        fabmo.check_envelope(
-            [(origin["x"] + shift[0] + dx, origin["y"] + shift[1] + dy)
-             for dx in (start - RUN_IN, end + RUN_IN) for dy in (-half, half)])
-        turn_head(heading)                           # blocks until the operator is done
-        if abort is not None and abort.is_set():
-            raise _Abort()
-        fabmo.goto(x=origin["x"] + shift[0], y=origin["y"] + shift[1])
-        log("cross scan, pass 2 of 2: %d rows along X, head at %+g deg" % (rows, heading))
-        px = one_pass("pass_x", "x", heading, 1)
-        man["complete"] = bool(px["complete"])
+        L = line_position(os.path.join(outdir, CROSS_DIRS[0.0]), py)
+        shifts = {}
+        for h in hs[1:]:
+            M, c = sweep.head_turn(h)
+            Lt = M @ L + c                               # the line with the head turned
+            shifts[h] = (L[:2] - Lt[:2]) / IN_TO_MM      # gantry move that puts it back
+            log("cross scan: laser line %.0f, %.0f mm from the gantry; turned to %+g deg it is "
+                "at %.0f, %.0f -> that pass is made %+.2f, %+.2f in from the start"
+                % (L[0], L[1], h, Lt[0], Lt[1], shifts[h][0], shifts[h][1]))
+        man["shifts_in"] = {"%g" % h: [round(float(v), 4) for v in shifts[h]] for h in shifts}
+        if 90.0 in shifts:
+            man["pass_x_shift_in"] = man["shifts_in"]["90"]
+        fabmo.check_envelope([p for h in hs[1:] for p in _pass_corners(origin, shifts[h], lays[h])])
+        for k, h in enumerate(hs[1:], 1):
+            turn_head(h)                                 # blocks until the operator is done
+            if abort is not None and abort.is_set():
+                raise _Abort()
+            fabmo.goto(x=origin["x"] + shifts[h][0], y=origin["y"] + shifts[h][1])
+            lay = lays[h]
+            log("cross scan, direction %d of %d: %d rows along %s, head at %+g deg"
+                % (k + 1, len(hs), lay[3], lay[0].upper(), h))
+            pm = one_pass(h, k)
+            if not pm["complete"]:
+                return man
+        man["complete"] = True
     finally:
         save()
     if man["complete"]:

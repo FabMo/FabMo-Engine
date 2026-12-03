@@ -256,7 +256,11 @@ function sweepParams() {
         p.two_pass = $("sw-twopass").checked;
         p.detail = $("sw-detail").value;
         if ($("sw-texture").value) { p.texture = true; p.texture_quality = $("sw-texture").value; }
-        if ($("sw-cross").checked) { p.cross = true; p.cross_heading = 90; delete p.texture; delete p.texture_quality; }
+        if ($("sw-cross").value) {
+            p.cross = true;
+            p.cross_heading = 90;
+            p.cross_headings = $("sw-cross").value === "4" ? [90, 180, -90] : [90];
+        }
     }
     if (isMulti(hs)) {
         p.mode = "stops";                 // multi-heading scans are stop-and-go
@@ -307,15 +311,31 @@ function sweepEstimate() {
         var tproc = nfr * (p.two_pass ? 0.12 : 0.06) + 8;
         var rowtxt = "";
         if (p.cross) {
-            var half = (p.rows - 1) / 2 * p.row_spacing;
-            $("sw-estimate").textContent = "Cross scan" + (p.two_pass ? " (laser-off pass too)" : "") +
-                ": " + p.rows + " row" + (p.rows > 1 ? "s" : "") + " along Y from " + sg(p.start) +
-                " to " + sg(p.end) + " in (rows at X " + sg(-half) + " … " + sg(half) +
-                "), centred on the current position. Then a prompt to turn the camera head to +90° " +
-                "(clockwise from above), and the same rows along X. ~" + Math.round(2 * tmove) +
-                " s of motion + ~" + Math.round(2 * tproc) + " s processing, plus your turn of " +
-                "the head. Axis and First row at are not used." +
-                ($("sw-texture").value ? " Texture is not recorded on cross scans." : "");
+            // every direction covers the same area (continuous.cross_layout)
+            var nd = p.cross_headings.length + 1, sp = p.row_spacing;
+            var len = p.end - p.start, wid = p.rows > 1 && sp > 0 ? p.rows * sp : len;
+            var nx = p.rows > 1 && sp > 0 ? Math.max(1, Math.ceil(len / sp - 1e-6)) : 1;
+            var inY = len * p.rows, inX = wid * nx;                 // inches of sweep per direction
+            var swY = nd === 4 ? 2 : 1, swX = nd === 4 ? 2 : 1;
+            var laser = ((len + 0.6) / p.speed + 7) * p.rows * swY + ((wid + 0.6) / p.speed + 7) * nx * swX;
+            if (p.two_pass) { laser *= 2; }
+            var hi = p.texture_quality === "high";
+            var photo = !p.texture ? 0 :
+                ((len + 0.6) / (hi ? 0.06 : 0.2) + 8) * p.rows +                    // first direction
+                ((len + 0.6) / 0.2 + 8) * p.rows * (swY - 1) + ((wid + 0.6) / 0.2 + 8) * nx * swX;
+            var gb = !p.texture ? 0 : inY * (hi ? 0.17 : 0.045) + (inY * (swY - 1) + inX * swX) * 0.045;
+            $("sw-estimate").textContent = "Scan from " + nd + " directions" +
+                (p.two_pass ? " (laser-off pass too)" : "") + ": " + p.rows + " row" +
+                (p.rows > 1 ? "s" : "") + " along Y from " + sg(p.start) + " to " + sg(p.end) +
+                " in" + (p.rows > 1 ? " (" + sp + " in apart, first at X " + sg(p.row_start) + ")" : "") +
+                ". Then a prompt to turn the camera head to +90° (clockwise from above) and the same area is swept as " +
+                nx + " row" + (nx > 1 ? "s" : "") + " of " + (+wid.toFixed(2)) + " in along X" +
+                (nd === 4 ? "; then the same again at 180° (along Y) and -90° (along X)" : "") +
+                ". ~" + Math.round((laser + photo) / 60) + " min of motion" +
+                (p.texture ? " (" + Math.round(photo / 60) + " min of it photo passes" +
+                    (hi ? ", 4K in the first direction only" : "") + "; ~" + (+gb.toFixed(1)) + " GB of photos)" : "") +
+                " + processing, plus your turns of the head. Axis is not used. " +
+                "Needs about 3 in of extra travel around the area; the scan checks before it moves.";
             return p;
         }
         if (p.rows > 1) {

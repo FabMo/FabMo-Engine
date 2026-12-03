@@ -1415,6 +1415,8 @@ def _cross_points(capdir, man, signal=None, log=print, progress=None):
     import register
     out, report, n_shots, p_first = [], [], 0, None
     signal_ = colour = None
+    last_stash = [None]
+    tex_parts = []           # per pass kept: (pass index, pass entry, heading, stash or None)
 
     def gather(ps, heading):
         pdir = os.path.join(capdir, ps["dir"])
@@ -1427,6 +1429,7 @@ def _cross_points(capdir, man, signal=None, log=print, progress=None):
         if not pm["shots"]:
             return None, pm, 0, None, None
         Q, _, _, n, sig, col = _gather_points(pdir, pm, signal, log, progress)
+        last_stash[0] = _TEX_STASH.pop(pdir, None)       # (shots, shot of each point)
         return Q, pm, n, sig, col
 
     for k, ps in enumerate(man["passes"]):
@@ -1437,6 +1440,7 @@ def _cross_points(capdir, man, signal=None, log=print, progress=None):
         if Q is None:
             log("pass %s: no frames, skipped" % ps["dir"])
             continue
+        stash = last_stash[0]
         signal_, colour = sig, col
         n_shots += n
         p0 = np.array([pm["shots"][0]["pose"][a] for a in AXES])
@@ -1448,11 +1452,12 @@ def _cross_points(capdir, man, signal=None, log=print, progress=None):
             entry["reference"] = True
             out.append(Q)
             report.append(entry)
+            tex_parts.append((k, ps, heading, stash))
             continue
         ref = out[0][:, :3]
         try:
             R, t, ci = register.coarse_align(ref, Q[:, :3])
-            if ci["rms"] > CROSS_COARSE_OK_MM and abs(heading) > 0.01:
+            if ci["rms"] > CROSS_COARSE_OK_MM and 0.01 < abs(heading) < 179.0:
                 log("pass %s does not fit at %+g deg (%.1f mm) — trying %+g deg"
                     % (ps["dir"], heading, ci["rms"], -heading))
                 Q2 = gather(ps, -heading)[0]
@@ -1460,6 +1465,7 @@ def _cross_points(capdir, man, signal=None, log=print, progress=None):
                 R2, t2, ci2 = register.coarse_align(ref, Q2[:, :3])
                 if ci2["rms"] < ci["rms"]:
                     Q, R, t, ci, heading = Q2, R2, t2, ci2, -heading
+                    stash = last_stash[0]
                     log("pass %s: the head was at %+g deg, not %+g (fits to %.1f mm)"
                         % (ps["dir"], heading, asked, ci["rms"]))
             entry.update(b=heading, coarse_rms_mm=round(ci["rms"], 3),
@@ -1493,9 +1499,59 @@ def _cross_points(capdir, man, signal=None, log=print, progress=None):
                 json.dump(man, fh)
         out.append(Q)
         report.append(entry)
+        tex_parts.append((k, ps, heading, stash))
     if not out:
         raise RuntimeError("no frames in %s" % capdir)
+    _cross_texture(capdir, out, tex_parts, log)
     return np.vstack(out), report, n_shots, signal_, colour
+
+
+CROSS_ROW_BASE = 100         # a pass's rows are numbered pass index x this + row
+
+
+def _cross_texture(capdir, out, tex_parts, log=print):
+    """Photo passes of a cross scan: every pass folder has its own (made at
+    its own heading, the first maybe in 4K). One texture.json for the whole
+    scan is written to <capdir>/texture/, listing all their rows - numbered
+    pass x CROSS_ROW_BASE + row, each with its sweep axis, heading, photo
+    size and "prio" (the pass index: the first pass paints the overhead
+    texture, the others only where it has nothing). The points' image
+    row/column columns are padded for passes without photos (`out` is
+    changed in place), and the shots are stashed for texture.build."""
+    import texture
+    tdir = os.path.join(capdir, texture.TEX_DIR)
+    if not any(Q.shape[1] > 4 for Q in out):
+        if os.path.isfile(os.path.join(tdir, "texture.json")):
+            os.remove(os.path.join(tdir, "texture.json"))
+        return
+    shots, sids, rows, first = [], [], [], None
+    for i, (k, ps, heading, stash) in enumerate(tex_parts):
+        Q = out[i]
+        if Q.shape[1] <= 4 or stash is None:
+            out[i] = np.c_[Q[:, :4], np.full((len(Q), 2), np.nan, Q.dtype)]
+            sids.append(np.zeros(len(Q), np.int32))
+            continue
+        with open(os.path.join(capdir, ps["dir"], texture.TEX_DIR, "texture.json")) as fh:
+            ptex = json.load(fh)
+        first = first or ptex
+        base = len(shots)
+        for s in stash[0]:
+            shots.append(dict(s, row=k * CROSS_ROW_BASE + (s.get("row") or 0)))
+        sids.append((np.asarray(stash[1]) + base).astype(np.int32))
+        for tr in ptex["rows"]:
+            rows.append(dict(tr, row=k * CROSS_ROW_BASE + (tr["row"] or 0),
+                             dir=os.path.join("..", ps["dir"], texture.TEX_DIR, tr["dir"]),
+                             axis=ptex["axis"], scale=float(ptex.get("scale") or 1.0),
+                             heading=float(heading), prio=k))
+    os.makedirs(tdir, exist_ok=True)
+    merged = {k: first.get(k) for k in ("exposure", "created", "texel_mm", "quality",
+                                         "resolution") if k in first}
+    merged.update(axis=first["axis"], merged=True, complete=True, rows=rows)
+    with open(os.path.join(tdir, "texture.json"), "w") as fh:
+        json.dump(merged, fh)
+    _TEX_STASH[capdir] = (shots, np.concatenate(sids))
+    log("texture: photo passes of %d directions (%d sweeps)"
+        % (len(set(r["prio"] for r in rows)), len(rows)))
 
 
 # Memory a continuous scan needs to process: MEM_BASE_MB + MEM_MB_PER_MPOINT

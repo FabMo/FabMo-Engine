@@ -133,22 +133,43 @@ def capture(fabmo, cap_box, capdir, progress=None, abort=None, log=print, settin
             if abs(cur["x"] - o["x"]) > 0.001 or abs(cur["y"] - o["y"]) > 0.001:
                 fabmo.goto(x=o["x"], y=o["y"])
             name = "row%d" % (r or 0)
-            res = None
-            for attempt in range(3):                 # a drop-out: reopen and sweep it again
-                shutil.rmtree(os.path.join(tdir, name), ignore_errors=True)   # no stale frames
+            # A camera stall leaves a stretch without photos. Short ones are
+            # coloured from the frames either side when the texture is built
+            # (_borrowed), so the sweep is good enough; after a long one the
+            # camera is reopened and the sweep made again, up to 3 times,
+            # and the attempt with the least missing is the one kept.
+            # (Before 2026-12-03 any stall repeated the whole sweep and the
+            # LAST attempt was kept, even if it was the worst.)
+            best = None
+            for attempt in range(3):
+                sub_dir = name if attempt == 0 else "%s_t%d" % (name, attempt)
+                shutil.rmtree(os.path.join(tdir, sub_dir), ignore_errors=True)   # no stale frames
 
                 def row_progress(i, k, n=n):
                     if progress:
                         progress(int((n + i / float(max(k, 1))) * 100 / len(rows)), 100)
                 res = continuous.run_photo_sweep(
-                    fabmo, cap_box[0], os.path.join(tdir, name), ax, man["start"], man["end"],
+                    fabmo, cap_box[0], os.path.join(tdir, sub_dir), ax, man["start"], man["end"],
                     speed, int(man["laser_output"]), float(man.get("latency_ms", 0.0)),
                     row_progress, abort, log, min_step_in=KEEP_STEP_IN / scale)
-                if not res["missing"]:
+                lost = sum(b_ - a_ for a_, b_ in res["missing"])
+                worst = max([b_ - a_ for a_, b_ in res["missing"]] or [0.0])
+                if best is None or lost < best[0]:
+                    if best is not None:
+                        shutil.rmtree(os.path.join(tdir, best[2]), ignore_errors=True)
+                    best = (lost, res, sub_dir)
+                else:
+                    shutil.rmtree(os.path.join(tdir, sub_dir), ignore_errors=True)
+                if worst * IN_TO_MM <= MAX_BORROW_MM:
+                    if res["missing"]:
+                        log("texture: short camera stalls in the photo sweep (%.1f mm in all) - "
+                            "coloured from the neighbouring frames" % (lost * IN_TO_MM))
                     break
-                log("texture: camera dropped out during the photo sweep — again")
+                log("texture: camera dropped out during the photo sweep (%.1f mm missing)%s"
+                    % (lost * IN_TO_MM, " - again" if attempt < 2 else ""))
                 continuous.reopen_camera(cap_box, abort=abort, log=log)
-            out["rows"].append({"row": r, "dir": name, "origin": o, "fit": res.get("fit"),
+            lost, res, sub_dir = best
+            out["rows"].append({"row": r, "dir": sub_dir, "origin": o, "fit": res.get("fit"),
                                 "frames": res["frames"], "missing": res["missing"]})
         out["complete"] = True
     finally:
@@ -209,24 +230,31 @@ def live_lookup(capdir, tex):
 
 
 # ---------------------------------------------------------------- mapping
-def dense_points(capdir, man, shots, P, sid, log=print, progress=None):
+def dense_points(capdir, man, shots, P, sid, log=print, progress=None, with_prio=False):
     """Coloured surface points from the photo pass.
     P: (N, 6) scan points [x, y, z, signal, image row, image column] as
     finally kept (levelled), sid: their shot index into `shots`.
     -> (M, 3) float32 xyz, (M, 3) uint8 BGR"""
     with open(os.path.join(capdir, TEX_DIR, "texture.json")) as fh:
         tex = json.load(fh)
-    ax = man["axis"]
-    scale = float(tex.get("scale") or 1.0)
     ok = np.isfinite(P[:, 4]) & np.isfinite(P[:, 5])
     P, sid = P[ok], sid[ok]
     row_of_shot = np.array([s.get("row") or 0 for s in shots])
-    pos_of_shot = np.array([s["pose"][ax] for s in shots], float)
-    out_xyz, out_bgr = [], []
+    out_xyz, out_bgr, out_prio = [], [], []
     n_frames = sum(len(r["frames"]) for r in tex["rows"])
     done = 0
     for tr in tex["rows"]:
         r = tr["row"] or 0
+        # a scan from several directions (sweep._cross_texture) says per row
+        # which way it was swept, with which photo size and head heading
+        ax = tr.get("axis") or man["axis"]
+        scale = float(tr.get("scale") or tex.get("scale") or 1.0)
+        if tr.get("heading"):
+            import sweep
+            ax = (ax, sweep.head_turn(tr["heading"])[0].T[:, 0 if ax == "x" else 1])
+        ax_name = ax[0] if isinstance(ax, tuple) else ax
+        pos_of_shot = np.array([s["pose"][ax_name] for s in shots], float)
+        n_before = len(out_xyz)
         sel = row_of_shot[sid] == r
         if not sel.any() or not tr["frames"]:
             continue
@@ -309,11 +337,13 @@ def dense_points(capdir, man, shots, P, sid, log=print, progress=None):
             col = img[r0, c].astype(np.float32) * (1 - fr) + img[r0 + 1, c].astype(np.float32) * fr
             out_xyz.append(xyz[good])
             out_bgr.append(np.clip(col + 0.5, 0, 255).astype(np.uint8))
+        out_prio += [int(tr.get("prio") or 0)] * (len(out_xyz) - n_before)
     if not out_xyz:
         raise RuntimeError("the photo pass and the scan lines do not overlap")
+    if with_prio:                        # (before _stack: it empties the lists)
+        prio = np.concatenate([np.full(len(x), q, np.uint8) for x, q in zip(out_xyz, out_prio)])
+        return _stack(out_xyz, np.float32), _stack(out_bgr, np.uint8), prio
     return _stack(out_xyz, np.float32), _stack(out_bgr, np.uint8)
-
-
 def _fine_samples(rr, xyz, good, s, path, shift_mm, axis):
     """One photo frame of a LARGER camera mode than the scan (s x the
     pixels, same view): a coloured point for every photo column. rr, xyz,
@@ -406,7 +436,10 @@ def _pixel_from(rows, cols, shift_mm, axis):
     u = cv2.undistortPoints(px, cal["K"], cal["D"]).reshape(-1, 2)
     r = np.c_[u, np.ones(len(u))]
     X = r * (cal["c"] / (r @ cal["m"]))[:, None]              # camera frame, mm
-    X = X - shift_mm * cal["R_mc"][:, 0 if axis == "x" else 1]
+    if isinstance(axis, tuple):          # head turned: the sweep direction in ITS frame
+        X = X - shift_mm * (cal["R_mc"] @ np.asarray(axis[1], float))
+    else:
+        X = X - shift_mm * cal["R_mc"][:, 0 if axis == "x" else 1]
     uv = cv2.projectPoints(X.reshape(-1, 1, 3), np.zeros(3), np.zeros(3),
                            cal["K"], cal["D"])[0].reshape(-1, 2)
     return uv[:, 1], uv[:, 0]
@@ -451,7 +484,11 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
         tj = {}
     cell = float(st["texture_mesh_cell_mm"])
     t0 = time.time()
-    xyz, bgr = dense_points(capdir, man, shots, P, sid, log, progress)
+    prio = None
+    if tj.get("merged"):
+        xyz, bgr, prio = dense_points(capdir, man, shots, P, sid, log, progress, with_prio=True)
+    else:
+        xyz, bgr = dense_points(capdir, man, shots, P, sid, log, progress)
     lo = np.floor(xyz[:, :2].min(0))
     hi = np.ceil(xyz[:, :2].max(0))
     # ---- overhead mosaic: mean colour of the samples in each texel; where
@@ -464,6 +501,14 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
     np.maximum.at(top, key, xyz[:, 2])
     near = xyz[:, 2] >= top[key] - 1.5              # the samples that count
     del top
+    if prio is not None:
+        # several directions: a texel is painted by the first direction that
+        # sees it (the sharpest photos; mixing directions that agree to a
+        # few tenths of a mm would blur it), the others fill what is left
+        pmin = np.full(W * H, 255, np.uint8)
+        np.minimum.at(pmin, key[near], prio[near])
+        near &= prio == pmin[key]
+        del pmin
     key = key[near]
     cnt = np.bincount(key, minlength=W * H).astype(np.float32)
     mask = cnt > 0
