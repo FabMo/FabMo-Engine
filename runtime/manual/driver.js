@@ -478,6 +478,16 @@ ManualDriver.prototype.startMotion = function (axis, speed, second_axis, second_
     // to the legacy G1 ratio-streaming path below — jgv tokens would just
     // error and the joystick would be dead.
     if (hasRatios && this.driver.jgv_supported === true) {
+        // G2 is holding (a stop, limit or driver-fault input tripped, or a
+        // pause). The driver does not send anything while it is paused, so a
+        // velocity command issued now would wait in its command queue and go
+        // out when the hold ends - including when it ends by a quit, after
+        // the user has closed the keypad. Drop it. A key that is still held
+        // re-sends its start once the hold is over.
+        if (this.driver.pause_flag) {
+            log.debug("Ignoring jog start while G2 is holding");
+            return;
+        }
         var vec = {};
         vec[axis.toLowerCase()] = speed * dir;
         if (second_axis) {
@@ -884,6 +894,11 @@ function limitJGVToFeed(vec) {
 // Send a jgv vector through the feed-rate and soft-limit caps and remember
 // what went out.
 ManualDriver.prototype._sendJGV = function (vec) {
+    // Never queue a velocity setpoint behind a hold (see startMotion): it
+    // would replay when the hold ends.
+    if (this.driver.pause_flag) {
+        return;
+    }
     var capped = this._capJGVVec(limitJGVToFeed(vec));
     this.driver.jogVelocity(capped);
     this._noteJGVSent(capped);
