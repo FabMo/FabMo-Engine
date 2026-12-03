@@ -162,9 +162,39 @@ G2Config.prototype.update = function (data, callback) {
         // Call driver.set() for each item in the collection of data that was passed in
         function iterator(key, cb) {
             if (this.driver) {
-                this.driver.set(key, data[key], function (err, data) {
-                    cb(null, data);
-                });
+                var requested = data[key];
+                this.driver.set(
+                    key,
+                    requested,
+                    function (err, result) {
+                        if (!err) {
+                            return cb(null, result);
+                        }
+                        // The controller did not confirm this value. Storing what
+                        // came back (null on a timeout, undefined on a rejection)
+                        // wiped the setting from g2.json: null is later sent as a
+                        // query instead of a value, and undefined drops the key
+                        // from the file altogether.
+                        var previous = this._cache[key];
+                        var isTimeout = err.message === "Timeout";
+                        // Timeout: the command is still waiting to be sent (the
+                        // driver sends nothing while it is paused), so the
+                        // controller will get the requested value. Keep it.
+                        // Rejection: the controller kept what it had. Keep ours.
+                        var kept = isTimeout || previous === undefined || previous === null ? requested : previous;
+                        log.warn(
+                            "G2 did not confirm " +
+                                key +
+                                "=" +
+                                JSON.stringify(requested) +
+                                " (" +
+                                err.message +
+                                "); keeping " +
+                                JSON.stringify(kept)
+                        );
+                        cb(null, kept);
+                    }.bind(this)
+                );
             } else {
                 cb(null);
             }
