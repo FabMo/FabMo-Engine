@@ -17,6 +17,9 @@ var process = require("process");
 var stream = require("stream");
 //const { last } = require("underscore");
 
+// How long setMachinePosition waits for the controller to finish before giving up
+var POSITION_RESTORE_DEADLINE_MS = 10000;
+
 // Values of the **stat** field that is returned from G2 status reports
 var STAT_INIT = 0;
 var STAT_READY = 1;
@@ -2209,9 +2212,50 @@ G2.prototype.setMachinePosition = function (position, callback) {
         }
     });
     gcodes.push(null);
-    this.runStream(gcodes, true).then(function () {
+
+    // The cycle normally ends (stat:4) well inside a second. If the controller
+    // is sitting in a feedhold or in a jog cycle that never ended, it does not
+    // end at all, and engine startup (or the restore after a reconnect) waited
+    // here forever: the dashboard never loaded, so nobody could see why or
+    // quit the hold. Give up after a deadline and let the caller carry on.
+    var finished = false;
+    var timer = null;
+    var finish = function () {
+        if (finished) {
+            return;
+        }
+        finished = true;
+        clearTimeout(timer);
         callback && callback();
-    });
+    };
+    var context = this.runStream(gcodes, true);
+    timer = setTimeout(
+        function () {
+            if (finished) {
+                return;
+            }
+            log.error(
+                "Position restore did not finish in " +
+                    POSITION_RESTORE_DEADLINE_MS / 1000 +
+                    " s (stat=" +
+                    this.status.stat +
+                    " hold=" +
+                    this.status.hold +
+                    "). The controller is not idle. Continuing without waiting for it."
+            );
+            // Drop this cycle so it cannot block the next one. Lines already
+            // written stay in the controller: it runs them if the hold is
+            // resumed and discards them on a quit.
+            if (this.context === context) {
+                this.gcode_queue.clear();
+                this.context = null;
+                this._primed = false;
+            }
+            finish();
+        }.bind(this),
+        POSITION_RESTORE_DEADLINE_MS
+    );
+    context.then(finish);
 };
 
 G2.prototype.updateMachinePosition = function () {
@@ -2287,6 +2331,7 @@ var states = {
 // export the class
 exports.G2 = G2;
 exports.positionRestoreScale = positionRestoreScale;
+exports.POSITION_RESTORE_DEADLINE_MS = POSITION_RESTORE_DEADLINE_MS;
 
 // Convenient names for states
 exports.STAT_INIT = STAT_INIT;
