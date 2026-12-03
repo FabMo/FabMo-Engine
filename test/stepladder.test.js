@@ -1,5 +1,5 @@
 /*
- * StepLadder — Up/Down arrow stepping for the keypad fixed-distance fields
+ * StepLadder — step-arrow sizes for the keypad fixed-distance fields
  * (dashboard/static/js/libs/stepladder.js).
  */
 

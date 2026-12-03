@@ -1,5 +1,5 @@
 /*
- * StepLadder — the "simple sizes" the Up/Down arrow keys step a keypad
+ * StepLadder — the "simple sizes" the on-screen step arrows move a keypad
  * fixed-distance field through (0.001, 0.005, 0.01, 0.05, 0.1, 0.5 ...).
  *
  * The field stays free entry: any distance can still be typed. The arrows
@@ -8,7 +8,7 @@
  * -> 0.05, down -> 0.01) and walks the ladder from there.
  *
  * The ladder has ends on purpose. Arrow presses never take the distance
- * above the top rung, so a held key cannot run a nudge up to a dangerous
+ * above the top rung, so repeated clicks cannot run a nudge up to a dangerous
  * size; a larger typed value is left alone by Up and brought to the top
  * rung by Down.
  */
@@ -56,7 +56,7 @@
         return (LADDERS[field] || LADDERS.xy)[u];
     }
 
-    // The value an arrow press moves to.
+    // The value an arrow click moves to.
     //   value  - current field content (number or string)
     //   dir    - +1 (Up, larger) or -1 (Down, smaller)
     //   ladder - ascending array of rungs
