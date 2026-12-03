@@ -29,6 +29,7 @@ var FabMoUI = require("./libs/fabmoui.js");
 var Keyboard = require("./libs/keyboard.js");
 var Keypad = require("./libs/keypad.js");
 var KeypadOrientation = require("./libs/keypad_orientation.js");
+var StepLadder = require("./libs/stepladder.js");
 
 var keypad, keyboard;
 
@@ -2863,6 +2864,52 @@ $(".fixed-step-value").on("focus", function (e) {
     e.stopPropagation();
     $(this).select();
     keyboard.setEnabled(false);
+});
+
+// Up/Down arrows inside a fixed-distance field step it through a ladder of
+// simple sizes (0.001, 0.005, 0.01, 0.05 ...; see libs/stepladder.js). The
+// field stays free entry — the arrows are only a shortcut. Safe to use the
+// arrow keys here: focusing the field turned keyboard jogging off (above).
+//
+// The value is saved through the field's own "change" handler, a beat after
+// the last press so a held arrow is one config write rather than one per
+// repeat. Leaving the field saves at once, so a nudge clicked straight
+// afterwards uses the distance the field shows.
+var fixedStepSaveTimers = {};
+function fixedStepFieldName(el) {
+    var $el = $(el);
+    return $el.hasClass("z-fixed") ? "z" : $el.hasClass("abc-fixed") ? "abc" : "xy";
+}
+function flushFixedStepSave(el) {
+    var name = fixedStepFieldName(el);
+    if (fixedStepSaveTimers[name]) {
+        clearTimeout(fixedStepSaveTimers[name]);
+        delete fixedStepSaveTimers[name];
+        $(el).trigger("change");
+    }
+}
+$(".fixed-step-value").on("keydown", function (e) {
+    if ((e.key !== "ArrowUp" && e.key !== "ArrowDown") || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) {
+        return;
+    }
+    e.preventDefault(); // no caret jump to the start/end of the text
+    var el = this;
+    var name = fixedStepFieldName(el);
+    var driver = (engine.config && engine.config.driver) || {};
+    var ladder = StepLadder.ladderFor(name, dashboard.engine.status.unit, [driver.aam, driver.bam, driver.cam]);
+    var next = StepLadder.step($(el).val(), e.key === "ArrowUp" ? 1 : -1, ladder);
+    if (String(next) === $(el).val()) {
+        return; // already at that end of the ladder
+    }
+    $(el).val(next);
+    el.select();
+    clearTimeout(fixedStepSaveTimers[name]);
+    fixedStepSaveTimers[name] = setTimeout(function () {
+        flushFixedStepSave(el);
+    }, 300);
+});
+$(".fixed-step-value").on("blur", function () {
+    flushFixedStepSave(this);
 });
 
 // manual keypad movement
