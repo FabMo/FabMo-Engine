@@ -2200,7 +2200,12 @@ function setupKeyboard() {
                 move.second_dir * 60.0 * manualSpeedFor(move, getManualMoveSpeed(move) || 0.1)
             );
         } else if (move.axis === "z") {
-            dashboard.engine.manualStart(move.axis, move.dir * 60.0 * manualSpeedFor(move, getManualMoveSpeed(move) / 2 || 0.1));
+            // PgUp/PgDn run at the same speed as the keypad's fast Z buttons
+            // (machine.manual.z_fast_speed), not the XY speed slider.
+            dashboard.engine.manualStart(
+                move.axis,
+                move.dir * 60.0 * manualSpeedFor(move, engine.config.machine.manual.z_fast_speed || 0.1)
+            );
         } else if (move) {
             dashboard.engine.manualStart(move.axis, move.dir * 60.0 * manualSpeedFor(move, getManualMoveSpeed(move) || 0.1));
         }
