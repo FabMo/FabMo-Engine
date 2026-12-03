@@ -44,9 +44,22 @@ G2Config.prototype.init = function (driver, callback) {
     //log.info("Current profile from Config.getCurrentProfile(): " + Config.getCurrentProfile());
     //log.info("G2 config file path: " + this.getConfigFile());
 
+    // init() runs again on this same instance when the controller reconnects
+    // (machine._restoreAfterReconnect -> config.configureDriver). The parent
+    // init loads the DEFAULT profile's g2.json first, and update() saves
+    // whenever the config is marked loaded. On a first init it is not, so
+    // that pass only fills the cache. On a re-init it was, so the defaults
+    // were written over the user's g2.json, read back as the "user" file and
+    // pushed to the controller (reversed motors, wrong steps per unit).
+    // Start every init as not-loaded so the default pass can never be saved.
+    var wasLoaded = this._loaded;
+    this._loaded = false;
+
     // Call parent init which should use our enhanced load method
     Config.prototype.init.call(this, function(initErr) {
         if (initErr) {
+            // Do not leave saving switched off if the re-init failed.
+            this._loaded = this._loaded || wasLoaded;
             return callback(initErr);
         }
         
