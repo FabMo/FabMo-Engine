@@ -861,6 +861,7 @@ Machine.prototype.restoreDriverState = function (callback) {
 // checks the G2 status, and transitions the machine back to idle.
 Machine.prototype._restoreAfterReconnect = function (callback) {
     var self = this;
+    var positionRestored = true;
     async.series(
         [
             // Step 1: (Re-)initialize driver config and configure status reports.
@@ -893,6 +894,7 @@ Machine.prototype._restoreAfterReconnect = function (callback) {
                     config.instance.apply(function (err) {
                         if (err) {
                             log.warn("Reconnect: could not restore position: " + err);
+                            positionRestored = false;
                         }
                         cb(null);
                     });
@@ -930,7 +932,9 @@ Machine.prototype._restoreAfterReconnect = function (callback) {
                 self.info_id += 1;
                 self.status.info = {
                     id: self.info_id,
-                    message: "Reconnected to motion controller after brief interruption. Last known position has been restored, but may not be accurate — please rehome your machine before continuing.",
+                    message: positionRestored
+                        ? "Reconnected to motion controller after brief interruption. Last known position has been restored, but may not be accurate — please rehome your machine before continuing."
+                        : "Reconnected to motion controller after brief interruption. The last known position could NOT be restored, so the position shown is wrong — rehome your machine before continuing.",
                 };
                 self.setRuntime(null, function () {
                     self.emit("status", self.status);
