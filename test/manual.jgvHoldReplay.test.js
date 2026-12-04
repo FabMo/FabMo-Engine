@@ -101,4 +101,46 @@ describe("jog commands during a hold", () => {
         md.startMotion("X", 360);
         expect(drv.jogVelocity).toHaveBeenCalledWith({ x: 360 });
     });
+
+    test("a key held through a hold does not count travel toward the cap", () => {
+        var drv = makeG2();
+        var md = new ManualDriver(drv, { write: jest.fn() });
+        md._gestureSpan = function () {
+            return 96;
+        };
+        var stop = jest.spyOn(md, "stopMotion");
+
+        drv.pause_flag = true;
+        drv.status.stat = drv.STAT_HOLDING;
+        // 60 s of 50 ms keep-alives at 360 units/min: 360 units "commanded"
+        for (var i = 0; i < 1200; i++) {
+            md.startMotion("X", 360);
+            jest.advanceTimersByTime(50);
+        }
+        expect(md._gesture).toBeFalsy();
+        expect(stop).not.toHaveBeenCalled();
+        expect(md._gestureLatch).toBeFalsy();
+
+        // The key is still down when the hold ends: it must jog.
+        drv.pause_flag = false;
+        md.startMotion("X", 360);
+        expect(drv.jogVelocity).toHaveBeenCalledWith({ x: 360 });
+    });
+
+    test("a maint keep-alive after the hold does not replay a heading dropped during it", () => {
+        var drv = makeG2();
+        var md = new ManualDriver(drv, { write: jest.fn() });
+
+        md.startMotion("X", 360);
+        expect(drv.jogVelocity).toHaveBeenCalledTimes(1);
+
+        // During the hold the user lets go of X+ and presses Y-
+        drv.pause_flag = true;
+        drv.status.stat = drv.STAT_HOLDING;
+        md.startMotion("Y", -360);
+
+        drv.pause_flag = false;
+        md.maintainMotion();
+        expect(drv.jogVelocity).toHaveBeenCalledTimes(1);
+    });
 });

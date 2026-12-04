@@ -418,6 +418,27 @@ ManualDriver.prototype.startMotion = function (axis, speed, second_axis, second_
         return;
     }
 
+    // G2 is holding (a stop, limit or driver-fault input tripped, or a
+    // pause). The driver does not send anything while it is paused, so a
+    // velocity command issued now would wait in its command queue and go
+    // out when the hold ends - including when it ends by a quit, after
+    // the user has closed the keypad. Drop it. A key that is still held
+    // re-sends its start once the hold is over.
+    //
+    // This comes before the gesture bookkeeping on purpose: a dropped start
+    // commands no motion, so it must not open a gesture or count travel
+    // toward the cap (a key held through a long hold would trip the cap and
+    // then be ignored when the hold ended). It also forgets the last vector
+    // sent, so a maint keep-alive after the hold cannot replay a heading the
+    // user has since let go of.
+    var willUseJGV =
+        this.driver.jgv_supported === true && (primary_ratio !== undefined || this._useJGVForKeypad());
+    if (willUseJGV && this.driver.pause_flag) {
+        log.debug("Ignoring jog start while G2 is holding");
+        this._lastJGVVec = null;
+        return;
+    }
+
     // Gesture bookkeeping + travel cap. Returns false when this keep-alive
     // belongs to a gesture the cap has stopped (or just stopped): ignore it,
     // or the wedged client's 50ms stream would re-prime motion immediately.
@@ -478,16 +499,6 @@ ManualDriver.prototype.startMotion = function (axis, speed, second_axis, second_
     // to the legacy G1 ratio-streaming path below — jgv tokens would just
     // error and the joystick would be dead.
     if (hasRatios && this.driver.jgv_supported === true) {
-        // G2 is holding (a stop, limit or driver-fault input tripped, or a
-        // pause). The driver does not send anything while it is paused, so a
-        // velocity command issued now would wait in its command queue and go
-        // out when the hold ends - including when it ends by a quit, after
-        // the user has closed the keypad. Drop it. A key that is still held
-        // re-sends its start once the hold is over.
-        if (this.driver.pause_flag) {
-            log.debug("Ignoring jog start while G2 is holding");
-            return;
-        }
         var vec = {};
         vec[axis.toLowerCase()] = speed * dir;
         if (second_axis) {
