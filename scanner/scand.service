@@ -1,0 +1,22 @@
+[Unit]
+Description=3D scanner daemon (scand.py, port 3150) for the 3D Scanner dashboard app
+After=network.target fabmo.service
+Wants=fabmo.service
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+WorkingDirectory=/home/pi/dev/fabmo-scanner/scanner
+ExecStart=/usr/bin/python3 -u /home/pi/dev/fabmo-scanner/scanner/scand.py --port 3150
+Restart=on-failure
+RestartSec=3
+# Processing a large scan can need more memory than the Pi has (4 GB). With
+# this limit only the daemon is stopped and restarted (the scan's frames are
+# kept); without it the whole system ran out and the kernel picked a victim
+# (2026-12-03) - which could as well have been the FabMo engine.
+MemoryMax=2400M
+MemorySwapMax=1000M
+
+[Install]
+WantedBy=multi-user.target
