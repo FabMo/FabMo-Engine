@@ -825,7 +825,15 @@ Engine.prototype.start = function (callback) {
                     return callback(null);
                 }
                 log.info("Applying instance configuration...");
-                config.instance.apply(callback);
+                // A position that could not be restored (controller holding or
+                // stuck in a cycle) must not stop the engine from starting:
+                // the dashboard is how the user gets out of that state.
+                config.instance.apply(function (err) {
+                    if (err) {
+                        log.error("Last known position was not restored: " + (err.message || err));
+                    }
+                    callback(null);
+                });
             }.bind(this),
 
             // The secret key is used for authentication.  It is persistent, stored with other config files.

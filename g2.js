@@ -2217,45 +2217,96 @@ G2.prototype.setMachinePosition = function (position, callback) {
     // is sitting in a feedhold or in a jog cycle that never ended, it does not
     // end at all, and engine startup (or the restore after a reconnect) waited
     // here forever: the dashboard never loaded, so nobody could see why or
-    // quit the hold. Give up after a deadline and let the caller carry on.
+    // quit the hold. Give up after a deadline and tell the caller, which
+    // carries on without a restored position.
+    //
+    // Nothing is written until the controller is idle. G2 does not act on (or
+    // even acknowledge) G28.3 while a cycle is running: it keeps the lines
+    // and applies them when the cycle ends, setting the saved position at
+    // wherever the axes have got to by then (bench, firmware 101.07: sent
+    // mid-jog, applied 3 s and 1.5 in later). A restore abandoned at the
+    // deadline must not leave that behind.
     var finished = false;
     var timer = null;
-    var finish = function () {
+    var context = null;
+    var onStat = null;
+    var isBusy = function (stat) {
+        // running, holding, probe, cycle, homing, jog (10)
+        return this.pause_flag || [STAT_RUNNING, STAT_HOLDING, STAT_PROBE, STAT_CYCLING, STAT_HOMING, 10].indexOf(stat) !== -1;
+    }.bind(this);
+    var finish = function (err) {
         if (finished) {
             return;
         }
         finished = true;
         clearTimeout(timer);
-        callback && callback();
-    };
-    var context = this.runStream(gcodes, true);
+        if (onStat) {
+            this.removeListener("stat", onStat);
+            onStat = null;
+        }
+        callback && callback(err || null);
+    }.bind(this);
+    var start = function () {
+        context = this.runStream(gcodes, true);
+        context.then(function () {
+            finish();
+        });
+    }.bind(this);
+
     timer = setTimeout(
         function () {
             if (finished) {
                 return;
             }
+            var state = "stat=" + this.status.stat + " hold=" + this.status.hold;
+            if (!context) {
+                log.error(
+                    "Position restore not attempted: the controller was not idle for " +
+                        POSITION_RESTORE_DEADLINE_MS / 1000 +
+                        " s (" +
+                        state +
+                        "). Continuing without it."
+                );
+                return finish(new Error("Position not restored: the motion controller is not idle (" + state + ")"));
+            }
             log.error(
                 "Position restore did not finish in " +
                     POSITION_RESTORE_DEADLINE_MS / 1000 +
-                    " s (stat=" +
-                    this.status.stat +
-                    " hold=" +
-                    this.status.hold +
-                    "). The controller is not idle. Continuing without waiting for it."
+                    " s (" +
+                    state +
+                    "). Continuing without waiting for it."
             );
-            // Drop this cycle so it cannot block the next one. Lines already
-            // written stay in the controller: it runs them if the hold is
-            // resumed and discards them on a quit.
+            // Drop this cycle so it cannot block the next one: the lines not
+            // yet written, the context, and the line allowance used up by
+            // lines the controller never acknowledged (same reset as
+            // queueFlush - without it the next cycle has nothing to send
+            // with). Lines already written stay in the controller.
             if (this.context === context) {
                 this.gcode_queue.clear();
                 this.context = null;
                 this._primed = false;
+                this.lines_to_send = 4;
+                this._gcode_unacked = 0;
             }
-            finish();
+            finish(new Error("Position restore did not finish (" + state + "); the position may be wrong"));
         }.bind(this),
         POSITION_RESTORE_DEADLINE_MS
     );
-    context.then(finish);
+
+    if (isBusy(this.status.stat)) {
+        log.warn("Position restore is waiting for the controller to be idle (stat=" + this.status.stat + ")");
+        onStat = function (stat) {
+            if (finished || context || isBusy(stat)) {
+                return;
+            }
+            this.removeListener("stat", onStat);
+            onStat = null;
+            start();
+        }.bind(this);
+        this.on("stat", onStat);
+    } else {
+        start();
+    }
 };
 
 G2.prototype.updateMachinePosition = function () {
