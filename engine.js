@@ -592,6 +592,19 @@ Engine.prototype.start = function (callback) {
                         log.error("Could not connect to G2.");
                         log.error("(" + err + ")");
                         log.error("!!!!!!!!!!!!!!!!!!!!!!!!");
+                        return callback(null);
+                    }
+                    // A controller left in alarm (it stays powered when the
+                    // engine or the Pi goes down) rejects everything the next
+                    // steps send it: the machine and G2 configuration, and the
+                    // position restore. Clear it first.
+                    // (`machine` here is the connected Machine passed to this
+                    // callback, not the module.)
+                    var driver = machine && machine.driver;
+                    if (driver && machine.isConnected() && typeof driver.clearAlarmIfAlarmed === "function") {
+                        return driver.clearAlarmIfAlarmed(function () {
+                            callback(null);
+                        });
                     }
                     callback(null);
                 });
