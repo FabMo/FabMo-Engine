@@ -175,13 +175,29 @@ G2Config.prototype.update = function (data, callback) {
                         // wiped the setting from g2.json: null is later sent as a
                         // query instead of a value, and undefined drops the key
                         // from the file altogether.
+                        //
+                        // What to keep instead depends on where the value came from
+                        // and on whether the command can still reach the controller:
+                        //  - Loading a config file (startup, recovery): the file is
+                        //    the setting. The cache holds the DEFAULT profile's value
+                        //    at that point, so "keep what we had" would save the
+                        //    defaults over the user's g2.json whenever the controller
+                        //    refuses writes at startup (it does while in alarm:
+                        //    status 204). Keep the file's value.
+                        //  - Timeout while the driver is paused: the command is
+                        //    still waiting in its queue (the driver sends nothing
+                        //    during a hold), so the controller will get the
+                        //    requested value. Keep it.
+                        //  - Timeout otherwise (controller gone or not answering):
+                        //    the command is not coming back - a reset throws the
+                        //    queue away. Rejection: the controller kept what it
+                        //    had. Either way keep the previous value, so the file
+                        //    and the answer to the caller match the controller.
                         var previous = this._cache[key];
                         var isTimeout = err.message === "Timeout";
-                        // Timeout: the command is still waiting to be sent (the
-                        // driver sends nothing while it is paused), so the
-                        // controller will get the requested value. Keep it.
-                        // Rejection: the controller kept what it had. Keep ours.
-                        var kept = isTimeout || previous === undefined || previous === null ? requested : previous;
+                        var stillQueued = isTimeout && !!this.driver.pause_flag;
+                        var havePrevious = previous !== undefined && previous !== null;
+                        var kept = this._loadingFile || stillQueued || !havePrevious ? requested : previous;
                         log.warn(
                             "G2 did not confirm " +
                                 key +
@@ -223,6 +239,21 @@ G2Config.prototype.update = function (data, callback) {
                     }
                 }.bind(this)
             );
+        }.bind(this)
+    );
+};
+
+// Loading a config file runs every value in it through update(). Mark that, so
+// update() can tell "this is what the file says" from "someone changed a
+// setting" when the controller does not confirm a value (see update()).
+G2Config.prototype.load = function (filename, callback) {
+    this._loadingFile = (this._loadingFile || 0) + 1;
+    Config.prototype.load.call(
+        this,
+        filename,
+        function () {
+            this._loadingFile -= 1;
+            callback.apply(null, arguments);
         }.bind(this)
     );
 };
