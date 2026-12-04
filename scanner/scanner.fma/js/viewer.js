@@ -171,7 +171,7 @@ var ScanViewer = (function () {
         var self = this, rec = null, tex = null;
         function done() {
             if (!rec || !tex || self.photo !== ph) { return; }
-            ph.walls = { rec: rec, texture: tex };
+            ph.walls = { rec: rec, texture: tex, step: w.step || 1 };
             if (self.colorMode === "photo" && !self.live && ph.texture) { self._build(); }
         }
         var x = new XMLHttpRequest();
@@ -208,6 +208,35 @@ var ScanViewer = (function () {
        own corners (3 per triangle)} */
     ScanViewer.prototype._photoWalls = function (grid, W, cell, ox, oy, idx) {
         var dv = new DataView(this.photo.walls.rec), n = dv.byteLength / 36, i, j;
+        var k = this.photo.walls.step;
+        if (k > 1) {
+            // walls made on every k-th node (walltex.wall_tris_coarse): the
+            // records are the wall mesh itself - both triangles of each
+            // k x k block of cells - and the surface's own triangles inside
+            // those blocks are left out
+            var Wc = Math.ceil(W / k), blocks = new Set(), P = [], U = [], R = [];
+            for (i = 0; i < n; i++) {
+                var rmin = 1e9, cmin = 1e9;
+                for (j = 0; j < 3; j++) {
+                    var q = dv.getUint32(36 * i + 4 * j, true);
+                    var qr = (q / W) | 0, qc = q - qr * W;
+                    if (qr < rmin) { rmin = qr; }
+                    if (qc < cmin) { cmin = qc; }
+                    P.push(ox + qc * cell, oy + qr * cell, grid[q]);
+                    U.push(dv.getFloat32(36 * i + 12 + 8 * j, true),
+                        dv.getFloat32(36 * i + 16 + 8 * j, true));
+                }
+                blocks.add(((rmin / k) | 0) * Wc + ((cmin / k) | 0));
+            }
+            for (i = 0; i < idx.length; i += 3) {
+                var m = Math.min(idx[i], idx[i + 1], idx[i + 2]);      // the cell's lowest node...
+                var mr = (m / W) | 0, mc = Math.min(idx[i] % W, idx[i + 1] % W, idx[i + 2] % W);
+                if (!blocks.has(((mr / k) | 0) * Wc + ((mc / k) | 0))) {
+                    R.push(idx[i], idx[i + 1], idx[i + 2]);
+                }
+            }
+            return { idx: R, pos: P, uv: U };
+        }
         var at = new Map();
         for (i = 0; i < n; i++) {
             at.set(triKey(dv.getUint32(36 * i, true), dv.getUint32(36 * i + 4, true),

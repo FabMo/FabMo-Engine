@@ -947,7 +947,7 @@ def _fill_runs(line, max_gap):
         line[a + 1:b] = np.interp(np.arange(a + 1, b), [a, b], [line[a], line[b]])
 
 
-def height_grid(P, cell, sweep_axis="y", max_gap_mm=4.0, agg="max"):
+def height_grid(P, cell, sweep_axis="y", max_gap_mm=4.0, agg="max", src=None):
     """Max-height grid: (H, W) float32 (rows = Y, cols = X) with NaN holes,
     and its origin (mm). Gaps between successive stripes are bridged by
     linear interpolation along the sweep direction (up to max_gap_mm);
@@ -969,8 +969,21 @@ def height_grid(P, cell, sweep_axis="y", max_gap_mm=4.0, agg="max"):
         # the many of the surface around it in the same cell; the median
         # would hide it. Seen from above the top is what is there: where the
         # two highest points agree and stand clear of the median, use them.
+        # src (the direction each point was scanned from): the two must be
+        # from different directions. Without that, two neighbouring points
+        # of ONE stray laser line agree with each other - 97% of the 9,444
+        # cells this fired in on the first four-direction scan, which stood
+        # as paper-thin spikes along the laser line.
         top = z[starts + counts - 1]
-        second = z[starts + np.maximum(counts - 2, 0)]
+        if src is None:
+            second = z[starts + np.maximum(counts - 2, 0)]
+        else:
+            s_ = np.asarray(src)[order]
+            cid = np.repeat(np.arange(len(starts)), counts)
+            best = np.full((len(starts), int(s_.max()) + 1), -np.inf, np.float32)
+            np.maximum.at(best, (cid, s_), z)
+            best.sort(axis=1)
+            second = best[:, -2] if best.shape[1] > 1 else np.full(len(starts), -np.inf)
         tall = (counts >= 3) & (top - val > THIN_ABOVE_MM) & (top - second < 0.75)
         val = np.where(tall, 0.5 * (top + second), val)
         grid.ravel()[k[starts]] = val
@@ -1553,6 +1566,7 @@ def _cross_crop(out, tex_parts, log=print):
                               100.0 * dropped / max(total, 1)))
 
 
+WALL_HOOK = [None]           # stands in for walltex.build (tests of the wall step alone)
 CROSS_ROW_BASE = 100         # a pass's rows are numbered pass index x this + row
 
 
@@ -1754,8 +1768,11 @@ def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
     np.save(os.path.join(capdir, "points.npy"), P)
     P[:, :3].astype("<f4").tofile(os.path.join(capdir, "points.bin"))
     write_ply(os.path.join(capdir, "cloud.ply"), P)
+    src = None                      # which direction each point is from (they are stored in that order)
+    if multi and registration and sum(r.get("n_points", 0) for r in registration) == len(P):
+        src = np.repeat(np.arange(len(registration)), [r["n_points"] for r in registration])
     grid, lo = height_grid(P, dcfg["cell_mm"], "both" if multi else man.get("axis", "y"),
-                           max_gap_mm=dcfg["max_gap_mm"],
+                           max_gap_mm=dcfg["max_gap_mm"], src=src,
                            agg=dcfg["agg"] or ("median" if multi else "max"))
     if FILL_SHADOWS[0]:
         n_fill = fill_shadows(grid, dcfg["cell_mm"], man.get("axis", "y"))
@@ -1784,7 +1801,7 @@ def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
             with open(os.path.join(capdir, texture.TEX_DIR, "texture.json")) as fh:
                 tex = json.load(fh)
             tx = stats["texture"]
-            walls = walltex.build(
+            walls = (WALL_HOOK[0] or walltex.build)(
                 capdir, tex, wall_in[0], P, wall_in[1],
                 grid.astype(np.float32), lo, dcfg["cell_mm"], tx["texel_mm"],
                 cv2.imread(os.path.join(capdir, "texture.jpg")), tx["origin_mm"], log, progress,

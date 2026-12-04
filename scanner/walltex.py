@@ -511,12 +511,55 @@ def paint(capdir, name, tex, shots, P, sid, Z, lo, cell, texel, mosaic=None, mos
     return {"tri": tri, "uv": uv, "info": info}
 
 
+WALL_CELL_MM = 0.5       # the viewer's walls are made of faces about this size
+
+
+def wall_tris_coarse(Z, k, thr):
+    """Wall faces for a FINE height grid, on every k-th node: the two
+    triangles of each k x k block of cells whose corners are all measured
+    and where one of the two rises more than thr. Same node numbering,
+    order and winding as wall_tris (which this is for k = 1, but for the
+    blocks' flat halves, which are included: the viewer draws both and
+    leaves out the block's fine triangles).
+
+    Why: a 0.25 mm surface has ~20 x the steep faces of a 1 mm one -
+    636,543 on the first four-direction scan, 37 minutes of choosing and
+    painting photos and wall texels of 0.37 mm to make them fit. The walls
+    do not need the surface's grid: the camera resolves ~0.3 mm up them."""
+    H, W = Z.shape
+    r = np.arange(0, H - k, k)
+    c = np.arange(0, W - k, k)
+    if not len(r) or not len(c):
+        return np.zeros((0, 3), np.int64)
+    a = (r[:, None] * W + c[None, :]).ravel()
+    b, d, e = a + k, a + k * W, a + k * W + k
+    z = Z.ravel()
+    za, zb, zd, ze = z[a], z[b], z[d], z[e]
+    full = np.isfinite(za) & np.isfinite(zb) & np.isfinite(zd) & np.isfinite(ze)
+    with np.errstate(invalid="ignore"):
+        r1 = np.maximum(np.maximum(za, zb), ze) - np.minimum(np.minimum(za, zb), ze)
+        r2 = np.maximum(np.maximum(za, ze), zd) - np.minimum(np.minimum(za, ze), zd)
+        wall = full & ((r1 > thr) | (r2 > thr))
+    a, b, d, e = a[wall], b[wall], d[wall], e[wall]
+    tri = np.empty((2 * len(a), 3), np.int64)
+    tri[0::2] = np.c_[a, b, e]
+    tri[1::2] = np.c_[a, e, d]
+    return tri
+
+
 def build(capdir, *args, **kw):
     """paint() for the viewer's surface: walls.jpg + walls.bin (see the top
-    of this file). -> dict for scan.json["texture"]["walls"], or None"""
+    of this file). On a grid finer than WALL_CELL_MM the walls are made on
+    every k-th node (wall_tris_coarse; "step": k in the result).
+    -> dict for scan.json["texture"]["walls"], or None"""
+    Z, cell = args[4], float(args[6])
+    k = max(1, int(round(WALL_CELL_MM / cell)))
+    if k > 1 and kw.get("tri") is None:
+        kw["tri"] = wall_tris_coarse(Z, k, max(WALL_RISE * k * cell, WALL_MIN_MM))
     res = paint(capdir, "walls", *args, **kw)
     if res is None:
         return None
+    res["info"]["step"] = k
     rec = np.zeros(len(res["tri"]), dtype=[("i", "<u4", 3), ("uv", "<f4", 6)])
     rec["i"] = res["tri"]
     rec["uv"] = res["uv"].reshape(-1, 6)
