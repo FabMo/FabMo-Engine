@@ -17,6 +17,10 @@
         "laser" : false,
         "knife" : false
     },
+    "homing" : {
+        "first_axis" : "y",
+        "center_first_axis" : 0
+    },
     "di1ac": "none",
     "di2ac": "none",
     "di3ac": "none",
