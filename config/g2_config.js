@@ -29,6 +29,43 @@ util.inherits(G2Config, Config);
 G2Config.prototype.init = function (driver, callback) {
     this.driver = driver;
 
+    // init() is called again on this same instance every time the controller
+    // reconnects (machine._restoreAfterReconnect -> config.configureDriver),
+    // and nothing stops two reconnects from overlapping (USB flapping).
+    //
+    // An init already running: wait for it instead of starting a second one.
+    // Two interleaved inits defeat the not-loaded guard below - the first
+    // one's default-profile load finishes and marks the config loaded while
+    // the second is still pushing defaults, which then get saved.
+    if (this._initWaiters) {
+        this._initWaiters.push(callback);
+        return;
+    }
+    // Already initialized: the cache holds the user's settings, and it is
+    // more current than the file. Push it to the controller and stop there.
+    // Re-running the full init would send the whole default profile to the
+    // controller first (reversed motors until the user pass catches up, and
+    // for good if the link drops in between), and would have to switch
+    // saving off meanwhile, silently discarding any setting changed during
+    // those seconds.
+    if (this._initialized) {
+        log.info("G2 config already initialized - sending the current settings to the controller");
+        return this.restore(function (restoreErr) {
+            callback(restoreErr || null);
+        });
+    }
+    this._initWaiters = [callback];
+    callback = function (err) {
+        var waiters = this._initWaiters;
+        this._initWaiters = null;
+        if (!err) {
+            this._initialized = true;
+        }
+        waiters.forEach(function (waiter) {
+            waiter(err);
+        });
+    }.bind(this);
+
     // Add debug logging for G2 config loading
     var profileDef = require("./profile_definition");
     var definition = profileDef.read();
@@ -44,14 +81,14 @@ G2Config.prototype.init = function (driver, callback) {
     //log.info("Current profile from Config.getCurrentProfile(): " + Config.getCurrentProfile());
     //log.info("G2 config file path: " + this.getConfigFile());
 
-    // init() runs again on this same instance when the controller reconnects
-    // (machine._restoreAfterReconnect -> config.configureDriver). The parent
-    // init loads the DEFAULT profile's g2.json first, and update() saves
-    // whenever the config is marked loaded. On a first init it is not, so
-    // that pass only fills the cache. On a re-init it was, so the defaults
-    // were written over the user's g2.json, read back as the "user" file and
-    // pushed to the controller (reversed motors, wrong steps per unit).
-    // Start every init as not-loaded so the default pass can never be saved.
+    // The parent init loads the DEFAULT profile's g2.json first, and update()
+    // saves whenever the config is marked loaded. On a first init it is not,
+    // so that pass only fills the cache. If it is (a retry after an init that
+    // failed part-way), the defaults would be written over the user's
+    // g2.json, read back as the "user" file and pushed to the controller
+    // (reversed motors, wrong steps per unit) - which is what a reconnect did
+    // before it stopped coming through here (see above).
+    // Start every full init as not-loaded so the default pass is never saved.
     var wasLoaded = this._loaded;
     this._loaded = false;
 

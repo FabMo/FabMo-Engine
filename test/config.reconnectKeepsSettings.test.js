@@ -37,7 +37,9 @@ describe("G2Config re-init on reconnect", () => {
         config.engine = { get: () => "default" };
         dir = fs.mkdtempSync(path.join(os.tmpdir(), "g2cfg-"));
         defaultFile = path.join(dir, "default-g2.json");
-        userFile = path.join(dir, "g2.json");
+        // Not named g2.json: a save mirrors the file to
+        // /opt/fabmo_backup/config/<basename>, the real backup on a tool.
+        userFile = path.join(dir, "g2-test-user.json");
         fs.writeFileSync(defaultFile, JSON.stringify(DEFAULTS));
         fs.writeFileSync(userFile, JSON.stringify(USER));
         cfg = new G2Config();
@@ -71,5 +73,46 @@ describe("G2Config re-init on reconnect", () => {
         const last = {};
         afterReset.sent.forEach(([k, v]) => (last[k] = v));
         expect(last).toEqual(USER);
+    });
+
+    test("a reconnect never sends the default profile to the controller", async () => {
+        await init(fakeDriver());
+        const afterReset = fakeDriver();
+        await init(afterReset);
+        // Only the user's values, once each
+        expect(afterReset.sent).toEqual(Object.entries(USER));
+    });
+
+    test("two overlapping first inits leave the user's settings on disk", async () => {
+        const slow = () => ({ set: (key, value, cb) => setTimeout(() => cb(null, value), 5) });
+        const a = init(slow());
+        await new Promise((resolve) => setTimeout(resolve, 8)); // inside the default pass
+        const b = init(slow());
+        await Promise.all([a, b]);
+        expect(onDisk()).toEqual(USER);
+        expect(cfg.get("1po")).toBe(1);
+    });
+
+    test("two overlapping reconnects leave the user's settings on disk", async () => {
+        const slow = () => ({ set: (key, value, cb) => setTimeout(() => cb(null, value), 5) });
+        await init(slow());
+        const a = init(slow());
+        await new Promise((resolve) => setTimeout(resolve, 8));
+        const b = init(slow());
+        await Promise.all([a, b]);
+        expect(onDisk()).toEqual(USER);
+        expect(cfg.get("1po")).toBe(1);
+    });
+
+    test("a setting changed while a reconnect is being handled is kept", async () => {
+        const slow = () => ({ set: (key, value, cb) => setTimeout(() => cb(null, value), 5) });
+        await init(slow());
+        const reinit = init(slow());
+        await new Promise((resolve) => setTimeout(resolve, 3));
+        await new Promise((resolve) => cfg.setMany({ di2po: 1 }, resolve));
+        expect(onDisk().di2po).toBe(1);
+        await reinit;
+        expect(onDisk().di2po).toBe(1);
+        expect(cfg.get("di2po")).toBe(1);
     });
 });
