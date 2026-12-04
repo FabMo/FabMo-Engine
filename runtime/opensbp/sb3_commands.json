@@ -2805,9 +2805,171 @@
          }
       ]
    },
+   "VA": {
+      "cmd": "VA",
+      "name": "Values for Changing Axis locations",
+      "params": [
+         {
+            "name": "Change X working location to",
+            "desc": "Reset the Value of the Current X Location",
+            "abrev": "locX",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits X"
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Change Y working location to",
+            "desc": "Reset the Value of the Current Y Location",
+            "abrev": "locY",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits Y"
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Change Z working location to",
+            "desc": "Reset the Value of the Current Z Location",
+            "abrev": "locZ",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits Z"
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Change A working location to",
+            "desc": "Reset the Value of the Current A Location",
+            "abrev": "locA",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits A"
+            ],
+            "type": "distma"
+         },
+         {
+            "name": "Change B working location to",
+            "desc": "Reset the Value of the Current B Location",
+            "abrev": "locB",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits B"
+            ],
+            "type": "distmb"
+         },
+         {
+            "name": "Change C working location to",
+            "desc": "Reset the Value of the Current C Location",
+            "abrev": "locC",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits C"
+            ],
+            "type": "distmc"
+         },
+         {
+            "name": "Change X Table Base Zero to",
+            "desc": "Change the Table Base Home for X",
+            "abrev": "baseX",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits X"
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Change Y Table Base Zero to",
+            "desc": "Change the Table Base Home for Y",
+            "abrev": "baseY",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits Y"
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Change Z Table Base Zero to",
+            "desc": "Change the Table Base Home for Z",
+            "abrev": "baseZ",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits Z"
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Change A Table Base Zero to",
+            "desc": "Change the Table Base Home for A",
+            "abrev": "baseA",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits A"
+            ],
+            "type": "distma"
+         },
+         {
+            "name": "Change B Table Base Zero to",
+            "desc": "Change the Table Base Home for B",
+            "abrev": "baseB",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits B"
+            ],
+            "type": "distmb"
+         },
+         {
+            "name": "Change C Table Base Zero to",
+            "desc": "Change the Table Base Home for C",
+            "abrev": "baseC",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits C"
+            ],
+            "type": "distmc"
+         }
+      ]
+   },
    "VC": {
       "cmd": "VC",
-      "name": "Cutter values",
+      "name": "Values for Cutter-related Parameters",
       "params": [
          {
             "name": "Cutter Diameter",
@@ -2821,7 +2983,7 @@
                null,
                null
             ],
-            "type": "obs"
+            "type": "distm"
          },
          {
             "name": "Kick Correction X",
@@ -2849,7 +3011,7 @@
                null,
                null
             ],
-            "type": "distm"
+            "type": "obs"
          },
          {
             "name": "Safe-Z Pull-Up",
@@ -2857,13 +3019,13 @@
             "abrev": "sfZ",
             "typeext": 0,
             "disptype": "1",
-            "default": "",
+            "default": ".5",
             "sysvar": 28,
             "range": [
                null,
                null
             ],
-            "type": "opt"
+            "type": "distm"
          },
          {
             "name": "Plunge Direction",
@@ -2894,7 +3056,7 @@
                "0",
                "100"
             ],
-            "type": "distma"
+            "type": "sng"
          },
          {
             "name": "Safe-A Pull-Up",
@@ -2908,11 +3070,11 @@
                null,
                null
             ],
-            "type": "ck"
+            "type": "distma"
          },
          {
             "name": "Triggered OutPut Switch",
-            "desc": "Enable Contignet Output Switch that is triggered by vertical move; e.g. for automatic Air Drill activation",
+            "desc": "Enable Contingent Output Switch that is triggered by vertical move; e.g. for automatic Air Drill activation",
             "abrev": "ctACT",
             "typeext": 0,
             "disptype": "1",
@@ -2920,7 +3082,7 @@
             "default_desc": "Off",
             "opts": [],
             "sysvar": "0",
-            "type": "distm"
+            "type": "sng"
          },
          {
             "name": "Trigger ON Threshold",
@@ -2948,7 +3110,7 @@
                null,
                null
             ],
-            "type": "str"
+            "type": "distm"
          },
          {
             "name": "Vertical Axis Monitored",
@@ -2976,7 +3138,7 @@
                "1",
                "12"
             ],
-            "type": "distm"
+            "type": "sng"
          }
       ]
    },
@@ -3320,168 +3482,6 @@
                "0.1"
             ],
             "type": "sng"
-         }
-      ]
-   },
-   "VA": {
-      "cmd": "VA",
-      "name": "Axis location values",
-      "params": [
-         {
-            "name": "New X location",
-            "desc": "Reset the Value of the Current X Location",
-            "abrev": "locX",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits X"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New Y location",
-            "desc": "Reset the Value of the Current Y Location",
-            "abrev": "locY",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits Y"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New Z location",
-            "desc": "Reset the Value of the Current Z Location",
-            "abrev": "locZ",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits Z"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New A location",
-            "desc": "Reset the Value of the Current A Location",
-            "abrev": "locA",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits A"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New B location",
-            "desc": "Reset the Value of the Current B Location",
-            "abrev": "locB",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits B"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New C location",
-            "desc": "Reset the Value of the Current C Location",
-            "abrev": "locC",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits C"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New X Table Base",
-            "desc": "Reset the Table Base Coordinate for X",
-            "abrev": "baseX",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits X"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New Y Table Base",
-            "desc": "Reset the Table Base Coordinate for Y",
-            "abrev": "baseY",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits Y"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New Z Table Base",
-            "desc": "Reset the Table Base Coordinate for Z",
-            "abrev": "baseZ",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits Z"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New A Table Base",
-            "desc": "Reset the Table Base Coordinate for A",
-            "abrev": "baseA",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits A"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New B Table Base",
-            "desc": "Reset the Table Base Coordinate for B",
-            "abrev": "baseB",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits B"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New C Table Base",
-            "desc": "Reset the Table Base Coordinate for C",
-            "abrev": "baseC",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits C"
-            ],
-            "type": "distmb"
          }
       ]
    },

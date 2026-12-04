@@ -31,8 +31,8 @@ exports.VC = function (args, callback) {
         //Safe Z Pull Up
         sbp_values.safeZpullUp = args[3];
     }
-    //	if (args[4] !== undefined) { 	// Plunge Direction
-    //	}
+    if (args[4] !== undefined) { 	// Plunge Direction
+    }
     if (args[5] !== undefined) {
         // % Pocket Overlap for CR and CG commands
         sbp_values.pocketOverlap = args[5];
@@ -41,11 +41,11 @@ exports.VC = function (args, callback) {
         // Safe A Pull Up
         sbp_values.safeApullUp = args[6];
     }
-    // args[7] = triggeredOutput		// triggered output switch
-    // args[8] = triggerONthreshold		// trigger ON threshold
-    // args[9] = triggerOFFthreshold	// trigger OFF threshold
-    // args[10] = vertAxisMonitor		// vertical axis monitored
-    // args[11] = triggerOutputNum		// triggered output switch #
+    args[7] = triggeredOutput		// triggered output switch
+    args[8] = triggerONthreshold		// trigger ON threshold
+    args[9] = triggerOFFthreshold	// trigger OFF threshold
+    args[10] = vertAxisMonitor		// vertical axis monitored
+    args[11] = triggerOutputNum		// triggered output switch #
 
     // eslint-disable-next-line no-unused-vars
     config.opensbp.setMany(sbp_values, function (err, values) {
