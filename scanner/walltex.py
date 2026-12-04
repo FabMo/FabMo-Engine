@@ -496,7 +496,7 @@ def paint(capdir, name, tex, shots, P, sid, Z, lo, cell, texel, mosaic=None, mos
     if not filled.all():
         img2, _m = texture._fill_small(atlas, filled, n=6)
         atlas = np.where(filled[..., None], atlas, np.clip(img2 + 0.5, 0, 255).astype(np.uint8))
-    cv2.imwrite(os.path.join(capdir, name + ".jpg"), atlas, [cv2.IMWRITE_JPEG_QUALITY, 93])
+    texture.save_jpg(os.path.join(capdir, name + ".jpg"), atlas)
 
     # ---- where each corner is in the atlas (v up)
     uv = np.empty((len(tri), 3, 2), np.float32)

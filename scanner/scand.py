@@ -829,9 +829,19 @@ class Handler(BaseHTTPRequestHandler):
             full = os.path.join(DATA_DIR, rel)
             if not os.path.isfile(full):
                 return self._send(404, {"error": "not found"})
+            ext = os.path.splitext(full)[1].lower()
+            m = re.search(r"[?&]max=(\d+)", self.path)
+            if m and os.path.basename(full) == "points.bin":
+                # the viewer's copy of the cloud: every k-th point, so that a
+                # 15 M point scan is not a 186 MB download (it took minutes
+                # over the network, and the browser then holds it all)
+                import numpy as np
+                pts = np.memmap(full, "<f4", "r").reshape(-1, 3)
+                k = max(1, -(-len(pts) // max(1, int(m.group(1)))))
+                return self._send(200, np.ascontiguousarray(pts[::k]).tobytes(),
+                                  "application/octet-stream")
             with open(full, "rb") as fh:
                 data = fh.read()
-            ext = os.path.splitext(full)[1].lower()
             return self._send(200, data, MIME.get(ext, "application/octet-stream"))
         return self._send(404, {"error": "unknown endpoint"})
 

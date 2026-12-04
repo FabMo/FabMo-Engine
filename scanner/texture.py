@@ -489,6 +489,8 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
         xyz, bgr, prio = dense_points(capdir, man, shots, P, sid, log, progress, with_prio=True)
     else:
         xyz, bgr = dense_points(capdir, man, shots, P, sid, log, progress)
+    import sweep
+    sweep.trim_memory("texture samples read", log)
     lo = np.floor(xyz[:, :2].min(0))
     hi = np.ceil(xyz[:, :2].max(0))
     # ---- overhead mosaic: mean colour of the samples in each texel; where
@@ -521,7 +523,7 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
     mosaic = np.clip(img + 0.5, 0, 255).astype(np.uint8)
     del img, mask2
     mosaic = np.ascontiguousarray(mosaic[::-1])                          # +Y up
-    cv2.imwrite(os.path.join(capdir, "texture.jpg"), mosaic, [cv2.IMWRITE_JPEG_QUALITY, 92])
+    save_jpg(os.path.join(capdir, "texture.jpg"), mosaic)
     # ---- mesh: height grid from the same dense points
     Wm, Hm = int((hi[0] - lo[0]) / cell) + 2, int((hi[1] - lo[1]) / cell) + 2
     gk = _cell_key(xyz, lo, cell, Wm, 0.5)                                # nearest grid node
@@ -547,6 +549,7 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
                             lo - cell / 2.0, cell, texel, mosaic, lo, log, tri=tri)
         return None if res is None else res["uv"]
 
+    sweep.trim_memory("mosaic and mesh grid made", log)
     n_tri = write_obj(capdir, Z, lo, cell, (W * texel, H * texel), paint_walls, log)
     del mosaic
     # ---- coloured cloud
@@ -572,6 +575,20 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
         "model.obj %d triangles on a %.2f mm grid; %.0f s"
         % (len(xyz), W, H, texel, info["covered_pct"], n_tri, cell, time.time() - t0))
     return info
+
+
+def save_jpg(path, bgr, quality=95):
+    """Write a texture image as JPEG with full-resolution colour (4:4:4).
+    OpenCV's writer halves the colour channels (4:2:0), whose 16 px blocks
+    showed as a regular pattern in flat-coloured areas of the texture: 6.7 x
+    the background at that period on a test image, 2.0 x written this way
+    (the source measures 1.4 x). File about 1.75 x the size."""
+    try:
+        from PIL import Image
+        Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)).save(
+            path, "JPEG", quality=quality, subsampling=0)
+    except ImportError:
+        cv2.imwrite(path, bgr, [cv2.IMWRITE_JPEG_QUALITY, quality])
 
 
 WALL_RISE, WALL_MIN_MM, WALL_CLIMB = 1.5, 0.4, 16     # as in the app's viewer.js

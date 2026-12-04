@@ -15,8 +15,8 @@ RestartSec=3
 # this limit only the daemon is stopped and restarted (the scan's frames are
 # kept); without it the whole system ran out and the kernel picked a victim
 # (2026-12-03) - which could as well have been the FabMo engine.
-MemoryMax=3000M
-MemorySwapMax=256M
+MemoryMax=2400M
+MemorySwapMax=1000M
 
 [Install]
 WantedBy=multi-user.target

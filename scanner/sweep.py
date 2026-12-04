@@ -1456,6 +1456,7 @@ def _cross_points(capdir, man, signal=None, log=print, progress=None):
         stash = last_stash[0]
         signal_, colour = sig, col
         n_shots += n
+        trim_memory("pass %s gathered" % ps["dir"], log)
         p0 = np.array([pm["shots"][0]["pose"][a] for a in AXES])
         if p_first is None:
             p_first = p0
@@ -1517,7 +1518,10 @@ def _cross_points(capdir, man, signal=None, log=print, progress=None):
         raise RuntimeError("no frames in %s" % capdir)
     _cross_crop(out, tex_parts, log)
     _cross_texture(capdir, out, tex_parts, log)
-    return np.vstack(out), report, n_shots, signal_, colour
+    del tex_parts
+    P = stack_rows(out)
+    trim_memory("directions merged", log)
+    return P, report, n_shots, signal_, colour
 
 
 # Off unless the setting cross_trim is on: the overhang can hold real part.
@@ -1648,8 +1652,145 @@ def memory_available_mb():
     return float("inf")
 
 
+def memory_left_mb():
+    """(memory available, swap free, swap total) in MB; inf / 0 / 0 if unknown."""
+    v = {}
+    try:
+        with open("/proc/meminfo") as fh:
+            for line in fh:
+                k = line.split(":")[0]
+                if k in ("MemAvailable", "SwapFree", "SwapTotal"):
+                    v[k] = float(line.split()[1]) / 1024.0
+    except (IOError, ValueError, IndexError):
+        pass
+    return (v.get("MemAvailable", float("inf")), v.get("SwapFree", 0.0),
+            v.get("SwapTotal", 0.0))
+
+
+# Running out of memory does not fail cleanly on the Pi: it swaps to the SD
+# card until nothing responds (2026-12-04: the machine answered ping only and
+# had to be power-cycled; systemd's MemoryMax is not enforced there). So
+# processing watches the memory itself and stops while the computer still works.
+MEM_FLOOR_MB = 150.0         # stop below this once the swap is also half used...
+MEM_FLOOR_HARD_MB = 60.0     # ...or below this whatever the swap
+MEM_GUARD_GRACE_S = 15.0     # then this long to unwind before the process is ended
+
+
+MEM_LOG = [False]            # True: log what each trim_memory() gave back
+
+
+def _rss_mb():
+    try:
+        with open("/proc/self/status") as fh:
+            for line in fh:
+                if line.startswith("VmRSS"):
+                    return int(line.split()[1]) / 1024.0
+    except (IOError, ValueError):
+        pass
+    return 0.0
+
+
+def trim_memory(label="", log=print):
+    """Hand freed memory back to the system. The scan lines arrive as tens of
+    thousands of small arrays; once they are stacked and freed the C heap
+    keeps their pages (they are scattered between live blocks), so the
+    program's footprint stays far above what it is using. malloc_trim
+    releases them."""
+    import gc
+    before = _rss_mb() if MEM_LOG[0] else 0.0
+    gc.collect()
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+    if MEM_LOG[0]:
+        log("memory: %s: %.0f -> %.0f MB" % (label, before, _rss_mb()))
+
+
+def stack_rows(parts):
+    """np.vstack(parts) without holding everything twice: each part is freed
+    as it is copied in. `parts` (a list) is emptied."""
+    out = np.empty((sum(len(a) for a in parts),) + parts[0].shape[1:], parts[0].dtype)
+    k0 = 0
+    for k in range(len(parts)):
+        out[k0:k0 + len(parts[k])] = parts[k]
+        k0 += len(parts[k])
+        parts[k] = None
+    return out
+
+
+def memory_is_short():
+    avail, swap_free, swap_total = memory_left_mb()
+    if avail < MEM_FLOOR_HARD_MB:
+        return True
+    return avail < MEM_FLOOR_MB and swap_free <= 0.5 * swap_total
+
+
+class _LowMemory(BaseException):
+    """Raised inside the processing thread by MemoryGuard (BaseException so
+    that no `except Exception` on the way out swallows it)."""
+
+
+class MemoryGuard(object):
+    """with MemoryGuard(log): ...  — stops the enclosed work with a
+    RuntimeError when the computer is about to run out of memory. If the work
+    cannot be interrupted (a long call into numpy/OpenCV, or waiting on worker
+    processes) and memory stays short, the whole process is ended instead:
+    losing the job is better than losing the machine."""
+
+    def __init__(self, log=print, poll_s=0.5):
+        self.log, self.poll_s = log, poll_s
+        self.tripped = False
+
+    def __enter__(self):
+        import threading
+        self._tid = threading.get_ident()
+        self._stop = threading.Event()
+        self._th = threading.Thread(target=self._watch, daemon=True)
+        self._th.start()
+        return self
+
+    def _watch(self):
+        import ctypes
+        while not self._stop.wait(self.poll_s):
+            if not memory_is_short():
+                continue
+            self.tripped = True
+            ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(self._tid),
+                                                       ctypes.py_object(_LowMemory))
+            if self._stop.wait(MEM_GUARD_GRACE_S):
+                return
+            while not self._stop.wait(self.poll_s):
+                if memory_is_short():
+                    try:
+                        self.log("out of memory and processing could not be stopped: "
+                                 "ending the scanner program to keep the computer running")
+                        sys.stdout.flush()
+                    except Exception:
+                        pass
+                    os._exit(75)
+
+    def __exit__(self, etype, exc, tb):
+        self._stop.set()
+        self._th.join()
+        if etype is not None and issubclass(etype, _LowMemory):
+            raise RuntimeError("stopped: this computer was about to run out of memory. "
+                               "The frames are kept; close other programs and process the "
+                               "scan again, or use a lower detail") from None
+        return False
+
+
 def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
                 patch_precomputed=None, detail=None):
+    """_process_dir under a MemoryGuard (see there)."""
+    with MemoryGuard(log):
+        return _process_dir(capdir, signal, log, progress, precomputed,
+                            patch_precomputed, detail)
+
+
+def _process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
+                 patch_precomputed=None, detail=None):
     """Triangulate a sweep capture directory. Returns the stats dict (also
     written to scan.json).
 
@@ -1751,6 +1892,8 @@ def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
             log("  top extent %s: %.1f .. %.1f mm  -> %.1f mm (%.3f in)"
                 % (lab.upper(), lo, hi_, hi_ - lo, (hi_ - lo) / IN_TO_MM))
 
+    hi = zh = topP = z = None
+    trim_memory("before texture", log)
     # texture: the photo pass sampled at the pixels the points were measured at
     wall_in = None
     if P.shape[1] > 4:
@@ -1763,6 +1906,7 @@ def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
             log("texture: not built (%s)" % e)
             stats["texture"] = {"error": str(e)}
         P = np.ascontiguousarray(P[:, :4])
+        trim_memory("texture built", log)
 
     # outputs
     np.save(os.path.join(capdir, "points.npy"), P)
@@ -1795,6 +1939,7 @@ def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
             os.remove(os.path.join(capdir, f))
     if wall_in is not None:
         # steep faces: painted from the photo frames that look at them
+        trim_memory("before walls", log)
         try:
             import texture
             import walltex

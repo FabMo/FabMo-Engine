@@ -658,6 +658,10 @@ function showCopy(s) {
 }
 
 // The cut file's tool-tip path, drawn over the scan in the 3D viewer.
+// The viewer shows at most this many points of a scan (the daemon thins the
+// cloud evenly); the surface, the downloads and the numbers are not affected.
+var VIEW_MAX_POINTS = 3000000;
+
 function loadToolpath(s) {
     var c = s && s.copy;
     $("v-path-wrap").style.display = c ? "" : "none";
@@ -728,7 +732,7 @@ function selectSession(s) {
     var art = BASE + "/artifact/scans/" + encodeURIComponent(s.session) + "/";
     var bust = "?t=" + encodeURIComponent(s.stats.processed || "");
     Promise.all([
-        getBin(art + "points.bin" + bust),
+        getBin(art + "points.bin" + bust + "&max=" + VIEW_MAX_POINTS),
         s.stats.surface ? getBin(art + "surface.bin" + bust) : Promise.resolve(null),
     ]).then(function (res) {
         if (selected !== s.session) { return; }
