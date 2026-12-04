@@ -2810,7 +2810,7 @@
       "name": "Values for Changing Axis locations",
       "params": [
          {
-            "name": "Change X location to",
+            "name": "Change X working location to",
             "desc": "Reset the Value of the Current X Location",
             "abrev": "locX",
             "typeext": 0,
@@ -2823,7 +2823,7 @@
             "type": "distm"
          },
          {
-            "name": "Change Y location to",
+            "name": "Change Y working location to",
             "desc": "Reset the Value of the Current Y Location",
             "abrev": "locY",
             "typeext": 0,
@@ -2836,7 +2836,7 @@
             "type": "distm"
          },
          {
-            "name": "Change Z location to",
+            "name": "Change Z working location to",
             "desc": "Reset the Value of the Current Z Location",
             "abrev": "locZ",
             "typeext": 0,
@@ -2849,7 +2849,7 @@
             "type": "distm"
          },
          {
-            "name": "Change A location to",
+            "name": "Change A working location to",
             "desc": "Reset the Value of the Current A Location",
             "abrev": "locA",
             "typeext": 0,
@@ -2862,7 +2862,7 @@
             "type": "distma"
          },
          {
-            "name": "Change B location to",
+            "name": "Change B working location to",
             "desc": "Reset the Value of the Current B Location",
             "abrev": "locB",
             "typeext": 0,
@@ -2875,7 +2875,7 @@
             "type": "distmb"
          },
          {
-            "name": "Change C location to",
+            "name": "Change C working location to",
             "desc": "Reset the Value of the Current C Location",
             "abrev": "locC",
             "typeext": 0,
@@ -2969,7 +2969,7 @@
    },
    "VC": {
       "cmd": "VC",
-      "name": "Cutter values",
+      "name": "Values for Cutter-related Parameters",
       "params": [
          {
             "name": "Cutter Diameter",
@@ -2983,7 +2983,7 @@
                null,
                null
             ],
-            "type": "obs"
+            "type": "distm"
          },
          {
             "name": "Kick Correction X",
@@ -3011,7 +3011,7 @@
                null,
                null
             ],
-            "type": "distm"
+            "type": "obs"
          },
          {
             "name": "Safe-Z Pull-Up",
@@ -3019,13 +3019,13 @@
             "abrev": "sfZ",
             "typeext": 0,
             "disptype": "1",
-            "default": "",
+            "default": ".5",
             "sysvar": 28,
             "range": [
                null,
                null
             ],
-            "type": "opt"
+            "type": "distm"
          },
          {
             "name": "Plunge Direction",
@@ -3056,7 +3056,7 @@
                "0",
                "100"
             ],
-            "type": "distma"
+            "type": "sng"
          },
          {
             "name": "Safe-A Pull-Up",
@@ -3070,11 +3070,11 @@
                null,
                null
             ],
-            "type": "ck"
+            "type": "distma"
          },
          {
             "name": "Triggered OutPut Switch",
-            "desc": "Enable Contignet Output Switch that is triggered by vertical move; e.g. for automatic Air Drill activation",
+            "desc": "Enable Contingent Output Switch that is triggered by vertical move; e.g. for automatic Air Drill activation",
             "abrev": "ctACT",
             "typeext": 0,
             "disptype": "1",
@@ -3082,7 +3082,7 @@
             "default_desc": "Off",
             "opts": [],
             "sysvar": "0",
-            "type": "distm"
+            "type": "sng"
          },
          {
             "name": "Trigger ON Threshold",
@@ -3110,7 +3110,7 @@
                null,
                null
             ],
-            "type": "str"
+            "type": "distm"
          },
          {
             "name": "Vertical Axis Monitored",
@@ -3138,7 +3138,7 @@
                "1",
                "12"
             ],
-            "type": "distm"
+            "type": "sng"
          }
       ]
    },
