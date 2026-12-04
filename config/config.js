@@ -259,6 +259,14 @@ Config.prototype.load = function (filename, callback) {
             }
             try {
                 data = JSON.parse(data);
+                // A file can be valid JSON and still not be a usable config
+                // (see G2Config.validateLoadedData). Treat it as a failed
+                // load, so the caller moves on to the next recovery tier.
+                var invalid = typeof this.validateLoadedData === "function" ? this.validateLoadedData(data) : null;
+                if (invalid) {
+                    log.error("Not loading " + filePath + ": " + invalid);
+                    return next(new Error(invalid));
+                }
                 if (Object.prototype.hasOwnProperty.call(data, "tempVariables")) {
                     data["tempVariables"] = {};
                 }

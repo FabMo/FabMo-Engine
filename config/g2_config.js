@@ -157,6 +157,25 @@ G2Config.prototype.changeUnits = function (newUnits, callback) {
     );
 };
 
+// A g2.json with no settings in it is damaged, not empty by choice. It is what
+// was left behind when a controller in alarm rejected every value at startup
+// (each key saved as undefined, so the file became "{}") - and because that is
+// valid JSON it loaded "successfully", the machine came up on the default
+// profile's motor settings, and the backup mirror was overwritten with the
+// same empty file. Refuse it, so the recovery chain (backup mirror, default
+// snapshot, profile) supplies the settings and the event is recorded.
+//   data - the parsed contents of a config file
+// Returns a reason if the data is unusable, or null.
+G2Config.prototype.validateLoadedData = function (data) {
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+        return "G2 configuration is not an object";
+    }
+    var hasValue = Object.keys(data).some(function (key) {
+        return data[key] !== null && data[key] !== undefined;
+    });
+    return hasValue ? null : "G2 configuration contains no settings";
+};
+
 // Retrieve all of the configuration parameters from G2.
 // Keys to retrieve are taken from the cache
 //   callback - Called with an object containing all values retrieved

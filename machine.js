@@ -864,6 +864,18 @@ Machine.prototype._restoreAfterReconnect = function (callback) {
     var positionRestored = true;
     async.series(
         [
+            // Step 0: an alarmed controller rejects every setting and g-code
+            // line (status 204), so the steps below would all be refused and
+            // never re-sent. Clear an alarm before sending anything. (The
+            // check after the restore, further down, stays as a backstop.)
+            function (cb) {
+                if (typeof self.driver.clearAlarmIfAlarmed !== "function") {
+                    return cb(null);
+                }
+                self.driver.clearAlarmIfAlarmed(function () {
+                    cb(null);
+                });
+            },
             // Step 1: (Re-)initialize driver config and configure status reports.
             // This handles both the case where config.driver was a dummy (initial
             // connect failed) and where it was previously initialized (mid-session

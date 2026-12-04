@@ -1268,6 +1268,79 @@ G2.prototype.clearAlarm = function () {
     this.command({ clear: null });
 };
 
+// Ask the controller for its state and, if it is in alarm, clear the alarm and
+// wait for it to report something else. For use before configuration is sent:
+// an alarmed G2 answers every setting and every g-code line with status 204
+// (command rejected by alarm), so nothing sent to it takes effect.
+//   callback(null, cleared) - cleared is true if an alarm was found and cleared.
+// Always calls back, after ALARM_CHECK_TIMEOUT_MS at the latest.
+var ALARM_CHECK_TIMEOUT_MS = 3000;
+var ALARM_RECHECK_MS = 100;
+G2.prototype.clearAlarmIfAlarmed = function (callback) {
+    // The state is read with an explicit {"stat":null} query. The "status"
+    // event is no use here: right after connecting it fires with whatever
+    // this.status holds before the controller's own report has arrived.
+    var done = false;
+    var sentClear = false;
+    var sentKill = false;
+    var timer = null;
+    var finish = function (cleared) {
+        if (done) {
+            return;
+        }
+        done = true;
+        clearTimeout(timer);
+        callback(null, cleared);
+    };
+    var check = function () {
+        this.get(
+            "stat",
+            function (err, stat) {
+                if (done) {
+                    return;
+                }
+                if (err) {
+                    log.warn("Could not read the G2 state while checking for an alarm: " + err.message);
+                    return finish(false);
+                }
+                if (stat === STAT_ALARM) {
+                    if (!sentClear) {
+                        sentClear = true;
+                        log.warn("G2 is in alarm - clearing it so that it will accept its configuration");
+                        this.clearAlarm();
+                    }
+                    return setTimeout(check, ALARM_RECHECK_MS);
+                }
+                if (!sentClear || stat === STAT_END) {
+                    return finish(sentClear);
+                }
+                // Out of alarm, but stopped (stat 3) rather than at program
+                // end. connect() sends job kills to leave the controller at
+                // program end (stat 4); it ignored those while alarmed, and
+                // the position restore that follows waits for a stat 4 it
+                // would never get. Send the kill again now that it will act.
+                if (!sentKill) {
+                    sentKill = true;
+                    this._write("\x04\n", function () {});
+                }
+                setTimeout(check, ALARM_RECHECK_MS);
+            }.bind(this)
+        );
+    }.bind(this);
+    timer = setTimeout(function () {
+        if (sentKill) {
+            log.warn("G2 alarm cleared, but it did not return to program end");
+            return finish(true);
+        } else if (sentClear) {
+            log.error("G2 did not leave the alarm state after a clear; its configuration will be rejected");
+        } else {
+            log.warn("No answer from G2 while checking for an alarm");
+        }
+        finish(false);
+    }, ALARM_CHECK_TIMEOUT_MS);
+    check();
+};
+
 // Units are sort of weird, and our fork of the g2 firmware hijacks the "gun" command
 // to set the system units.  (Conventionally, you have to use a G-code to do this)
 // stat is defined but never used
@@ -2385,6 +2458,7 @@ exports.positionRestoreScale = positionRestoreScale;
 exports.POSITION_RESTORE_DEADLINE_MS = POSITION_RESTORE_DEADLINE_MS;
 
 // Convenient names for states
+exports.ALARM_CHECK_TIMEOUT_MS = ALARM_CHECK_TIMEOUT_MS;
 exports.STAT_INIT = STAT_INIT;
 exports.STAT_READY = STAT_READY;
 exports.STAT_ALARM = STAT_ALARM;
