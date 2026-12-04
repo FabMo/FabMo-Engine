@@ -81,6 +81,11 @@ DEFAULTS = {
     # about texture_speed_ips 0.05 and texture_texel_mm 0.07 (4 x the sweep
     # time, ~4 x the photo files).
     "texture_resolution": "1080p",
+    # scans from several directions: trim the result to the rectangle every
+    # direction swept (the laser line, ~8 in wide, hangs over it along the
+    # line: a plus-shaped outline). Off: whatever any direction measured is
+    # kept - including parts of the workpiece outside the scanned area.
+    "cross_trim": False,
     "texture_mesh_cell_mm": 0.5,    # grid of the textured mesh (OBJ)
     # Best detail: smooth the surface harder (sweep.smooth_surface_strong).
     # Flat areas come out flat; real relief under ~0.5 mm is lost with the noise.

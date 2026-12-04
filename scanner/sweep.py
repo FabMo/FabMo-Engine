@@ -1502,8 +1502,55 @@ def _cross_points(capdir, man, signal=None, log=print, progress=None):
         tex_parts.append((k, ps, heading, stash))
     if not out:
         raise RuntimeError("no frames in %s" % capdir)
+    _cross_crop(out, tex_parts, log)
     _cross_texture(capdir, out, tex_parts, log)
     return np.vstack(out), report, n_shots, signal_, colour
+
+
+# Off unless the setting cross_trim is on: the overhang can hold real part.
+# The first four-direction scan's part (14.5 in) was longer than its sweep
+# (10.5 in); the trim cut its ends off, which the X passes had measured.
+CROSS_CROP = [None]          # None = as the setting says; True / False to force
+
+
+def _cross_crop(out, tex_parts, log=print):
+    """Trim the passes of a scan from several directions to the rectangle
+    they all sweep. The laser line is much wider than the row spacing
+    (~8 in on the table), so every pass hangs over the scanned area along
+    its line: the Y passes in X, the X passes in Y - a plus-shaped outline
+    whose arms were seen from two directions only, by the ends of the line
+    (first four-direction scan, 2026-12-03). A sweep ends sharply, so the
+    rectangle is read from the data: in X where the X passes' points end,
+    in Y where the Y passes' do. `out` (points per pass) and the passes'
+    shot indices in tex_parts are changed in place."""
+    on = CROSS_CROP[0]
+    if on is None:
+        import scan_settings
+        on = bool(scan_settings.load().get("cross_trim"))
+    if not on:
+        return
+    lim = {}
+    for Q, (k, ps, heading, stash) in zip(out, tex_parts):
+        a = 0 if ps["axis"] == "x" else 1
+        lo, hi = np.percentile(Q[::7, a], [0.2, 99.8])
+        cur = lim.get(a)
+        lim[a] = (lo, hi) if cur is None else (max(cur[0], lo), min(cur[1], hi))
+    if len(lim) < 2:                    # all passes swept the same way: nothing hangs over
+        return
+    dropped = total = 0
+    for i, Q in enumerate(out):
+        keep = (Q[:, 0] >= lim[0][0]) & (Q[:, 0] <= lim[0][1]) & \
+               (Q[:, 1] >= lim[1][0]) & (Q[:, 1] <= lim[1][1])
+        total += len(Q)
+        dropped += int(len(Q) - keep.sum())
+        if not keep.all():
+            out[i] = Q[keep]
+            k, ps, heading, stash = tex_parts[i]
+            if stash is not None:
+                tex_parts[i] = (k, ps, heading, (stash[0], np.asarray(stash[1])[keep]))
+    log("directions trimmed to the area they all swept: %.0f x %.0f mm (%.1f%% of the points "
+        "were outside it)" % (lim[0][1] - lim[0][0], lim[1][1] - lim[1][0],
+                              100.0 * dropped / max(total, 1)))
 
 
 CROSS_ROW_BASE = 100         # a pass's rows are numbered pass index x this + row

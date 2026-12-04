@@ -328,8 +328,22 @@ def paint(capdir, name, tex, shots, P, sid, Z, lo, cell, texel, mosaic=None, mos
     s = np.einsum("nkj,nj->nk", V - V[:, :1], es)
     t = np.einsum("nkj,nj->nk", V - V[:, :1], et)
     smin, tmin = s.min(1), t.min(1)
-    pw = np.ceil((s.max(1) - smin) / texel).astype(np.int64) + 2 * PAD
-    ph = np.ceil((t.max(1) - tmin) / texel).astype(np.int64) + 2 * PAD
+    # the walls' own texel: the overhead texture's, made coarser until the
+    # atlas fits. (A surface on a 0.25 mm grid has ~20 x the steep faces of
+    # a 1 mm one, each with its padding: 636,543 faces wanted 4096 x 8708 px
+    # on 2026-12-03 and got no photo at all. Little is lost: the camera
+    # looks down the walls at ~30 deg, so a photo pixel covers about twice
+    # its width up a vertical face anyway.)
+    wtexel = float(texel)
+    while True:
+        pw = np.ceil((s.max(1) - smin) / wtexel).astype(np.int64) + 2 * PAD
+        ph = np.ceil((t.max(1) - tmin) / wtexel).astype(np.int64) + 2 * PAD
+        if float((pw * ph).sum()) * 1.2 <= MAX_ATLAS * MAX_ATLAS or wtexel >= 6 * texel:
+            break
+        wtexel *= 1.25
+    if wtexel != texel:
+        log("walls: %d steep faces - wall texels %.2f mm (overhead texture %.2f) so the "
+            "atlas fits" % (len(tri), wtexel, texel))
     cen = V.mean(1)
 
     # ---- which photo shows each face best
@@ -347,7 +361,11 @@ def paint(capdir, name, tex, shots, P, sid, Z, lo, cell, texel, mosaic=None, mos
             pose["xyz".index(tr.get("axis") or ax)] = pos[j]
             cands.append((r, pose * IN_TO_MM, os.path.join(capdir, texture.TEX_DIR, tr["dir"],
                                                            fr[j][1])))
-    score = np.full((len(tri), len(cands)), -np.inf, np.float32)
+    # the ROUNDS best-facing photos of each face (a full faces x photos table
+    # was 3 GB on a four-direction scan at fine detail: 2026-12-03, daemon
+    # killed; only the ROUNDS best are ever tried anyway)
+    top_s = np.full((len(tri), ROUNDS), -np.inf, np.float32)
+    top_j = np.full((len(tri), ROUNDS), -1, np.int32)
     Cc = np.zeros((len(cands), 3))
     corners = cen[:, None, :] + 0.9 * (V - cen[:, None, :])
     for j, (r, pose, _f) in enumerate(cands):
@@ -362,23 +380,33 @@ def paint(capdir, name, tex, shots, P, sid, Z, lo, cell, texel, mosaic=None, mos
         pr, pc, dep = project(corners[near].reshape(-1, 3), views[r], pose, cal)
         inside = ((pr > MARGIN_PX) & (pr < camera.HEIGHT - 1 - MARGIN_PX) & (pc > MARGIN_PX) &
                   (pc < camera.WIDTH - 1 - MARGIN_PX) & (dep > 0)).reshape(-1, 3).all(1)
-        score[near[inside], j] = face[near[inside]]
+        idx = near[inside]
+        if len(idx):
+            sc = face[idx].astype(np.float32)
+            slot = top_s[idx].argmin(1)                  # its weakest so far
+            better = sc > top_s[idx, slot]
+            top_s[idx[better], slot[better]] = sc[better]
+            top_j[idx[better], slot[better]] = j
     chosen = np.full(len(tri), -1)
     todo = np.arange(len(tri))
     step = max(cell, 0.5)
     for _ in range(ROUNDS):
-        best = score[todo].argmax(1)
-        ok = np.isfinite(score[todo, best])
-        todo, best = todo[ok], best[ok]
+        slot = top_s[todo].argmax(1)
+        ok = np.isfinite(top_s[todo, slot])
+        todo, slot = todo[ok], slot[ok]
         if not len(todo):
             break
-        Q = corners[todo].reshape(-1, 3) + np.repeat(n[todo], 3, axis=0) * 0.05
-        blk = _blocked(Q, np.repeat(Cc[best], 3, axis=0), Z, lo, cell, step)
-        blk = blk.reshape(-1, 3).any(1)
+        best = top_j[todo, slot]
+        if cell <= 0.3:                  # faces this small: one sight line, from the middle
+            blk = _blocked(cen[todo] + n[todo] * 0.05, Cc[best], Z, lo, cell, step)
+        else:
+            Q = corners[todo].reshape(-1, 3) + np.repeat(n[todo], 3, axis=0) * 0.05
+            blk = _blocked(Q, np.repeat(Cc[best], 3, axis=0), Z, lo, cell, step)
+            blk = blk.reshape(-1, 3).any(1)
         chosen[todo[~blk]] = best[~blk]
-        score[todo[blk], best[blk]] = -np.inf
+        top_s[todo[blk], slot[blk]] = -np.inf
         todo = todo[blk]
-    del score
+    del top_s, top_j
     seen = chosen >= 0
     log("walls: %d steep faces, %d (%.0f%%) seen in a photo; %.0f s"
         % (len(tri), seen.sum(), 100.0 * seen.mean(), time.time() - t0))
@@ -454,8 +482,8 @@ def paint(capdir, name, tex, shots, P, sid, Z, lo, cell, texel, mosaic=None, mos
             a = b
             ti = ids[own]
             ix, iy = loc % pw[ti], loc // pw[ti]
-            ss = smin[ti] + (ix + 0.5 - PAD) * texel
-            tt = tmin[ti] + (iy + 0.5 - PAD) * texel
+            ss = smin[ti] + (ix + 0.5 - PAD) * wtexel
+            tt = tmin[ti] + (iy + 0.5 - PAD) * wtexel
             Q = V[ti, 0] + es[ti] * ss[:, None] + et[ti] * tt[:, None]
             pr, pc, _d = project(Q, views[r], pose, cal)
             inside = (pr >= 0) & (pr <= camera.HEIGHT - 1) & (pc >= 0) & (pc <= camera.WIDTH - 1)
@@ -472,10 +500,10 @@ def paint(capdir, name, tex, shots, P, sid, Z, lo, cell, texel, mosaic=None, mos
 
     # ---- where each corner is in the atlas (v up)
     uv = np.empty((len(tri), 3, 2), np.float32)
-    uv[:, :, 0] = (x0[:, None] + PAD + (s - smin[:, None]) / texel) / width
-    uv[:, :, 1] = 1.0 - (y0[:, None] + PAD + (t - tmin[:, None]) / texel) / height
+    uv[:, :, 0] = (x0[:, None] + PAD + (s - smin[:, None]) / wtexel) / width
+    uv[:, :, 1] = 1.0 - (y0[:, None] + PAD + (t - tmin[:, None]) / wtexel) / height
     info = {"faces": int(len(tri)), "seen_pct": round(100.0 * float(seen.mean()), 1),
-            "width": width, "height": int(height), "texel_mm": texel,
+            "width": width, "height": int(height), "texel_mm": round(wtexel, 4),
             "photos_used": int(len(bounds) - 1), "brightness_matched": gain is not None,
             "fit_rms_mm": round(max(v_[2] for v_ in views.values()), 3)}
     log("walls: %d faces painted from %d photos -> %s.jpg %d x %d px; %.0f s"

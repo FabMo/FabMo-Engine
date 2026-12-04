@@ -142,7 +142,7 @@ def open_raw(dev=None, fps=None):
 def run_continuous(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
                    latency_ms=0.0, progress=None, abort=None, log=print, reverse=False,
                    on_live=None, colour=None, two_pass=False, live_photo=None,
-                   live_shift=None):
+                   live_shift=None, live_head=None):
     """Laser-on constant-feed sweep of `axis` from origin+start to
     origin+end (inches). Returns the manifest. Laser off and the job
     stopped on error/abort; the head returns to the start only on success.
@@ -199,7 +199,7 @@ def run_continuous(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
         live = LiveCont(outdir, fr.frames, st.rows, ax, origin[ax] + start,
                         origin[ax] + start, origin[ax] + end, latency_ms,
                         est_lines=(end - start) / speed_ips * 6.5, colour=colour,
-                        photo=live_photo)
+                        photo=live_photo, head=live_head)
         if live_shift is not None:      # this sweep's place in a scan of several
             live.shift = np.asarray(live_shift, np.float32)
         live.start()
@@ -517,7 +517,8 @@ def reopen_camera(cap_box, wait_s=30.0, abort=None, log=print):
 
 
 def fill_missing(fabmo, cap_box, capdir, man, speed_ips=None, laser_out=None, latency_ms=None,
-                 max_tries=2, progress=None, abort=None, log=print, on_live=None):
+                 max_tries=2, progress=None, abort=None, log=print, on_live=None,
+                 live_head=None, live_base=None):
     """Sweep again the stretches a continuous scan has no frames for
     (man["missing"], see update_missing) and add those frames to the scan.
     Works on single sweeps and on rows; the manifest in capdir is rewritten.
@@ -569,7 +570,9 @@ def fill_missing(fabmo, cap_box, capdir, man, speed_ips=None, laser_out=None, la
                                 live_shift=_axis_mm(ax, a - lo) + _axis_mm(
                                     "y" if ax == "x" else "x",
                                     o["y" if ax == "x" else "x"]
-                                    - man["origin"]["y" if ax == "x" else "x"]))
+                                    - man["origin"]["y" if ax == "x" else "x"]) + (
+                                    0 if live_base is None else np.asarray(live_base, np.float32)),
+                                live_head=live_head)
             for s in sm["shots"]:
                 if m["row"] is not None:
                     s["row"] = m["row"]
@@ -674,7 +677,8 @@ def missing_text(man):
 def run_continuous_rows(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
                         rows, row_spacing, row_start=0.0, latency_ms=0.0, progress=None,
                         abort=None, log=print, on_live=None, colour=None, two_pass=False,
-                        max_rescans=2, live_photo=None):
+                        max_rescans=2, live_photo=None, live_agg=None, live_head=None,
+                        live_base=None):
     """Several continuous sweeps side by side: row r is made with the other
     axis at origin + row_start + r * row_spacing (inches). Each row is an
     ordinary run_continuous capture in <outdir>/row<r>; the returned (and
@@ -710,7 +714,9 @@ def run_continuous_rows(fabmo, cap, outdir, axis, start, end, speed_ips, laser_o
     merged, done = None, False
     row_live = None
     if on_live is not None:
-        agg = LiveRows(rows)
+        # live_agg: the preview of a scan this is one pass of (run_cross);
+        # live_head / live_base: the head's turn and this pass's place in it
+        agg = live_agg if live_agg is not None else LiveRows(rows)
 
         def row_live(lv):               # the app keeps ONE preview for the whole scan
             first = agg.cur is None
@@ -731,7 +737,9 @@ def run_continuous_rows(fabmo, cap, outdir, axis, start, end, speed_ips, laser_o
                                  abort, log, on_live=row_live, colour=colour, two_pass=two_pass,
                                  live_photo=None if live_photo is None
                                  else (lambda p, r=r: live_photo(r, p)),
-                                 live_shift=_axis_mm(other, d))
+                                 live_shift=_axis_mm(other, d) + (
+                                     0 if live_base is None else np.asarray(live_base, np.float32)),
+                                 live_head=live_head)
             if merged is None:
                 merged = {k: v for k, v in man.items()
                           if k not in ("status_log", "frames", "frames_off", "shots", "missing")}
@@ -756,7 +764,8 @@ def run_continuous_rows(fabmo, cap, outdir, axis, start, end, speed_ips, laser_o
             update_missing(merged)
             if merged["missing"] and cap_box[1] is not None:
                 fill_missing(fabmo, cap_box, outdir, merged, speed_ips, laser_out, latency_ms,
-                             max_rescans, None, abort, log, row_live)
+                             max_rescans, None, abort, log, row_live, live_head=live_head,
+                             live_base=live_base)
     finally:
         if merged is not None:
             merged["complete"] = bool(done)
@@ -891,9 +900,21 @@ def run_cross(fabmo, cap_box, outdir, start, end, speed_ips, laser_out, rows, ro
         with open(os.path.join(outdir, "manifest.json"), "w") as fh:
             json.dump(man, fh)
 
+    live_agg = LiveRows(sum(lays[h][3] for h in hs)) if on_live is not None else None
+
     def one_pass(h, k):
         name = CROSS_DIRS[h]
         axis, s0, s1, n, r0, sp = lays[h]
+        # where this pass's lines go in the ONE preview of the whole scan
+        # (its frame: the first pass's, from the start of its first sweep)
+        live_head = live_base = None
+        if h:
+            M, c = sweep.head_turn(h)
+            here = fabmo.pose()
+            live_head = M
+            live_base = (np.asarray(c, float)
+                         + _axis_mm("x", here["x"] - origin["x"]) + _axis_mm("y", here["y"] - origin["y"])
+                         + _axis_mm(axis, s0) - _axis_mm("y", start))
         pdir = os.path.join(outdir, name)
         share = 0.6 if texture_quality else 0.0          # of the pass's progress: photos
 
@@ -923,7 +944,8 @@ def run_cross(fabmo, cap_box, outdir, start, end, speed_ips, laser_out, rows, ro
         pm = run_continuous_rows(fabmo, cap_box, pdir, axis, s0, s1, speed_ips, laser_out, n,
                                  sp, r0, latency_ms, part(share, 1.0), abort, log,
                                  on_live=on_live, colour=colour, two_pass=two_pass,
-                                 live_photo=live_photo)
+                                 live_photo=live_photo, live_agg=live_agg, live_head=live_head,
+                                 live_base=live_base)
         man["passes"].append({"dir": name, "axis": axis, "heading": float(h),
                               "start": s0, "end": s1, "rows": n, "row_spacing": sp,
                               "row_start": r0, "frames": len(pm["shots"]),
@@ -1057,9 +1079,13 @@ class LiveCont(threading.Thread):
 
     def __init__(self, outdir, frames, status_rows, ax, ref_pos, lo, hi, latency_ms,
                  workers=2, period=0.15, min_gap_in=0.015, est_lines=None, colour="red",
-                 photo=None):
+                 photo=None, head=None):
         threading.Thread.__init__(self, daemon=True)
         self.colour = colour
+        # head turned by hand (scan from several directions): its turn, 3x3
+        # (sweep.head_turn). Without it every line of a turned pass was drawn
+        # as if the head still looked along Y - all in one plane (2026-12-03)
+        self.head = None if head is None else np.asarray(head, np.float64)
         self.photo = photo           # position_in -> photo frame path (photo pass made first)
         self.shift = np.zeros(3, np.float32)   # mm, added by LiveRows (row offset, re-sweep start)
         self.colors = []             # uint8 (N, 3) RGB per shot, when photo is given
@@ -1114,7 +1140,7 @@ class LiveCont(threading.Thread):
             self.pending += 1
             ph = self.photo(p) if self.photo is not None else None
             try:
-                self.pool.apply_async(_tri_live, (((0, os.path.join(self.outdir, f), None, dp,
+                self.pool.apply_async(_tri_live, (((0, os.path.join(self.outdir, f), self.head, dp,
                                                     None, self.colour, None,
                                                     self.photo is not None), ph),),
                                       callback=self._done, error_callback=self._err)
