@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D Scanner</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; padding: 12px;
+    font: 14px/1.4 "Helvetica Neue", Helvetica, Arial, sans-serif;
+    color: #333; background: #f4f4f2;
+    display: flex; flex-direction: column;
+  }
+  h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  .topbar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+  .pill { font-size: 12px; padding: 2px 10px; white-space: nowrap; }
+
+  .main { display: flex; gap: 12px; flex: 1; min-height: 0; }
+  .side { width: 250px; flex: none; display: flex; flex-direction: column; gap: 12px;
+          overflow-y: auto; }
+  .panel {
+    background: #fff; border: 1px solid #ddd; border-radius: 4px;
+    padding: 10px 12px;
+  }
+  .panel h2 {
+    font-size: 13px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: 0.04em; color: #777; margin: 0 0 8px;
+  }
+
+  /* viewer */
+  .viewpanel { flex: 1; min-width: 0; display: flex; flex-direction: column;
+               background: #1e2126; border-radius: 4px; overflow: hidden; position: relative; }
+  .vtoolbar { display: flex; gap: 6px; align-items: center; padding: 6px 8px;
+              background: #2a2e34; color: #cfd3d8; flex-wrap: wrap; font-size: 12px; }
+  .vtoolbar .title { font-weight: 600; margin-right: 8px; color: #fff; }
+  .seg { display: inline-flex; border: 1px solid #4a5059; border-radius: 3px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; background: transparent; color: #cfd3d8;
+                padding: 3px 9px; font-size: 12px; }
+  .seg button + button { border-left: 1px solid #4a5059; }
+  .seg button.on { background: #3c6ea5; color: #fff; }
+  .seg button:hover:not(.on) { background: #383d44; }
+  .vtoolbar label { display: flex; align-items: center; gap: 4px; }
+  .vtoolbar .spacer { flex: 1; }
+  #viewer { flex: 1; min-height: 300px; position: relative; }
+  #viewer canvas { display: block; }
+  .vempty { position: absolute; inset: 0; display: flex; align-items: center;
+            justify-content: center; color: #8a9099; font-size: 14px; pointer-events: none; }
+  .vinfo { position: absolute; left: 10px; bottom: 10px; color: #e6e8eb; font-size: 12px;
+           background: rgba(20,22,26,0.78); padding: 7px 10px; border-radius: 4px;
+           pointer-events: none; line-height: 1.5; max-width: 60%; }
+  .vinfo b { color: #fff; }
+  .legend { position: absolute; right: 10px; bottom: 10px; width: 190px; font-size: 11px;
+            color: #cfd3d8; background: rgba(20,22,26,0.78); padding: 6px 8px; border-radius: 4px;
+            pointer-events: none; }
+  .legend .bar { height: 8px; border-radius: 2px; margin: 3px 0; }
+  .legend .ends { display: flex; justify-content: space-between; }
+  .pickinfo { position: absolute; right: 10px; top: 10px; color: #e6e8eb; font-size: 12px;
+              background: rgba(20,22,26,0.78); padding: 6px 10px; border-radius: 4px;
+              display: none; line-height: 1.5; }
+  .pickinfo button { margin-top: 4px; font-size: 11px; padding: 2px 8px; }
+
+  /* controls */
+  .btnrow { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  button {
+    font-size: 13px; padding: 6px 14px; border-radius: 3px; cursor: pointer;
+    border: 1px solid #bbb; background: #fafafa; color: #333;
+  }
+  button:hover:not(:disabled) { background: #f0f0f0; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.primary { background: #3c6ea5; border-color: #345f8e; color: #fff; }
+  button.primary:hover:not(:disabled) { background: #345f8e; }
+  button.danger { background: #b2433a; border-color: #9c372f; color: #fff; }
+  button.small { font-size: 12px; padding: 2px 8px; }
+  .params { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 6px; }
+  .param { display: flex; align-items: center; gap: 5px; }
+  .param label { font-size: 12px; color: #666; white-space: nowrap; }
+  .param input[type=number], .param input[type=text], .param select {
+    width: 64px; font-size: 13px; padding: 3px 5px;
+    border: 1px solid #ccc; border-radius: 3px; background: #fff;
+  }
+  /* side bar: one input per row, label left and control right, so the bar can be narrow */
+  .side .params { flex-direction: column; flex-wrap: nowrap; gap: 5px; }
+  .side .param { justify-content: space-between; }
+  .side .param label { white-space: normal; }
+  .side .param input[type=number], .side .param select { width: 96px; flex: none; box-sizing: border-box; }
+  .side .param input[type=text] { width: 140px; flex: none; box-sizing: border-box; }
+  .param input.wide { width: 100px; }
+  .param input.name { width: 150px; }
+  .hint { font-size: 12px; color: #888; margin-top: 6px; }
+  .statusline { font-size: 13px; margin-top: 8px; min-height: 18px; }
+  .statusline.err { color: #a33025; }
+  .progress { height: 8px; background: #e7e7e4; border-radius: 4px; margin-top: 6px; overflow: hidden; display: none; }
+  .progress .bar { height: 100%; width: 0; background: #3c6ea5; transition: width 0.3s; }
+  .confirmbar {
+    display: none; margin: 0 0 10px; padding: 8px 12px; border-radius: 4px;
+    background: #fdeec9; border: 1px solid #e8cf87; align-items: center; gap: 12px;
+  }
+
+  /* inline confirm (the dashboard's sandboxed iframe blocks confirm()/alert()) */
+
+  /* sessions */
+  .slist { margin-top: 2px; }
+  .scanfilter { width: 100%; box-sizing: border-box; margin: 2px 0 6px; }
+  .srow { padding: 6px 6px; border-bottom: 1px solid #eee; cursor: pointer; border-radius: 3px; }
+  .srow:hover { background: #f4f6f9; }
+  .srow.sel { background: #e3ecf6; }
+  .srow .nm { font-weight: 600; font-size: 13px; }
+  .srow .meta { font-size: 12px; color: #777; white-space: pre-line; }
+  .srow .shead { display: flex; align-items: center; gap: 8px; }
+  .srow .stext { flex: 1; min-width: 0; }
+  .srow .nm { overflow-wrap: anywhere; line-height: 1.25; }
+  .srow .chev { color: #999; font-size: 12px; flex: none; }
+  .srow .thumb { width: 54px; height: 40px; flex: none; object-fit: contain; background: #1e1f24; border-radius: 3px; }
+  .srow .sbody { display: none; margin-top: 6px; cursor: default; }
+  .srow.open .sbody { display: block; }
+  .srow .detail:empty { display: none; }
+  .srow .sgroup { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-top: 6px; }
+  .srow .glabel { flex-basis: 100%; font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: .04em; }
+  .srow a { font-size: 12px; color: #3c6ea5; }
+
+  h3 { font-size: 12px; color: #777; margin: 12px 0 4px; text-transform: uppercase; letter-spacing: 0.04em; }
+
+  @media (max-width: 760px) {
+    .main { flex-direction: column; }
+    .side { width: auto; overflow: visible; }
+    #viewer { min-height: 360px; }
+  }
+  details.advanced { margin: 6px 0 2px; }
+  details.advanced > summary { cursor: pointer; font-size: 12px; color: #666; user-select: none; }
+  details.advanced[open] > summary { margin-bottom: 6px; }
+
+  /* ══ SB4 Console look ══
+     Tokens copied from the Console app's "SB4 Console" theme (.theme-sb4 in
+     dashboard/apps/sb4.fma/css/theme-bridge.css) and applied the way that
+     file applies them: grey page, lighter grey cards with the blue-grey
+     border, yellow input fields, green action buttons, teal accent. Keep
+     the token values in step with that block. The 3D preview stays dark:
+     the height colours and photo textures are tuned for it. */
+  :root {
+    --t-font-main: 'Helvetica Neue', Helvetica, Roboto, Arial, sans-serif;
+    --t-font-mono: 'Consolas', 'Courier New', monospace;
+    --t-bg-primary: rgb(206, 207, 209);
+    --t-bg-secondary: rgb(151, 150, 150);
+    --t-bg-tertiary: rgb(224, 225, 227);
+    --t-text: #333;
+    --t-text-dim: #4d4d4d;
+    --t-border: rgb(136, 171, 190);
+    --t-accent: #327c7e;
+    --t-accent-text: #fff;
+    --t-input-bg: rgb(255, 250, 203);
+    --t-input-border: rgb(136, 171, 190);
+    --t-hover-bg: rgba(136, 171, 190, 0.18);
+    --t-radius: 8px;
+    --t-fs-section: 12px;
+    --t-fs-label: 13px;
+    --t-fs-input: 13px;
+    --t-fs-btn: 13px;
+    --t-shadow-halo: 0 0 0 2px rgba(50, 124, 126, 0.25);
+    --t-shadow-btn: 0 1px 2px rgba(0, 0, 0, 0.2);
+    --t-shadow-btn-hover: 0 1px 3px rgba(0, 0, 0, 0.3);
+    --t-btn-setting-bg: rgb(206, 207, 209);
+    --t-btn-setting-text: #4d4d4d;
+    --t-btn-setting-border: rgb(136, 171, 190);
+    --t-btn-action-bg: #008000;
+    --t-btn-action-text: #fff;
+    --t-btn-action-border: #006400;
+  }
+  body { font-family: var(--t-font-main); font-size: var(--t-fs-label); color: var(--t-text);
+         background: var(--t-bg-secondary); }
+  .pill { background: var(--t-bg-tertiary); color: var(--t-text); border-radius: var(--t-radius); font-weight: 600; }
+  .pill.err { background: #fadbd8; color: #922b21; }
+  .panel { background: var(--t-bg-primary); border: 1px solid var(--t-border); border-radius: var(--t-radius); }
+  .panel h2, h3 { font-size: var(--t-fs-section); font-weight: 700; letter-spacing: 0.05em; color: var(--t-text-dim); }
+  .viewpanel { border: 1px solid var(--t-border); border-radius: var(--t-radius); }
+  .seg button.on { background: var(--t-accent); color: var(--t-accent-text); }
+
+  button { background: var(--t-btn-setting-bg); color: var(--t-btn-setting-text);
+           border: 1px solid var(--t-btn-setting-border); border-radius: var(--t-radius);
+           font-size: var(--t-fs-btn); font-weight: 600; box-shadow: var(--t-shadow-btn); transition: all 0.15s; }
+  button:hover:not(:disabled) { background: var(--t-btn-setting-bg); color: var(--t-text);
+           border-color: var(--t-accent); box-shadow: var(--t-shadow-btn-hover); }
+  button:active:not(:disabled) { transform: translate(1px, 1px); }
+  button.primary { background: var(--t-btn-action-bg); color: var(--t-btn-action-text); border-color: var(--t-btn-action-border); }
+  button.primary:hover:not(:disabled) { background: var(--t-btn-action-bg); color: var(--t-btn-action-text);
+           border-color: var(--t-btn-action-border); filter: brightness(1.1); }
+  button.danger, button.danger:hover:not(:disabled) { background: #b2433a; border-color: #9c372f; color: #fff; }
+  .seg button, .seg button:hover:not(:disabled) { box-shadow: none; border-radius: 0; font-weight: 400; transform: none; color: #cfd3d8; }
+  .seg button:hover:not(.on):not(:disabled) { background: #383d44; border-color: #4a5059; }
+  .seg button.on, .seg button.on:hover:not(:disabled) { background: var(--t-accent); color: var(--t-accent-text); }
+
+  input[type=text], input[type=number], select,
+  .param input[type=number], .param input[type=text], .param select {
+    background: var(--t-input-bg); border: 1px solid var(--t-input-border); border-radius: var(--t-radius);
+    color: var(--t-text); font-size: var(--t-fs-input); font-family: inherit; }
+  .scanfilter { padding: 3px 8px; }
+  input[type=text]:focus, input[type=number]:focus, select:focus {
+    border-color: var(--t-accent); box-shadow: var(--t-shadow-halo); outline: none; }
+  input[type=checkbox] { accent-color: var(--t-accent); }
+  .param label, .hint, details.advanced > summary { color: var(--t-text-dim); }
+  .progress { background: var(--t-bg-tertiary); }
+  .progress .bar { background: var(--t-accent); }
+
+  .srow { background: var(--t-bg-tertiary); border: 1px solid var(--t-border); border-radius: var(--t-radius);
+          margin-top: 5px; padding: 6px; }
+  .srow:hover { background: #eeeff1; }
+  .srow.sel { background: #fff; border-color: var(--t-accent); border-left-width: 5px; }
+  .srow .meta, .srow .glabel, .srow .chev { color: var(--t-text-dim); }
+  .srow .thumb { border-radius: 4px; }
+  .srow a { color: var(--t-accent); font-weight: 600; }
+  .side { scrollbar-width: thin; scrollbar-color: rgb(136, 171, 190) transparent; padding-right: 4px; }
+
+  /* panel header with an "i" button; its text opens as a popover (hover, or click to keep it open) */
+  .panel { position: relative; }
+  .phead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .phead h2 { margin: 0; }
+  button.infobtn { width: 20px; height: 20px; padding: 0; border-radius: 50%; font: italic 700 13px/1 Georgia, serif;
+                   color: var(--t-accent); background: var(--t-bg-tertiary); flex: none; }
+  button.infobtn.on { background: var(--t-accent); color: var(--t-accent-text); border-color: var(--t-accent); }
+  .infopop { display: none; position: absolute; left: 8px; right: 8px; top: 36px; z-index: 20;
+             background: #fff; color: var(--t-text); border: 1px solid var(--t-accent); border-radius: var(--t-radius);
+             padding: 8px 10px; font-size: 12px; line-height: 1.45; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.3); }
+  .infopop.show { display: block; }
+  .statusline.err { color: #922b21; font-size: 12px; }
+
+  /* calibration */
+  .topbar .spacer { flex: 1; }
+  .calnote { margin-top: 8px; padding: 6px 8px; font-size: 12px; line-height: 1.4; color: #935116;
+             background: #fdebd0; border: 1px solid #e8cf87; border-radius: var(--t-radius); }
+  .overlay { display: none; position: fixed; inset: 0; z-index: 100; background: rgba(0, 0, 0, 0.45);
+             align-items: center; justify-content: center; padding: 16px; }
+  .overlay.show { display: flex; }
+  .dialog { width: 640px; max-width: 100%; max-height: 100%; overflow-y: auto; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4); }
+  .calsummary { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+  .caltop { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+  .calview { position: relative; width: 320px; max-width: 100%; aspect-ratio: 16 / 9; flex: none; background: #1e1f24;
+             border-radius: var(--t-radius); overflow: hidden; }
+  .calview img { display: block; width: 100%; height: 100%; object-fit: contain; }
+  .calview-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+                 padding: 10px; text-align: center; color: #cfd3d8; font-size: 12px; }
+  .calside { flex: 1; min-width: 200px; }
+  .calside .params { flex-direction: column; margin: 8px 0; }
+  .calside .param { justify-content: space-between; }
+  .calside .param input { width: 80px; }
+  .meta { font-size: 12px; color: var(--t-text-dim); line-height: 1.45; }
+  .calstep { padding: 8px 10px; margin-top: 8px; background: var(--t-bg-tertiary); border: 1px solid var(--t-border);
+             border-radius: var(--t-radius); }
+  .calstep.active { border-color: var(--t-accent); background: #fff; }
+  .calhead { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .calmotion { margin-left: auto; font-size: 11px; color: var(--t-text-dim); text-transform: uppercase; letter-spacing: 0.04em; }
+  .calresult { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+  .calresult:empty { display: none; }
+  .calstep .btnrow { margin-top: 8px; }
+  .calstep .statusline:empty { display: none; }
+  .calstep .statusline { font-size: 12px; min-height: 0; margin-top: 6px; color: var(--t-text); }
+  .calmark { flex: none; width: 74px; text-align: center; font-size: 11px; font-weight: 700; padding: 2px 0;
+             border-radius: var(--t-radius); background: #fadbd8; color: #922b21; }
+  .calmark::after { content: "NOT DONE"; }
+  .calstep.done .calmark { background: #d4efdf; color: #1e6b3a; }
+  .calstep.done .calmark::after { content: "DONE"; }
+  .calstep.check .calmark { background: #fdebd0; color: #935116; }
+  .calstep.check .calmark::after { content: "RUN AGAIN"; }
+
+  /* tools over the 3D preview */
+  .vtool { position: absolute; left: 10px; top: 10px; width: 250px; z-index: 5; color: #e6e8eb; font-size: 12px;
+           background: rgba(20, 22, 26, 0.88); border: 1px solid #4a5059; border-radius: var(--t-radius);
+           padding: 8px 10px; line-height: 1.45; }
+  .vtool-title { font-weight: 700; color: #fff; margin-bottom: 6px; }
+  .vtool-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+  .vtool-row label { width: 42px; }
+  .vtool input[type=number] { width: 72px; padding: 2px 6px; }
+  .vtool input[type=range] { width: 100%; margin-top: 8px; accent-color: #3fb5b8; }
+  .vtool-dim, .vtool-note { color: #a9afb7; }
+  .vtool-note { margin-top: 6px; }
+  .vtool-note:empty { display: none; }
+
+  /* start-scan confirmation */
+  .startdlg { width: 460px; }
+  .startstep { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; margin-top: 8px;
+               background: var(--t-bg-tertiary); border: 1px solid var(--t-border); border-radius: var(--t-radius); }
+  .startnum { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--t-accent);
+              color: var(--t-accent-text); font-weight: 700; font-size: 12px; display: flex;
+              align-items: center; justify-content: center; }
+  .startdlg .meta { margin-top: 2px; font-size: 13px; color: var(--t-text); }
+  .startdlg .btnrow { margin-top: 12px; }
+  .startdlg .btnrow button { padding: 8px 16px; }
+
+  /* title and Calibrate sit over the side bar; the 3D preview has the full height */
+  .sidecol { width: 250px; flex: none; display: flex; flex-direction: column; min-height: 0; }
+  .sidecol .side { width: auto; flex: 1; min-height: 0; }
+  .sidecol .topbar { margin-bottom: 8px; gap: 8px; flex-wrap: wrap; }
+  .sidecol .topbar button { padding: 3px 10px; font-size: 12px; }
+  .sidecol .topbar .pill { white-space: normal; }
+  @media (max-width: 760px) { .sidecol { width: auto; } }
+
+  /* preview toolbar: the groups never shrink or lose buttons; when the row is
+     too narrow the hint goes first, then whole groups wrap to a second row */
+  .vtoolbar .seg, .vtoolbar .title { flex: none; }
+  .vtoolbar .seg button { white-space: nowrap; }
+  .vtoolbar .title { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vhint { color: #8a9099; flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .vtoolbar .spacer { flex: 1 1 0; min-width: 0; }
+</style>
+</head>
+<body>
+
+  <div class="confirmbar" id="confirmbar">
+    <span id="confirm-msg"></span>
+    <button class="primary" id="btn-confirm">Done — continue</button>
+  </div>
+
+  <div class="main">
+    <div class="sidecol">
+      <div class="topbar">
+        <h1>3D Scanner</h1>
+        <button id="btn-calibrate" title="Calibrate the camera and laser, or check the calibration">Calibrate</button>
+        <span class="pill err" id="top-alert" style="display:none"></span>
+      </div>
+    <div class="side">
+      <div class="panel">
+        <div class="phead"><h2>Line sweep</h2><button class="infobtn" data-info="sw-estimate" aria-label="Where to place the head and what this scan will do">i</button></div>
+        <div class="infopop" id="sw-estimate"></div>
+        <div class="params">
+          <span class="param"><label>Name</label><input type="text" class="name" id="sw-name" placeholder="(auto)"></span>
+        </div>
+        <div class="params">
+          <span class="param" title="Where the object is, which is also how the scanner head is fitted. On the table: the head looks down and the scan moves along X or Y. Beside the machine: the head is fitted looking sideways, the scan moves up in Z and rows step sideways across the object."><label>Object is</label>
+            <select id="sw-mount" style="width:140px"><option value="table">On the table</option><option value="side">Beside the machine</option></select></span>
+          <span class="param side-only" style="display:none" title="Which way the camera faces in the side position: toward X− or toward Y−, depending on where the mount sits on the machine. Rows then step along the other axis."><label>Camera faces</label>
+            <select id="sw-view"><option value="x">X−</option><option value="y">Y−</option></select></span>
+        </div>
+        <div class="params table-only">
+          <span class="param" title="Also record the part's colours. Before the laser scan the same sweep is made with the laser off, as a photo pass; the live preview is then painted from it as the points come in, and the finished scan gets its texture (photo view, textured OBJ) without a separate step. Standard: 1080p photos, one sweep at 0.2 in/s per row. High detail: 4K photos at 0.06 in/s and a texture twice as fine - visibly sharper, but the photo pass takes about 3 times as long as Standard's and needs about 170 MB of disk per inch of sweep per row; meant for small parts. The choice is also used by Add texture / Redo texture in the scan list. With more than one direction, each direction gets its own photo pass."><label>Texture</label><select id="sw-texture">
+              <option value="">Off</option>
+              <option value="standard">Standard</option>
+              <option value="high">High detail (4K, slow)</option>
+            </select></span>
+        </div>
+        <div class="params table-only">
+          <span class="param" title="Scan the same area from more than one side, so faces the camera cannot see from one direction are measured (and photographed, with Texture on). The area is the one the rows cover: From / To along Y, Rows x Row spacing wide, first row at First row at. Two: rows along Y, then a prompt to turn the camera head a quarter turn (+90°, clockwise seen from above) and the same area is swept along X - as many sweeps as its length needs at the same spacing. Four: two more quarter turns (180°, then -90°), so every side is seen. The head looks at a different spot when turned, so the machine needs room for about 3 in of extra travel around the area; the scan refuses to start if it does not fit. With Texture set to High detail only the first direction is photographed in 4K; the others fill in what it cannot see."><label>Directions</label><select id="sw-cross"><option value="">One</option><option value="2">Two (Y, then X)</option><option value="4">Four (all sides)</option></select></span>
+          <span class="param"><label>Axis</label>
+            <select id="sw-axis"><option value="y">Y</option><option value="x">X</option></select></span>
+        </div>
+        <div class="params">
+          <span class="param" title="Length of the area along the sweep axis, from where the laser line is now."><label id="sw-dist-label">Length (in)</label><input type="number" step="0.5" min="0.5" id="sw-dist" value="8.0"></span>
+          <span class="param" title="Width of the area across the sweep axis. Areas wider than 3 in are scanned as several side-by-side rows, worked out for you."><label>Width (in)</label><input type="number" step="0.5" min="0.5" max="60" id="sw-width" value="3.0"></span>
+        </div>
+        <details class="advanced">
+          <summary>Advanced</summary>
+          <div class="params">
+          <span class="param" title="How much of the scan is kept. Standard: a laser line about every millimetre and a 1 mm surface. Fine: a line every 0.25 mm and a 0.25 mm surface, from the same camera frames: small holes and edges survive, at about four times the processing time and much larger files. Best: as Fine, and the camera frames between the lines are averaged in instead of skipped (less noise, more so at slow speeds) and the surface is smoothed with edges kept; about twice the processing time of Fine. Any continuous scan can be switched later from the scan list."><label>Detail</label>
+            <select id="sw-detail" style="width:110px">
+              <option value="standard">Standard</option>
+              <option value="fine" selected>Fine</option>
+              <option value="best">Best</option>
+            </select></span>
+          <span class="param"><label>Speed (in/s)</label><input type="number" step="0.05" min="0.05" max="2" id="sw-speed" value="0.2"></span>
+          <span class="param" title="Makes the sweep twice: first with the laser off, then with it on. Each laser-on frame is compared with the laser-off frame taken at the same place, as in stop-and-go. Better against room light and coloured surfaces; twice the motion time."><label>Laser-off pass</label><input type="checkbox" id="sw-twopass"></span>
+          <span class="param" title="For Best detail: smooths the surface harder. Flat areas come out flat and part outlines stay, but real relief lower than about 0.5 mm (solder pads, print) is smoothed away with the noise. Changes the surface and STL, not the measured points. Takes effect the next time a scan is processed; re-process a scan at Best from the scan list to apply or remove it."><label>Stronger smoothing</label><input type="checkbox" id="s-surface_smooth_strong"></span>
+          </div>
+        </details>
+        <div class="statusline err" id="sw-error" style="display:none"></div>
+        <div class="calnote" id="sw-sidenote" style="display:none">Scanning an object beside the machine is not
+          available yet: the settings can be prepared, but the scan cannot be started.</div>
+        <div class="calnote" id="sw-calnote" style="display:none">Scans cannot be completed until the
+          camera and laser have been calibrated for the first time.</div>
+        <div class="btnrow">
+          <button class="primary" id="btn-sweep">Start Sweep</button>
+          <button class="primary" id="btn-sweep-cal" style="display:none">Calibrate</button>
+          <button class="danger" id="btn-abort" style="display:none">Abort</button>
+        </div>
+        <div class="progress" id="progress"><div class="bar" id="progressbar"></div></div>
+        <div class="statusline" id="op-status"></div>
+      </div>
+
+      <div class="panel">
+        <h2>Scans</h2>
+        <input type="text" id="scan-filter" class="scanfilter" placeholder="Filter by name" autocomplete="off" spellcheck="false">
+        <div class="slist" id="sessions"><div class="hint">Loading…</div></div>
+      </div>
+
+      <div class="panel">
+        <div class="phead"><h2>Cut a copy</h2><button class="infobtn" data-info="cp-info" aria-label="About the cut file">i</button></div>
+        <div class="infopop" id="cp-info">Raster cut with a ball-nose bit (the Terrain Carver strategy). In the file, X0 Y0 is the lower-left corner of the blank and Z0 is the top of the blank. The copy is cut from above only, so undercuts and anything the scanner could not see are filled in.</div>
+        <div class="hint" id="cp-for">Load a processed scan from the list above.</div>
+        <div class="params">
+          <span class="param"><label>Ball-nose bit diameter (in)</label><input type="number" step="0.0625" min="0.03" max="2" id="cp-bit" value="0.25"></span>
+        </div>
+        <div class="params">
+          <span class="param" title="How far below the top of the part to cut. Anything lower (normally the table round the part) is cut flat at this depth. Keep it within the bit's cutting length."><label>Max depth (in)</label><input type="number" step="0.05" min="0.01" id="cp-depth" value="1.0"></span>
+        </div>
+        <div class="params">
+          <span class="param"><label>Feed rate (in/min)</label><input type="number" step="10" min="1" id="cp-feed" value="100"></span>
+          <span class="param"><label>Plunge rate (in/min)</label><input type="number" step="5" min="1" id="cp-plunge" value="50"></span>
+        </div>
+        <details class="advanced">
+          <summary>Advanced</summary>
+          <div class="params">
+          <span class="param"><label>Stepover (%)</label><input type="number" step="1" min="1" max="100" id="cp-stepover" value="10"></span>
+          <span class="param" title="The first raster line is a full-width slot, so it is cut in steps of this depth. 0 = one pass."><label>First-line step (in)</label><input type="number" step="0.025" min="0" id="cp-rough" value="0.125"></span>
+          <span class="param"><label>Safe Z (in)</label><input type="number" step="0.1" min="0.05" id="cp-safez" value="0.5"></span>
+          <span class="param"><label>Spindle (rpm)</label><input type="number" step="500" min="0" id="cp-rpm" value="18000"></span>
+          <span class="param" title="Table kept round the part"><label>Margin (in)</label><input type="number" step="0.05" min="0" id="cp-margin" value="0.25"></span>
+          <span class="param"><label>Scale</label><input type="number" step="0.05" min="0.1" max="10" id="cp-scale" value="1"></span>
+          </div>
+        </details>
+        <div class="btnrow" style="margin-top:8px">
+          <button id="cp-go" disabled>Generate cut file</button>
+          <a id="cp-dl" style="display:none" download>Download .sbp</a>
+          <button id="cp-queue" style="display:none" title="Adds the file to the FabMo job queue as a pending job. It does not start cutting: you run it from the Job Manager when the blank is in place and zeroed.">Add to job queue</button>
+        </div>
+        <div class="statusline" id="cp-result"></div>
+      </div>
+    </div>
+    </div>
+
+    <div class="viewpanel">
+      <div class="vtoolbar">
+        <span class="title" id="v-title">3D preview</span>
+        <span class="seg" id="v-mode">
+          <button data-mode="surface" class="on">Surface</button>
+          <button data-mode="points">Points</button>
+        </span>
+        <span class="seg" id="v-color" style="display:none" title="Colour the scan with its photo pass, or by height">
+          <button data-color="photo" class="on">Photo</button>
+          <button data-color="height">Height</button>
+        </span>
+        <span class="seg" id="v-views">
+          <button data-view="iso">Iso</button>
+          <button data-view="top">Top</button>
+          <button data-view="front">Front</button>
+          <button data-view="side">Side</button>
+        </span>
+        <span class="seg" id="v-path-wrap" style="display:none">
+          <button id="v-path" class="on" title="Show or hide the cut file's tool-tip path">Toolpath</button>
+        </span>
+        <span class="seg" id="v-tools" style="display:none">
+          <button id="v-orient" title="Turn and tilt the model, for a part that was scanned lying at an angle">Reorient…</button>
+          <button id="v-trim" title="Discard everything below a horizontal plane: trims away the table, or a support the part was standing on">Discard below…</button>
+        </span>
+        <label id="v-psize-wrap" style="display:none">size
+          <input type="range" id="v-psize" min="1" max="5" step="0.5" value="1.5" style="width:70px"></label>
+        <span class="spacer"></span>
+        <span class="vhint" title="Click two points on the model to measure between them">click two points to measure</span>
+      </div>
+      <div id="viewer">
+        <div class="vempty" id="v-empty">Open a scan in the list and press Load to preview it</div>
+        <div class="vinfo" id="v-info" style="display:none"></div>
+        <div class="legend" id="v-legend" style="display:none">
+          <span id="v-legend-title">height above table</span>
+          <div class="bar" id="v-legend-bar"></div>
+          <div class="ends"><span id="v-legend-min"></span><span id="v-legend-max"></span></div>
+        </div>
+        <div class="pickinfo" id="v-pick"></div>
+        <div class="vtool" id="v-orient-panel" style="display:none">
+          <div class="vtool-title">Reorient the model</div>
+          <div class="vtool-row">
+            <label for="v-rot">Rotate</label>
+            <input type="number" id="v-rot" step="0.5" min="-180" max="180"> <span>°</span>
+            <span class="vtool-dim">about the vertical</span>
+          </div>
+          <input type="range" id="v-rot-slider" min="-180" max="180" step="0.5">
+          <div class="vtool-row">
+            <label for="v-pitch">Pitch</label>
+            <input type="number" id="v-pitch" step="0.1" min="-90" max="90"> <span>°</span>
+            <span class="vtool-dim">tilt about X</span>
+          </div>
+          <input type="range" id="v-pitch-slider" min="-90" max="90" step="0.1">
+          <div class="vtool-note" id="v-orient-note"></div>
+          <div class="vtool-row">
+            <button class="small primary" id="v-orient-save">Save</button>
+            <button class="small" id="v-orient-zero" title="Back to the model as it was scanned (not saved until you press Save)">Zero</button>
+            <button class="small" id="v-orient-cancel">Cancel</button>
+          </div>
+        </div>
+        <div class="vtool" id="v-trim-panel" style="display:none">
+          <div class="vtool-title" id="v-trim-title">Discard below plane</div>
+          <div class="vtool-row">
+            <label for="v-trim-z">Height</label>
+            <input type="number" id="v-trim-z" step="0.1"> <span>mm</span>
+            <span class="vtool-dim" id="v-trim-in"></span>
+          </div>
+          <input type="range" id="v-trim-slider" step="0.1">
+          <div class="vtool-note" id="v-trim-note"></div>
+          <div class="vtool-row">
+            <button class="small primary" id="v-trim-save">Save</button>
+            <button class="small" id="v-trim-clear" title="Show and export the whole scan again">Remove</button>
+            <button class="small" id="v-trim-cancel">Cancel</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="sw-confirm">
+    <div class="dialog panel startdlg">
+      <div class="phead"><h2>Start this scan?</h2></div>
+      <div class="startstep"><span class="startnum">1</span>
+        <div><b>Check where the head is</b><div class="meta" id="sw-confirm-place"></div></div></div>
+      <div class="startstep"><span class="startnum">2</span>
+        <div><b>What will happen</b><div class="meta" id="sw-confirm-what"></div></div></div>
+      <div class="calnote">The machine moves as soon as you press the button. Make sure the head clears the
+        part over the whole area, and keep hands clear.</div>
+      <div class="btnrow">
+        <button class="danger" id="sw-confirm-go">Move the machine</button>
+        <button id="sw-confirm-cancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="cal-overlay">
+    <div class="dialog panel">
+      <div class="phead"><h2>Calibration</h2><button class="small" id="cal-close">Close</button></div>
+      <div class="calsummary" id="cal-summary"></div>
+      <div class="caltop">
+        <div class="calview">
+          <img id="cal-preview" alt="">
+          <div class="calview-msg" id="cal-preview-msg">Waiting for the camera…</div>
+        </div>
+        <div class="calside">
+          <div class="meta">What the camera sees now. The checkerboard is marked with coloured dots when all of
+            it is in view.</div>
+          <div class="params">
+            <span class="param" title="The side of one square of the printed checkerboard, in millimetres. Measure across several squares and divide."><label>Checkerboard square (mm)</label><input type="number" step="0.01" min="1" id="cal-square" value="20"></span>
+          </div>
+          <div class="meta">Do the three steps in order. Each can be run again at any time; the calibration it
+            replaces is kept as a backup.</div>
+        </div>
+      </div>
+      <div class="calstep" id="cal-lens">
+        <div class="calhead"><span class="calmark"></span><b>1. Camera lens</b><span class="calmotion">machine does not move</span></div>
+        <div class="calresult" id="cal-lens-result"></div>
+        <div class="meta">Hold or lay the checkerboard under the camera so that all of it is in the picture. After Start, move it to a new place and hold it still for a second: a photo is taken each time, 20 in all. Reach every corner of the picture, and prop one edge of the board up for some of them.</div>
+        <div class="btnrow">
+          <button class="primary" data-cal="lens" data-label="Start">Start</button>
+          <button class="danger" data-calstop="lens" style="display:none">Stop</button>
+        </div>
+        <div class="progress" id="cal-lens-progress"><div class="bar"></div></div>
+        <div class="statusline" id="cal-lens-status"></div>
+      </div>
+      <div class="calstep" id="cal-mount">
+        <div class="calhead"><span class="calmark"></span><b>2. Camera position on the machine</b><span class="calmotion">machine moves</span></div>
+        <div class="calresult" id="cal-mount-result"></div>
+        <div class="meta">Lay the checkerboard flat on the table and jog until it sits in the middle of the picture. The machine then moves the camera 0.6 in toward +X and +Y and 0.6 in down, in small steps, taking 27 photos, and returns to where it started. Keep clear.</div>
+        <div class="btnrow">
+          <button class="primary" data-cal="mount" data-label="Start">Start</button>
+          <button class="danger" data-calstop="mount" style="display:none">Stop</button>
+        </div>
+        <div class="progress" id="cal-mount-progress"><div class="bar"></div></div>
+        <div class="statusline" id="cal-mount-status"></div>
+      </div>
+      <div class="calstep" id="cal-laser">
+        <div class="calhead"><span class="calmark"></span><b>3. Laser line</b><span class="calmotion">machine moves, laser on</span></div>
+        <div class="calresult" id="cal-laser-result"></div>
+        <div class="meta">Leave the checkerboard flat on the table, placed so that the laser line falls across it. The machine steps 0.6 in down with the laser switching on and off, and returns. This step cannot be stopped part-way; it takes under a minute.</div>
+        <div class="btnrow">
+          <button class="primary" data-cal="laser" data-label="Start">Start</button>
+          <button class="danger" data-calstop="laser" style="display:none">Stop</button>
+        </div>
+        <div class="progress" id="cal-laser-progress"><div class="bar"></div></div>
+        <div class="statusline" id="cal-laser-status"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/libs/fabmo.js"></script>
+  <script src="js/libs/three.js"></script>
+  <script src="js/libs/OrbitControls.js"></script>
+  <script src="js/viewer.js"></script>
+  <script src="js/scanner.js"></script>
+</body>
+</html>
