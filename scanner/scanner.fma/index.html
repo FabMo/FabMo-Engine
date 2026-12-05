@@ -99,9 +99,6 @@
   }
 
   /* inline confirm (the dashboard's sandboxed iframe blocks confirm()/alert()) */
-  .inlineconfirm { display: none; margin-top: 10px; padding: 8px 10px; border-radius: 4px;
-                   background: #fdeec9; border: 1px solid #e8cf87; font-size: 13px; }
-  .inlineconfirm .btnrow { margin-top: 8px; }
 
   /* sessions */
   .slist { margin-top: 2px; }
@@ -277,15 +274,36 @@
   .vtool-dim, .vtool-note { color: #a9afb7; }
   .vtool-note { margin-top: 6px; }
   .vtool-note:empty { display: none; }
+
+  /* start-scan confirmation */
+  .startdlg { width: 460px; }
+  .startstep { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; margin-top: 8px;
+               background: var(--t-bg-tertiary); border: 1px solid var(--t-border); border-radius: var(--t-radius); }
+  .startnum { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--t-accent);
+              color: var(--t-accent-text); font-weight: 700; font-size: 12px; display: flex;
+              align-items: center; justify-content: center; }
+  .startdlg .meta { margin-top: 2px; font-size: 13px; color: var(--t-text); }
+  .startdlg .btnrow { margin-top: 12px; }
+  .startdlg .btnrow button { padding: 8px 16px; }
+
+  /* title and Calibrate sit over the side bar; the 3D preview has the full height */
+  .sidecol { width: 250px; flex: none; display: flex; flex-direction: column; min-height: 0; }
+  .sidecol .side { width: auto; flex: 1; min-height: 0; }
+  .sidecol .topbar { margin-bottom: 8px; gap: 8px; flex-wrap: wrap; }
+  .sidecol .topbar button { padding: 3px 10px; font-size: 12px; }
+  .sidecol .topbar .pill { white-space: normal; }
+  @media (max-width: 760px) { .sidecol { width: auto; } }
+
+  /* preview toolbar: the groups never shrink or lose buttons; when the row is
+     too narrow the hint goes first, then whole groups wrap to a second row */
+  .vtoolbar .seg, .vtoolbar .title { flex: none; }
+  .vtoolbar .seg button { white-space: nowrap; }
+  .vtoolbar .title { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vhint { color: #8a9099; flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .vtoolbar .spacer { flex: 1 1 0; min-width: 0; }
 </style>
 </head>
 <body>
-  <div class="topbar">
-    <h1>3D Scanner</h1>
-    <span class="pill err" id="top-alert" style="display:none"></span>
-    <span class="spacer"></span>
-    <button id="btn-calibrate" title="Calibrate the camera and laser, or check the calibration">Calibrate</button>
-  </div>
 
   <div class="confirmbar" id="confirmbar">
     <span id="confirm-msg"></span>
@@ -293,6 +311,12 @@
   </div>
 
   <div class="main">
+    <div class="sidecol">
+      <div class="topbar">
+        <h1>3D Scanner</h1>
+        <button id="btn-calibrate" title="Calibrate the camera and laser, or check the calibration">Calibrate</button>
+        <span class="pill err" id="top-alert" style="display:none"></span>
+      </div>
     <div class="side">
       <div class="panel">
         <div class="phead"><h2>Line sweep</h2><button class="infobtn" data-info="sw-estimate" aria-label="Where to place the head and what this scan will do">i</button></div>
@@ -327,8 +351,8 @@
           <div class="params">
           <span class="param" title="How much of the scan is kept. Standard: a laser line about every millimetre and a 1 mm surface. Fine: a line every 0.25 mm and a 0.25 mm surface, from the same camera frames: small holes and edges survive, at about four times the processing time and much larger files. Best: as Fine, and the camera frames between the lines are averaged in instead of skipped (less noise, more so at slow speeds) and the surface is smoothed with edges kept; about twice the processing time of Fine. Any continuous scan can be switched later from the scan list."><label>Detail</label>
             <select id="sw-detail" style="width:110px">
-              <option value="standard" selected>Standard</option>
-              <option value="fine">Fine</option>
+              <option value="standard">Standard</option>
+              <option value="fine" selected>Fine</option>
               <option value="best">Best</option>
             </select></span>
           <span class="param"><label>Speed (in/s)</label><input type="number" step="0.05" min="0.05" max="2" id="sw-speed" value="0.2"></span>
@@ -345,13 +369,6 @@
           <button class="primary" id="btn-sweep">Start Sweep</button>
           <button class="primary" id="btn-sweep-cal" style="display:none">Calibrate</button>
           <button class="danger" id="btn-abort" style="display:none">Abort</button>
-        </div>
-        <div class="inlineconfirm" id="sw-confirm">
-          <div id="sw-confirm-msg"></div>
-          <div class="btnrow">
-            <button class="danger" id="sw-confirm-go">Move the machine</button>
-            <button id="sw-confirm-cancel">Cancel</button>
-          </div>
         </div>
         <div class="progress" id="progress"><div class="bar" id="progressbar"></div></div>
         <div class="statusline" id="op-status"></div>
@@ -396,6 +413,7 @@
         <div class="statusline" id="cp-result"></div>
       </div>
     </div>
+    </div>
 
     <div class="viewpanel">
       <div class="vtoolbar">
@@ -424,7 +442,7 @@
         <label id="v-psize-wrap" style="display:none">size
           <input type="range" id="v-psize" min="1" max="5" step="0.5" value="1.5" style="width:70px"></label>
         <span class="spacer"></span>
-        <span style="color:#8a9099">click two points to measure</span>
+        <span class="vhint" title="Click two points on the model to measure between them">click two points to measure</span>
       </div>
       <div id="viewer">
         <div class="vempty" id="v-empty">Open a scan in the list and press Load to preview it</div>
@@ -471,6 +489,22 @@
             <button class="small" id="v-trim-cancel">Cancel</button>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="sw-confirm">
+    <div class="dialog panel startdlg">
+      <div class="phead"><h2>Start this scan?</h2></div>
+      <div class="startstep"><span class="startnum">1</span>
+        <div><b>Check where the head is</b><div class="meta" id="sw-confirm-place"></div></div></div>
+      <div class="startstep"><span class="startnum">2</span>
+        <div><b>What will happen</b><div class="meta" id="sw-confirm-what"></div></div></div>
+      <div class="calnote">The machine moves as soon as you press the button. Make sure the head clears the
+        part over the whole area, and keep hands clear.</div>
+      <div class="btnrow">
+        <button class="danger" id="sw-confirm-go">Move the machine</button>
+        <button id="sw-confirm-cancel">Cancel</button>
       </div>
     </div>
   </div>

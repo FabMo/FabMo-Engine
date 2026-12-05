@@ -239,18 +239,23 @@ var pendingSweep = null;
 
 function hideSweepConfirm() {
     pendingSweep = null;
-    $("sw-confirm").style.display = "none";
+    $("sw-confirm").className = "overlay";
 }
 
 $("btn-sweep").onclick = function () {
     var p = sweepEstimate();
     if (!p) { return; }
     pendingSweep = p;
-    $("sw-confirm-msg").textContent = "Start this " + (p.rows > 1 ? p.rows + "-row " : "") +
-        "scan? " + sweepPlace +
-        "Make sure the head clears the part over the whole area and keep hands clear.";
-    $("sw-confirm").style.display = "block";
+    // a popup over the page: where the head must be, then what the scan does
+    var all = $("sw-estimate").textContent, cut = sweepPlace.indexOf("The scan covers");
+    $("sw-confirm-place").textContent = sweepPlace.slice(0, cut).trim();
+    $("sw-confirm-what").textContent = (sweepPlace.slice(cut) + all.slice(sweepPlace.length)).trim();
+    $("sw-confirm").className = "overlay show";
 };
+$("sw-confirm").onclick = function (e) { if (e.target === $("sw-confirm")) { hideSweepConfirm(); } };
+document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && pendingSweep) { hideSweepConfirm(); }
+});
 $("sw-confirm-go").onclick = function () {
     var p = pendingSweep;
     hideSweepConfirm();
@@ -775,11 +780,18 @@ function editClose() {         // leave the open tool: back to what is saved for
     var z = trimSaved(), o = orientSaved(), turned = !!(o.rot || o.pitch);
     $("v-trim").className = z !== null ? "on" : "";
     var word = editSide() ? "behind" : "below";
-    $("v-trim").textContent = z !== null ? "Discarding " + word + " " + z.toFixed(1) + " mm" :
-        "Discard " + word + "…";
+    // The buttons keep their width whether or not an edit is saved (a saved one
+    // is shown by the highlight, its value in the tooltip): a label that grew
+    // re-flowed the toolbar and pushed the other controls about.
+    $("v-trim").textContent = "Discard " + word + "…";
+    $("v-trim").title = z !== null ?
+        "Discarding everything " + word + " " + z.toFixed(1) + " mm. Click to change or remove." :
+        "Discard everything " + word + " a plane: trims away the table, a backdrop, or a support";
     $("v-trim-title").textContent = "Discard " + word + " plane";
     $("v-orient").className = turned ? "on" : "";
-    $("v-orient").textContent = turned ? "Reoriented " + o.rot + "° / " + o.pitch + "°" : "Reorient…";
+    $("v-orient").title = turned ?
+        "Rotated " + o.rot + "°, pitched " + o.pitch + "°. Click to change." :
+        "Turn and tilt the model, for a part that was scanned lying at an angle";
     if (viewer) {
         viewer.showRefGrid(false);
         viewer.setOrient(o.rot, o.pitch);
