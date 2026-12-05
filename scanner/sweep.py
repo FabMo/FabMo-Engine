@@ -638,15 +638,67 @@ def capture(args):
 
 
 # ------------------------------------------------------------ triangulate
+# The mounting position the calibration is being loaded for. None: the head
+# over the table (mount.json). A dict {"view_axis", "view_sign",
+# "camera_above"}: the head on its side - set by _process_dir for the length
+# of a side scan's processing (the triangulation workers are forked from it,
+# so they load the same).
+SIDE = [None]
+
+
+def side_mount_rotation(m_cam, view_axis="x", view_sign=-1.0, camera_above=True):
+    """Machine -> camera rotation of the head fitted on its side, ASSUMED from
+    how the mount is made rather than measured: the laser sheet is level
+    (parallel to the machine's XY plane) and the camera faces squarely along
+    view_sign * view_axis. The lens and laser calibrations do not change
+    with the mounting position, and the laser calibration (the sheet's normal
+    m_cam in the camera's frame, pointing from the camera toward the sheet)
+    already holds how the camera is tilted to the sheet; the two assumptions
+    fix the rest.
+
+    camera_above: the camera sits above the laser, looking down on the
+    subject (sheet below the camera) - the laser calibration cannot tell.
+
+    What an error in the assumption does (per degree): the model is skewed,
+    not turned - features shift by ~1.7% of their depth (pitch), and rows of
+    a multi-row scan step by ~1.7% of the row spacing at their seams, in
+    depth (yaw; taken out by row_tilt) or in height (roll). mount_side.json,
+    if a measured one exists, is used instead (load_cal)."""
+    m = np.asarray(m_cam, float)
+    m = m / np.linalg.norm(m)
+    o = np.array([0.0, 0.0, 1.0])                        # optical axis, camera frame
+    perp = o - (o @ m) * m
+    if np.linalg.norm(perp) < 0.05:
+        raise RuntimeError("the laser calibration has the camera looking along the laser "
+                           "sheet's normal: no viewing direction to go by")
+    a = np.stack([m, perp / np.linalg.norm(perp)], 1)
+    a = np.c_[a, np.cross(a[:, 0], a[:, 1])]            # camera-frame basis, as columns
+    n = np.array([0.0, 0.0, -1.0 if camera_above else 1.0])     # camera -> sheet, machine frame
+    v = np.zeros(3)
+    v[AXES.index(view_axis)] = 1.0 if view_sign > 0 else -1.0
+    b = np.stack([n, v], 1)
+    b = np.c_[b, np.cross(b[:, 0], b[:, 1])]            # the same directions in the machine frame
+    return (b @ a.T).T                                   # (camera -> machine)^T
+
+
 def load_cal():
     def rd(name):
         with open(os.path.join(HERE, name)) as fh:
             return json.load(fh)
-    cam, mount, las = rd("camera.json"), rd("mount.json"), rd("laser.json")
+    cam, las = rd("camera.json"), rd("laser.json")
+    m, c = np.array(las["plane_normal_cam"]), float(las["plane_offset_mm"])
+    side = SIDE[0]
+    if side is None:
+        R_mc = np.array(rd("mount.json")["R_machine_to_camera"])
+    elif os.path.exists(os.path.join(HERE, "mount_side.json")):
+        R_mc = np.array(rd("mount_side.json")["R_machine_to_camera"])   # measured on its side
+    else:
+        R_mc = side_mount_rotation(m if c >= 0 else -m, side.get("view_axis", "x"),
+                                   side.get("view_sign", -1.0), side.get("camera_above", True))
     cal = {"K": np.array(cam["camera_matrix"]), "D": np.array(cam["dist_coeffs"]),
-           "R_mc": np.array(mount["R_machine_to_camera"]),
-           "m": np.array(las["plane_normal_cam"]), "c": float(las["plane_offset_mm"])}
-    if USE_LINE_CORR[0] and os.path.exists(os.path.join(HERE, "line_corr.json")):
+           "R_mc": R_mc, "m": m, "c": c}
+    # (line_corr.json was measured on the table: not applied to a side scan)
+    if side is None and USE_LINE_CORR[0] and os.path.exists(os.path.join(HERE, "line_corr.json")):
         lc = rd("line_corr.json")
         cal["corr"] = (np.array(lc["u_mm"], float), np.array(lc["dz_mm"], float))
     return cal
@@ -1164,6 +1216,43 @@ _POOL_CAL = {}
 _TEX_STASH = {}      # capdir -> (shots, shot index of each point), for texture.build
 
 
+def side_frame(R_mc):
+    """The model frame of a scan made with the head on its side (an object
+    beside the machine): the frame in which everything after triangulation -
+    the filters, the surface grid, the viewer, the exports - can treat it
+    like a scan from above.
+      model Z   toward the camera (depth; a table scan's height)
+      model Y   machine Z, up (the sweep; a table scan's sweep axis)
+      model X   to the camera's right (the row axis, either way round)
+    Which way the camera looks is read from the mount calibration (R_mc,
+    machine -> camera): the horizontal machine axis nearest its optical
+    axis. -> (S, axis, sign): model = S @ machine; the camera looks along
+    sign * axis."""
+    d = np.asarray(R_mc, float).T @ np.array([0.0, 0.0, 1.0])     # optical axis, machine frame
+    k = 0 if abs(d[0]) >= abs(d[1]) else 1
+    if abs(d[k]) <= abs(d[2]):
+        raise RuntimeError("the calibration in use is for the head looking down at the table, "
+                           "not sideways: calibrate the camera position and the laser line "
+                           "with the head fitted on its side")
+    sign = 1.0 if d[k] > 0 else -1.0
+    zm = np.zeros(3)
+    zm[k] = -sign
+    ym = np.array([0.0, 0.0, 1.0])
+    return np.array([np.cross(ym, zm), ym, zm]), AXES[k], sign
+
+
+def to_model_frame(P, shots, p0, S):
+    """Points (first three columns, mm) and shot poses (inches; "b" and
+    "row" kept) from machine axes into the model frame S. -> (shots, p0);
+    P is changed in place."""
+    P[:, :3] = P[:, :3] @ S.T.astype(P.dtype)
+    out = []
+    for sh in shots:
+        v = S @ np.array([sh["pose"][a] for a in AXES], float)
+        out.append(dict(sh, pose=dict(sh["pose"], x=float(v[0]), y=float(v[1]), z=float(v[2]))))
+    return out, S @ np.asarray(p0, float)
+
+
 def _gather_points(capdir, man, signal=None, log=print, progress=None, precomputed=None,
                    patch_precomputed=None, level=True):
     """All stripe points of one capture (manifest already loaded), in mm,
@@ -1290,6 +1379,18 @@ def _gather_points(capdir, man, signal=None, log=print, progress=None, precomput
         allP[k] = shot_ids[k] = None
         k0 += n_k
     del allP, shot_ids
+    # Head on its side (object beside the machine): from here on the scan is
+    # handled in its model frame, where it looks like a scan from above with
+    # the sweep along Y and the rows along X (side_frame).
+    sweep_ax = man.get("axis", "y")
+    if man.get("mount") == "side":
+        S, view_ax, view_sign = side_frame(cal["R_mc"])
+        shots, p0 = to_model_frame(P, shots, p0, S)
+        sweep_ax = "y"
+        man["_model_axes"] = S.tolist()
+        man["_view"] = {"axis": view_ax, "sign": view_sign}
+        log("side scan: camera looks along %s%s; depth toward the camera is the model's height"
+            % ("+" if view_sign > 0 else "-", view_ax.upper()))
     rows_n = int(man.get("rows", 1) or 1)
     n_seen = 0
     if USE_SEEN_THROUGH[0] and len(P) and not multi:
@@ -1324,7 +1425,7 @@ def _gather_points(capdir, man, signal=None, log=print, progress=None, precomput
         # split down the middle instead of stacking two slightly different
         # surfaces (calibration residuals make overlapping rows disagree by
         # up to ~1 mm at the frame edges).
-        other = 0 if man.get("axis", "y") == "y" else 1        # row offset axis: 0 = X, 1 = Y
+        other = 0 if sweep_ax == "y" else 1                    # row offset axis: 0 = X, 1 = Y
         row_of_shot = np.array([s.get("row", 0) for s in shots])
         cam = np.array([(s["pose"][AXES[other]] - p0[other]) * IN_TO_MM for s in shots])
         prow = row_of_shot[sid]
@@ -1783,10 +1884,23 @@ class MemoryGuard(object):
 
 def process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
                 patch_precomputed=None, detail=None):
-    """_process_dir under a MemoryGuard (see there)."""
-    with MemoryGuard(log):
-        return _process_dir(capdir, signal, log, progress, precomputed,
-                            patch_precomputed, detail)
+    """_process_dir under a MemoryGuard (see there), with the calibration of
+    the mounting position the scan was made in (SIDE)."""
+    try:
+        with open(os.path.join(capdir, "manifest.json")) as fh:
+            m = json.load(fh)
+    except (IOError, ValueError):
+        m = {}
+    SIDE[0] = None
+    if m.get("mount") == "side":
+        SIDE[0] = {"view_axis": m.get("view_axis", "x"), "view_sign": m.get("view_sign", -1.0),
+                   "camera_above": m.get("camera_above", True)}
+    try:
+        with MemoryGuard(log):
+            return _process_dir(capdir, signal, log, progress, precomputed,
+                                patch_precomputed, detail)
+    finally:
+        SIDE[0] = None
 
 
 def _process_dir(capdir, signal=None, log=print, progress=None, precomputed=None,
@@ -1841,28 +1955,45 @@ def _process_dir(capdir, signal=None, log=print, progress=None, precomputed=None
     if len(P) < 100:
         raise RuntimeError("only %d stripe points found" % len(P))
 
-    # Flat levels = histogram peaks holding >= 5% of the points. The table
-    # is the LOWEST such level (a large part's top can outnumber the table).
+    side = man.get("mount") == "side"
+    grid_axis = "y" if side else man.get("axis", "y")       # the sweep, in the frame P is in
     z = P[:, 2]
-    hist, edges = np.histogram(z, bins=np.arange(z.min(), z.max() + 1.0, 1.0))
-    big = np.nonzero(hist >= 0.05 * len(z))[0]
-    zt = edges[big[0] if len(big) else np.argmax(hist)] + 0.5
-    zt = np.median(z[np.abs(z - zt) < 2.0])
-    tab_co, tab_rms = plane_z(P[np.abs(z - zt) < 2.0])
-    P[:, 2] -= P[:, 0] * tab_co[0] + P[:, 1] * tab_co[1] + tab_co[2]   # level to the table
+    if side:
+        # No table behind an object beside the machine, and nothing to level
+        # to: the machine's own axes are the reference. Depth is counted
+        # from the farthest thing seen (a wall or backdrop, if there is one).
+        P[:, 2] -= np.percentile(z, 0.5)
+        table = None
+    else:
+        # Flat levels = histogram peaks holding >= 5% of the points. The table
+        # is the LOWEST such level (a large part's top can outnumber the table).
+        hist, edges = np.histogram(z, bins=np.arange(z.min(), z.max() + 1.0, 1.0))
+        big = np.nonzero(hist >= 0.05 * len(z))[0]
+        zt = edges[big[0] if len(big) else np.argmax(hist)] + 0.5
+        zt = np.median(z[np.abs(z - zt) < 2.0])
+        tab_co, tab_rms = plane_z(P[np.abs(z - zt) < 2.0])
+        P[:, 2] -= P[:, 0] * tab_co[0] + P[:, 1] * tab_co[1] + tab_co[2]   # level to the table
+        table = {"rms_mm": round(tab_rms, 3),
+                 "tilt_x_deg": round(float(np.degrees(np.arctan(tab_co[0]))), 3),
+                 "tilt_y_deg": round(float(np.degrees(np.arctan(tab_co[1]))), 3)}
     stats = {
         "n_shots": n_shots, "n_points": int(len(P)), "signal": signal,
         "laser_color": colour,
-        "table": {"rms_mm": round(tab_rms, 3),
-                  "tilt_x_deg": round(float(np.degrees(np.arctan(tab_co[0]))), 3),
-                  "tilt_y_deg": round(float(np.degrees(np.arctan(tab_co[1]))), 3)},
+        "table": table,
         "registration": registration,
         "bounds_mm": {"min": np.round(P[:, :3].min(0), 2).tolist(),
                       "max": np.round(P[:, :3].max(0), 2).tolist()},
         "top": None,
     }
-    log("table: plane rms %.3f mm, tilt %.2f deg in X, %.2f deg in Y (levelled out)"
-        % (tab_rms, stats["table"]["tilt_x_deg"], stats["table"]["tilt_y_deg"]))
+    if side:
+        # model X/Y/Z in machine axes (rows of the matrix): how to get back
+        stats["mount"] = "side"
+        stats["view"] = man.get("_view")
+        stats["model_axes"] = man.get("_model_axes")
+        log("side scan: not levelled; depth 0 is the farthest surface seen")
+    else:
+        log("table: plane rms %.3f mm, tilt %.2f deg in X, %.2f deg in Y (levelled out)"
+            % (tab_rms, table["tilt_x_deg"], table["tilt_y_deg"]))
 
     # top: the most populated level clearly above the table
     hi = P[P[:, 2] > 5.0]
@@ -1915,11 +2046,11 @@ def _process_dir(capdir, signal=None, log=print, progress=None, precomputed=None
     src = None                      # which direction each point is from (they are stored in that order)
     if multi and registration and sum(r.get("n_points", 0) for r in registration) == len(P):
         src = np.repeat(np.arange(len(registration)), [r["n_points"] for r in registration])
-    grid, lo = height_grid(P, dcfg["cell_mm"], "both" if multi else man.get("axis", "y"),
+    grid, lo = height_grid(P, dcfg["cell_mm"], "both" if multi else grid_axis,
                            max_gap_mm=dcfg["max_gap_mm"], src=src,
                            agg=dcfg["agg"] or ("median" if multi else "max"))
     if FILL_SHADOWS[0]:
-        n_fill = fill_shadows(grid, dcfg["cell_mm"], man.get("axis", "y"))
+        n_fill = fill_shadows(grid, dcfg["cell_mm"], grid_axis)
         stats["shadow_cells_filled"] = int(n_fill)
         log("surface: %d cells in the shadow of drop-offs closed with vertical faces "
             "(%.0f mm2)" % (n_fill, n_fill * dcfg["cell_mm"] ** 2))
@@ -1970,7 +2101,52 @@ def _process_dir(capdir, signal=None, log=print, progress=None, precomputed=None
     return stats
 
 
-def surface_stl(capdir, crop="part", base_mm=2.0, margin_mm=5.0, part_min_mm=3.0):
+def orientation_matrix(rotate_deg, pitch_deg):
+    """The model's reorientation (the app's Rotate / Pitch controls): turn
+    about the vertical (Z) first, then tilt about machine X. The viewer does
+    the same (THREE Euler XYZ with y = 0)."""
+    a, b = np.radians(float(rotate_deg or 0)), np.radians(float(pitch_deg or 0))
+    Rz = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    Rx = np.array([[1, 0, 0], [0, np.cos(b), -np.sin(b)], [0, np.sin(b), np.cos(b)]])
+    return Rx @ Rz
+
+
+def orientation_pivot(bounds_mm):
+    """What the model turns about: the middle of the scan in plan, at table
+    level (the same point the viewer uses, from scan.json's bounds)."""
+    lo, hi = bounds_mm["min"], bounds_mm["max"]
+    return np.array([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, 0.0])
+
+
+def reorient_grid(g, cell, ox, oy, R, pivot):
+    """A height grid (NaN = no data; cell centres at ox + c*cell, oy + r*cell)
+    turned by R about pivot and gridded again as seen from above: the highest
+    point landing in each cell. A tilted surface is stretched where it was
+    steep, so single-cell pinholes between landed points are closed from
+    their neighbours; larger openings stay empty.
+    -> (grid, ox, oy)"""
+    import cv2
+    rr, cc = np.nonzero(np.isfinite(g))
+    P = np.stack([ox + cc * cell, oy + rr * cell, g[rr, cc]], 1)
+    Q = (P - pivot) @ R.T + pivot
+    lo = Q[:, :2].min(0)
+    ci = np.round((Q[:, 0] - lo[0]) / cell).astype(int)
+    ri = np.round((Q[:, 1] - lo[1]) / cell).astype(int)
+    out = np.full((ri.max() + 1, ci.max() + 1), -np.inf)
+    np.maximum.at(out, (ri, ci), Q[:, 2])
+    for _ in range(2):
+        hole = ~np.isfinite(out)
+        if not hole.any():
+            break
+        near = cv2.dilate(np.where(hole, -1e9, out).astype(np.float32), np.ones((3, 3), np.uint8))
+        fill = hole & (near > -1e8)
+        out[fill] = near[fill]
+    out[~np.isfinite(out)] = np.nan
+    return out, float(lo[0]), float(lo[1])
+
+
+def surface_stl(capdir, crop="part", base_mm=2.0, margin_mm=5.0, part_min_mm=3.0, floor_mm=None,
+                orient=None):
     """Binary STL (bytes) of the scan's height surface as a closed solid:
     the surface on top, vertical walls around the edge, and a flat bottom
     base_mm below the table (z = 0 is the table). mm, machine X/Y axes.
@@ -1979,15 +2155,38 @@ def surface_stl(capdir, crop="part", base_mm=2.0, margin_mm=5.0, part_min_mm=3.0
     part_min_mm above the table, plus margin_mm; "all": the whole grid.
     Cells with no data (laser shadows, gaps) are filled at table level so
     the solid is watertight.
+
+    floor_mm (the scan's "discard below" plane, trim.json): everything under
+    that height is left out - the surface is flattened to the plane there,
+    the part is whatever rises part_min_mm above the PLANE, and the bottom
+    is base_mm below the plane instead of below the table.
+
+    orient ({"rotate_deg", "pitch_deg"}, the scan's saved reorientation):
+    the surface is turned first (reorient_grid) and everything else - the
+    plane, the crop, the base - applies to the turned model.
     """
     with open(os.path.join(capdir, "scan.json")) as fh:
-        meta = json.load(fh)["surface"]
+        scan = json.load(fh)
+    meta = dict(scan["surface"])
     H, W, cell = meta["height"], meta["width"], meta["cell_mm"]
     g = np.fromfile(os.path.join(capdir, "surface.bin"), "<f4").reshape(H, W)
+    if orient and (orient.get("rotate_deg") or orient.get("pitch_deg")):
+        g0x, g0y = meta["origin_mm"][0] + cell / 2, meta["origin_mm"][1] + cell / 2
+        bounds = scan.get("bounds_mm") or {
+            "min": [g0x, g0y, 0], "max": [g0x + (W - 1) * cell, g0y + (H - 1) * cell, 0]}
+        g, nx, ny = reorient_grid(g.astype(np.float64), cell, g0x, g0y,
+                                  orientation_matrix(orient.get("rotate_deg"), orient.get("pitch_deg")),
+                                  orientation_pivot(bounds))
+        H, W = g.shape
+        meta["origin_mm"] = [nx - cell / 2, ny - cell / 2]
     g = np.where(np.isfinite(g), g, 0.0).astype(np.float64)
+    floor = 0.0
+    if floor_mm is not None:
+        floor = float(floor_mm)
+        g = np.maximum(g, floor)
     r0, r1, c0, c1 = 0, H, 0, W
     if crop == "part":
-        rr, cc = np.nonzero(g > part_min_mm)
+        rr, cc = np.nonzero(g > floor + part_min_mm)
         if len(rr):
             m = int(np.ceil(margin_mm / cell))
             r0, r1 = max(0, rr.min() - m), min(H, rr.max() + m + 1)
@@ -1998,7 +2197,7 @@ def surface_stl(capdir, crop="part", base_mm=2.0, margin_mm=5.0, part_min_mm=3.0
         raise RuntimeError("surface too small to export")
     ox = meta["origin_mm"][0] + (c0 + 0.5) * cell
     oy = meta["origin_mm"][1] + (r0 + 0.5) * cell
-    zb = min(0.0, float(g.min())) - base_mm
+    zb = (floor if floor_mm is not None else min(0.0, float(g.min()))) - base_mm
 
     xs = ox + cell * np.arange(W)
     ys = oy + cell * np.arange(H)

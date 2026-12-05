@@ -26,6 +26,18 @@ API (all JSON; CORS open so the dashboard app can call cross-port):
   GET  /artifact/<path>   files under data/ (reference/, locate/, scans/)
   GET  /export/stl?session=<name>[&crop=part|all][&base=2]
                           closed STL solid of a sweep's height surface (mm)
+  POST /edit              {session, rotate_deg?, pitch_deg?, below_mm?} (null removes)
+                          -> the operator's edits of the model, edits.json:
+                          reorientation and the "discard below" plane; the
+                          viewer and the STL export apply them, /sessions
+                          has "edits"
+  POST /calibrate/lens    {square_mm, views?} -> photos of the checkerboard as it
+                          is moved about, then camera.json (no machine motion)
+  POST /calibrate/mount   -> machine grid over the board lying flat, then mount.json
+  POST /calibrate/laser   -> laser off/on pairs stepping down in Z, then laser.json
+                          (the three steps of calibrate.py; /status has
+                          "calibration" and "last_calibration")
+  GET  /calibrate/preview.jpg   what the camera sees now, the board marked if found
   GET  /app/...           the dashboard app's files (open
                           http://<host>:3150/app/ directly while developing)
 """
@@ -41,6 +53,7 @@ import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import calibrate
 import camera
 import fabmo_client as fabmo
 import orbit
@@ -61,6 +74,7 @@ STATE = {
     "last_locate": None,
     "last_scan": None,
     "last_sweep": None,
+    "last_calibration": None,   # result of the last guided calibration step
 }
 ABORT = threading.Event()
 LIVE = {"session": None, "live": None}     # the sweep being captured (sweep.Live)
@@ -306,6 +320,37 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
     two_pass = bool(body["two_pass"] if "two_pass" in body else s["continuous_two_pass"])
     if rows > 1 and row_spacing <= 0:
         raise RuntimeError("more than one row needs a row spacing")
+    # Head fitted on its side, object beside the machine: sweeps up Z, rows
+    # stepped along the axis across the camera's view (continuous.py, axis
+    # "z"); processed in the scan's model frame (sweep.side_frame).
+    side = body.get("mount") == "side" or axis == "z"
+    side_extra = None
+    if side:
+        view = str(body.get("view_axis") or s["side_view"]).lower()
+        if view not in ("x", "y"):
+            raise RuntimeError("the camera's viewing axis must be X or Y")
+        row_axis = "y" if view == "x" else "x"
+        # The head's orientation on its side is assumed from the mount (laser
+        # sheet level, camera square along the viewing axis:
+        # sweep.side_mount_rotation), so only the lens and the laser line need
+        # to have been calibrated - in either mounting position.
+        cal = calibrate.status()
+        if not (cal["camera"] and cal["laser"]):
+            raise RuntimeError("calibrate the camera lens and the laser line first")
+        view_sign = -1.0 if float(s.get("side_view_sign", -1)) < 0 else 1.0
+        camera_above = bool(s.get("side_camera_above", True))
+        sweep.SIDE[0] = {"view_axis": view, "view_sign": view_sign, "camera_above": camera_above}
+        try:
+            sweep.load_cal()                    # the laser calibration must give a direction
+        finally:
+            sweep.SIDE[0] = None
+        axis = "z"
+        # never lower than where the head was put: the run-in is taken from
+        # the scan's height instead of from below it
+        start, end = start + continuous.RUN_IN, end + continuous.RUN_IN
+        side_extra = {"mount": "side", "view_axis": view, "view_sign": view_sign,
+                      "camera_above": camera_above, "row_axis": row_axis}
+        body = dict(body, cross=False, texture=False, repeats=1)
     cross = bool(body.get("cross"))
     cross_heading = float(body.get("cross_heading") or 90.0)
     # the further directions of a scan from several sides: [90] = Y then X,
@@ -320,7 +365,7 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
                 raise RuntimeError("the head indexes in %g° steps" % idx)
     set_state(phase="%s %s at %.2f in/s%s%s"
               % ("scan from %d directions" % (len(cross_headings) + 1) if cross
-                 else "continuous sweep",
+                 else "side scan, sweeping" if side else "continuous sweep",
                  "(Y, X…)" if cross else axis.upper(), speed,
                  " (two passes)" if two_pass else "",
                  ", %d rows" % rows if rows > 1 else ""),
@@ -355,7 +400,14 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
                 set_state(phase="continuous sweep %s at %.2f in/s%s"
                           % (axis.upper(), speed, ", %d rows" % rows if rows > 1 else ""),
                           progress={"done": 0, "total": 100})
-            if cross:
+            if side:
+                # no live preview yet: it is drawn for a camera above the table
+                man = continuous.run_continuous_rows(
+                    fabmo, box, outdir, "z", start, end, speed, int(s["laser_output"]),
+                    rows, row_spacing, row_start, float(s["continuous_latency_ms"]),
+                    progress_cb, ABORT, two_pass=two_pass, row_axis=row_axis,
+                    extra=side_extra)
+            elif cross:
                 man = continuous.run_cross(
                     fabmo, box, outdir, start, end, speed, int(s["laser_output"]), rows,
                     row_spacing, turn_head, cross_heading, float(s["continuous_latency_ms"]),
@@ -599,11 +651,90 @@ def job_process(body):
     return result
 
 
+# Scanning an object beside the machine (mount "side": Z sweeps, rows across
+# the view; job_continuous, continuous.py axis "z", sweep.side_frame). Written
+# 2026-12-05 and tested on synthetic data only - no side mount existed yet.
+# False makes the app hold the mode back and /sweep refuse it.
+SIDE_SCAN_READY = True
+
+
+# ---- model edits kept beside a scan ----
+
+EDIT_KEYS = ("below_mm", "rotate_deg", "pitch_deg")
+
+
+def read_edits(capdir):
+    """The operator's edits of a scan's model, {} if none:
+      rotate_deg, pitch_deg   reorientation (sweep.orientation_matrix)
+      below_mm                "discard below" plane, mm above the table,
+                              in the reoriented model
+    Kept in edits.json beside the scan, not in scan.json: processing the
+    scan again rewrites that file, and the edits are the operator's. Nothing
+    is changed in the scan itself - the viewer and the STL export apply them."""
+    try:
+        with open(os.path.join(capdir, "edits.json")) as fh:
+            e = json.load(fh)
+        return {k: float(e[k]) for k in EDIT_KEYS if e.get(k) is not None}
+    except (IOError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+# ---- guided calibration (calibrate.py) ----
+
+def _check_abort():
+    if ABORT.is_set():
+        raise orbit.Aborted()
+
+
+def _note(text):
+    set_state(phase=text)
+
+
+def _cal_done(step, result, message):
+    result = dict(result, step=step, message=message)
+    set_state(last_calibration=result)
+    return result
+
+
+def job_cal_lens(body):
+    square = float(body.get("square_mm") or 0)
+    if not square > 0:
+        raise RuntimeError("the size of the checkerboard's squares is needed")
+    views = int(body.get("views") or calibrate.LENS_VIEWS)
+    calibrate.lens_collect(lambda: camgrab(flush=2), views, _check_abort, _note, progress_cb)
+    r = calibrate.lens_fit(square, _check_abort, _note, progress_cb)
+    return _cal_done("lens", r, "Camera lens calibrated: error %.2f px from %d photos" % (
+        r["rms_px"], r["n_frames"]))
+
+
+def job_cal_mount(body):
+    calibrate.mount_capture(fabmo, camgrab, _check_abort, _note, progress_cb, body.get("grid"))
+    r = calibrate.mount_fit(_check_abort, _note, progress_cb)
+    return _cal_done("mount", r, "Camera position calibrated: machine and camera agree to "
+                     "%.2f mm (%d of %d photos used)" % (
+                         r["residual_mean_mm"], r["n_frames"], r["n_shots"]))
+
+
+def job_cal_laser(_body):
+    with _cap_lock:                 # laser_plane opens the camera itself
+        if _cap[0] is not None:
+            try:
+                _cap[0].release()
+            except Exception:
+                pass
+            _cap[0] = None
+    r = calibrate.laser_run(_note)
+    return _cal_done("laser", r, "Laser line calibrated" + (
+        ": laser sheet flat to %.2f mm" % r["plane_rms_mm"] if r.get("plane_rms_mm") is not None
+        else ""))
+
+
 JOBS = {"reference": job_reference, "locate": job_locate, "scan": job_scan,
         "sweep": job_sweep, "process": job_process, "fillgaps": job_fillgaps,
-        "texture": job_texture}
+        "texture": job_texture, "cal_lens": job_cal_lens, "cal_mount": job_cal_mount,
+        "cal_laser": job_cal_laser}
 # jobs that never move the machine may start while it is busy elsewhere
-NO_MOTION = {"process"}
+NO_MOTION = {"process", "cal_lens"}
 COPY_LOCK = threading.Lock()
 
 
@@ -701,7 +832,26 @@ class Handler(BaseHTTPRequestHandler):
                 st["live"] = dict(LIVE["live"].info(), session=LIVE["session"])
             st["have_mount_cal"] = os.path.exists(
                 os.path.join(os.path.dirname(os.path.abspath(__file__)), "mount.json"))
+            # the three calibrations every scan needs (sweep.load_cal), and how good
+            st["calibration"] = calibrate.status()
+            # what this daemon can do, for the app to offer or hold back
+            st["capabilities"] = {"side_scan": SIDE_SCAN_READY}
             return self._send(200, st)
+        if path == "/calibrate/preview.jpg":
+            st = get_state()
+            if st["state"] == "busy":
+                # a calibration step shows what it last looked at; any other job owns the camera
+                if (st["op"] or "").startswith("cal_") and calibrate.PREVIEW["jpg"] \
+                        and time.time() - calibrate.PREVIEW["t"] < 15:
+                    return self._send(200, calibrate.PREVIEW["jpg"], "image/jpeg")
+                return self._send(409, {"error": "camera in use by %s" % st["op"]})
+            try:
+                frame = camgrab(flush=2)
+                import cv2
+                corners = calibrate._find_fast(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))
+                return self._send(200, calibrate.jpeg(frame, corners), "image/jpeg")
+            except Exception as e:
+                return self._send(503, {"error": "no picture from the camera: %s" % e})
         if path == "/settings":
             return self._send(200, scan_settings.load())
         if path == "/export/stl":
@@ -717,7 +867,8 @@ class Handler(BaseHTTPRequestHandler):
             if not session or not os.path.isfile(os.path.join(capdir, "surface.bin")):
                 return self._send(404, {"error": "no processed scan %r" % session})
             try:
-                data = sweep.surface_stl(capdir, crop, base)
+                ed = read_edits(capdir)
+                data = sweep.surface_stl(capdir, crop, base, floor_mm=ed.get("below_mm"), orient=ed)
             except Exception as e:
                 return self._send(500, {"error": str(e)})
             fname = "%s%s.stl" % (session, "" if crop == "part" else "_all")
@@ -794,6 +945,9 @@ class Handler(BaseHTTPRequestHandler):
                                      frames=len(m.get("shots", [])) * 2)
                     except (IOError, ValueError):
                         entry["complete"] = None
+                    edits = read_edits(os.path.join(orbit.SCANS_DIR, name))
+                    if edits:
+                        entry["edits"] = edits
                     try:
                         with open(os.path.join(orbit.SCANS_DIR, name, "copy.json")) as fh:
                             entry["copy"] = json.load(fh)
@@ -887,6 +1041,52 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": str(e)})
             finally:
                 COPY_LOCK.release()
+        if path == "/edit":
+            # {session, below_mm?, rotate_deg?, pitch_deg?}: each key given is
+            # set, or removed when null; keys not given are left as they are
+            session = re.sub(r"[^A-Za-z0-9_.-]", "_", str(body.get("session", "")))
+            capdir = os.path.join(orbit.SCANS_DIR, session)
+            if not session or not os.path.isfile(os.path.join(capdir, "scan.json")):
+                return self._send(404, {"error": "no processed scan %r" % session})
+            edits = read_edits(capdir)
+            for k in EDIT_KEYS:
+                if k not in body:
+                    continue
+                if body[k] is None:
+                    edits.pop(k, None)
+                    continue
+                try:
+                    v = float(body[k])
+                    if not np.isfinite(v):
+                        raise ValueError
+                except (TypeError, ValueError):
+                    return self._send(400, {"error": "%s must be a number" % k})
+                edits[k] = round(v, 3)
+            for k in ("rotate_deg", "pitch_deg"):      # no turn at all is no edit
+                if not edits.get(k):
+                    edits.pop(k, None)
+            f = os.path.join(capdir, "edits.json")
+            if edits:
+                with open(f, "w") as fh:
+                    json.dump(dict(edits, saved=time.strftime("%Y-%m-%d %H:%M:%S")), fh)
+            elif os.path.exists(f):
+                os.remove(f)
+            return self._send(200, {"session": session, "edits": edits})
+        if path in ("/calibrate/lens", "/calibrate/mount", "/calibrate/laser"):
+            step = path.rsplit("/", 1)[1]
+            cal = calibrate.status()
+            if step != "lens" and not cal["camera"]:
+                return self._send(409, {"error": "calibrate the camera lens first"})
+            if step == "laser" and not cal["mount"]:
+                return self._send(409, {"error": "calibrate the camera position first"})
+            ok, err = start_job("cal_" + step, body)
+            if ok:
+                return self._send(202, {"started": "cal_" + step})
+            return self._send(409, {"error": err})
+        if path == "/sweep" and not SIDE_SCAN_READY and (
+                body.get("mount") == "side" or str(body.get("axis", "")).lower() == "z"):
+            return self._send(409, {"error": "scanning an object beside the machine (a sweep "
+                                             "along Z) is not available yet"})
         if path in ("/reference", "/locate", "/scan", "/sweep", "/process", "/fillgaps",
                     "/texture"):
             ok, err = start_job(path[1:], body)
@@ -902,6 +1102,10 @@ def main():
     args = ap.parse_args()
     os.makedirs(DATA_DIR, exist_ok=True)
     scan_settings.save(scan_settings.load())  # materialize defaults
+    # The default backlog of 5 is less than the connections a browser opens at
+    # once when the app loads: the surplus were dropped and retried by the
+    # browser 1, 3, 7, 15 s later (a status reply "taking" 15 s).
+    ThreadingHTTPServer.request_queue_size = 64
     srv = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
     print("scand listening on :%d  (data in %s)" % (args.port, DATA_DIR))
     srv.serve_forever()

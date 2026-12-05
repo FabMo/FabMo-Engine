@@ -96,6 +96,20 @@ DEFAULTS = {
     # scan exposure, the short frame's line is used instead.
     "camera_exposure_scan2": 0,
 
+    # --- mounting position ---
+    # "table": the head looks down at a part on the table (sweeps along X or
+    # Y). "side": the head is fitted looking sideways at an object standing
+    # beside the machine, its laser sheet level (parallel to the table):
+    # sweeps run up Z and rows step along the axis ACROSS the view.
+    # side_view: the axis the camera looks along ("x" or "y") when on the side.
+    "mount": "table",
+    "side_view": "x",
+    # Which way along that axis: -1 = toward X- / Y- (where the mount puts it,
+    # 2026-12-05). side_camera_above: on its side the camera sits above the
+    # laser, looking down on the subject (sweep.side_mount_rotation).
+    "side_view_sign": -1,
+    "side_camera_above": True,
+
     # --- hardware ---
     "laser_output": 5,          # M100 ({out<N>:...}); 1=spindle, 4=arm motion here
     "laser_color": "red",       # "red" or "blue" (450 nm): which channel carries the line

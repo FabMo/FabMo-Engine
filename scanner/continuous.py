@@ -142,15 +142,19 @@ def open_raw(dev=None, fps=None):
 def run_continuous(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
                    latency_ms=0.0, progress=None, abort=None, log=print, reverse=False,
                    on_live=None, colour=None, two_pass=False, live_photo=None,
-                   live_shift=None, live_head=None):
+                   live_shift=None, live_head=None, extra=None):
     """Laser-on constant-feed sweep of `axis` from origin+start to
     origin+end (inches). Returns the manifest. Laser off and the job
     stopped on error/abort; the head returns to the start only on success.
     two_pass: first make the same sweep with the laser off (reference
-    frames), then the laser-on one."""
+    frames), then the laser-on one.
+    axis "z": the head on its side scanning an object beside the machine
+    (laser sheet level). The run-in is taken BELOW start as on the other
+    axes, so a caller that must not go under the starting height passes
+    start >= RUN_IN. extra: more keys for the manifest (mount, view_axis)."""
     ax = axis.lower()
-    if ax not in ("x", "y"):
-        raise ValueError("axis must be x or y")
+    if ax not in AXES:
+        raise ValueError("axis must be x, y or z")
     if end <= start or speed_ips <= 0 or speed_ips > 2.0:
         raise ValueError("need end > start and 0 < speed <= 2 in/s")
     s0 = fabmo.status()
@@ -160,9 +164,12 @@ def run_continuous(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
     a0 = origin[ax] + start - RUN_IN
     a1 = origin[ax] + end + RUN_IN
     pts = [(origin["x"], origin["y"])]
-    pts += [(a0, origin["y"]) if ax == "x" else (origin["x"], a0),
-            (a1, origin["y"]) if ax == "x" else (origin["x"], a1)]
+    if ax != "z":
+        pts += [(a0, origin["y"]) if ax == "x" else (origin["x"], a0),
+                (a1, origin["y"]) if ax == "x" else (origin["x"], a1)]
     fabmo.check_envelope(pts)
+    if ax == "z":
+        fabmo.check_axis("z", [a0, a1])
     os.makedirs(outdir, exist_ok=True)
     out = "out%d" % laser_out
     if colour is None:
@@ -179,6 +186,7 @@ def run_continuous(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
         "M100 ({%s:1})" % out, "G4 P0.8",          # laser on; camera exposure settles
         "G1 F%.2f %s%.4f" % (speed_ips * 60.0, A, b1),
         "M100 ({%s:0})" % out,
+        ("G0 Z%.4f" % origin["z"]) if ax == "z" else
         "G0 X%.4f Y%.4f" % (origin["x"], origin["y"]),
     ]) + "\n"
     dur = (a1 - a0) / speed_ips * (2 if two_pass else 1)
@@ -189,6 +197,7 @@ def run_continuous(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
            "start": start, "end": end, "speed_ips": speed_ips, "laser_output": laser_out,
            "laser_color": colour, "latency_ms": latency_ms, "created": time.strftime("%Y-%m-%d %H:%M:%S"),
            "complete": False, "shots": []}
+    man.update(extra or {})
     st = _StatusLog(fabmo)
     st.out_key = out
     fr = _FrameLog(cap, outdir)
@@ -678,7 +687,7 @@ def run_continuous_rows(fabmo, cap, outdir, axis, start, end, speed_ips, laser_o
                         rows, row_spacing, row_start=0.0, latency_ms=0.0, progress=None,
                         abort=None, log=print, on_live=None, colour=None, two_pass=False,
                         max_rescans=2, live_photo=None, live_agg=None, live_head=None,
-                        live_base=None):
+                        live_base=None, row_axis=None, extra=None):
     """Several continuous sweeps side by side: row r is made with the other
     axis at origin + row_start + r * row_spacing (inches). Each row is an
     ordinary run_continuous capture in <outdir>/row<r>; the returned (and
@@ -690,15 +699,21 @@ def run_continuous_rows(fabmo, cap, outdir, axis, start, end, speed_ips, laser_o
     is reopened after a row it dropped out of, and the stretches without
     frames are swept again at the end (fill_missing, up to max_rescans
     tries); the list then holds the handle in use. Without one, the gaps
-    are only recorded in the manifest's "missing"."""
+    are only recorded in the manifest's "missing".
+
+    axis "z" (head on its side, object beside the machine): the rows are
+    sweeps up Z, stepped along row_axis ("x" or "y", the axis ACROSS the
+    camera's view), which must then be given."""
     ax = axis.lower()
-    if ax not in ("x", "y"):
-        raise ValueError("axis must be x or y")
+    if ax not in AXES:
+        raise ValueError("axis must be x, y or z")
     rows = int(rows)
     if rows < 1 or (rows > 1 and row_spacing <= 0):
         raise ValueError("need rows >= 1 and a row spacing > 0")
     cap_box = cap if isinstance(cap, list) else [cap, None]
-    other = "y" if ax == "x" else "x"
+    other = (row_axis or ("y" if ax == "x" else "x")).lower()
+    if other not in ("x", "y") or other == ax or (ax == "z" and not row_axis):
+        raise ValueError("rows of a %s sweep cannot step along %r" % (ax.upper(), row_axis))
     if fabmo.status()["state"] != "idle":
         raise RuntimeError("machine is %s (must be idle)" % fabmo.status()["state"])
     origin = fabmo.pose()
@@ -706,8 +721,14 @@ def run_continuous_rows(fabmo, cap, outdir, axis, start, end, speed_ips, laser_o
     pts = []
     for d in offs:                      # every row checked before anything moves
         for a in (origin[ax] + start - RUN_IN, origin[ax] + end + RUN_IN):
-            pts.append((a, origin[other] + d) if ax == "x" else (origin[other] + d, a))
+            p = {"x": origin["x"], "y": origin["y"]}
+            p[other] += d
+            if ax != "z":
+                p[ax] = a
+            pts.append((p["x"], p["y"]))
     fabmo.check_envelope(pts)
+    if ax == "z":
+        fabmo.check_axis("z", [origin["z"] + start - RUN_IN, origin["z"] + end + RUN_IN])
     os.makedirs(outdir, exist_ok=True)
     log("continuous: %d rows at %s %s in from the start position"
         % (rows, other.upper(), ", ".join("%+.3f" % d for d in offs)))
@@ -739,12 +760,13 @@ def run_continuous_rows(fabmo, cap, outdir, axis, start, end, speed_ips, laser_o
                                  else (lambda p, r=r: live_photo(r, p)),
                                  live_shift=_axis_mm(other, d) + (
                                      0 if live_base is None else np.asarray(live_base, np.float32)),
-                                 live_head=live_head)
+                                 live_head=live_head, extra=extra)
             if merged is None:
                 merged = {k: v for k, v in man.items()
                           if k not in ("status_log", "frames", "frames_off", "shots", "missing")}
                 merged.update(origin=origin, shots=[], rows=rows, row_spacing=row_spacing,
-                              row_start=row_start, row_fits=[], row_origins=[], bad_frames=0)
+                              row_start=row_start, row_axis=other, row_fits=[], row_origins=[],
+                              bad_frames=0)
             merged["row_fits"].append(man.get("fit"))
             merged["row_origins"].append(man["origin"])
             merged["bad_frames"] += man.get("bad_frames", 0)
@@ -1499,11 +1521,11 @@ def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour=
     p0 = np.array([shots[0]["pose"][a] for a in AXES])
     turned = {}
     jobs = []
-    d01 = [abs(shots[1]["pose"][a] - shots[0]["pose"][a]) for a in ("x", "y")] \
+    d01 = [abs(shots[1]["pose"][a] - shots[0]["pose"][a]) for a in AXES] \
         if len(shots) > 1 else [0.01]
     step_guess = max(max(d01), 1e-4)                 # frame spacing along the sweep, inches
     if len(shots) > 20:
-        ka = "x" if d01[0] > d01[1] else "y"
+        ka = AXES[int(np.argmax(d01))]
         step_guess = float(np.median(np.abs(np.diff([s["pose"][ka] for s in shots[:400]])))) \
             or step_guess
     for i in range(0, len(shots), max(1, every)):
@@ -1523,7 +1545,7 @@ def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour=
         group = []
         if average and every > 1:
             ax_ = None
-            for a in ("x", "y"):                     # the sweep axis: the one that changes
+            for a in AXES:                           # the sweep axis: the one that changes
                 if i + 1 < len(shots) and abs(shots[i + 1]["pose"][a] - s["pose"][a]) > 1e-6:
                     ax_ = a
             h0, h1 = (every - 1) // 2, every // 2    # frames before / after the used one

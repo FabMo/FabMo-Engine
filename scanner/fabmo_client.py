@@ -94,6 +94,24 @@ def check_envelope(points):
         raise RuntimeError("outside machine travel: " + "; ".join(sorted(set(bad))[:4]))
 
 
+def check_axis(axis, values):
+    """Raise if any work coordinate along `axis` ("x", "y" or "z") lies
+    outside the travel in the machine config's envelope (machine coords =
+    work + g55 offset). Used for Z sweeps (check_envelope is X/Y only). An
+    axis with no limits in the envelope is not checked: the engine's own
+    limits still apply to the move."""
+    cfg = _get("/config")["data"]["config"]
+    env = cfg["machine"].get("envelope") or {}
+    lo, hi = env.get(axis + "min"), env.get(axis + "max")
+    if lo is None or hi is None:
+        return
+    off = float(cfg.get("driver", {}).get("g55" + axis, 0) or 0)
+    bad = ["%s%.3f (machine %.3f, travel %.2f..%.2f)" % (axis.upper(), v, v + off, lo, hi)
+           for v in values if v + off < lo - 1e-6 or v + off > hi + 1e-6]
+    if bad:
+        raise RuntimeError("outside machine travel: " + "; ".join(sorted(set(bad))[:4]))
+
+
 def start_gcode(cmd):
     """Start a gcode program and return immediately (machine must be idle).
     The caller follows it through status()."""

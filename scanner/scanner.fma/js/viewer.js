@@ -35,6 +35,7 @@ var ScanViewer = (function () {
         this.photo = null;                // {url, info, image, texture, pixels} of the loaded scan
         this.data = null;                 // {points, surface, meta, texture}
         this.picks = [];
+        this.trimZ = null;                // "discard below" height (mm), null = show everything
         this._init();
     }
 
@@ -65,11 +66,20 @@ var ScanViewer = (function () {
         this.scene.add(fill);
 
         this.group = new THREE.Group();          // scan content
-        this.scene.add(this.group);
+        this.orientGroup = new THREE.Group();    // turns the scan about its pivot (setOrient)
+        this.orientGroup.add(this.group);
+        this.scene.add(this.orientGroup);
+        this.refGroup = new THREE.Group();       // reference grid of the reorient / trim tools
+        this.scene.add(this.refGroup);
+        this.orient = { rot: 0, pitch: 0 };
+        this.refGridOn = false;
         this.helpers = new THREE.Group();        // grid, markers
         this.scene.add(this.helpers);
         this.pathGroup = new THREE.Group();      // cut-file toolpath (setToolpath)
         this.scene.add(this.pathGroup);
+        this.trimGroup = new THREE.Group();      // the "discard below" plane while it is being placed
+        this.scene.add(this.trimGroup);
+        this.clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);   // keeps z >= -constant
 
         this.raycaster = new THREE.Raycaster();
         this.mouse = new THREE.Vector2();
@@ -123,6 +133,7 @@ var ScanViewer = (function () {
         this.zRange = [Math.min(0, zs[Math.floor(n * 0.005)]),
             Math.max(1, zs[Math.floor(n * 0.995)])];
         this._build();
+        this.setOrient(0, 0);                    // a new scan starts as it was scanned
         this.view("iso");
         if (this.opts.onPick) { this.opts.onPick([]); }
     };
@@ -517,11 +528,16 @@ var ScanViewer = (function () {
         var dist = this.camera.position.distanceTo(this.controls.target);
         this.raycaster.params.Points.threshold = Math.max(0.3, dist * 0.004);
         var hits = this.raycaster.intersectObjects(this.group.children);
+        if (this.trimZ !== null) {                 // not what the trim plane hides
+            var tz = this.trimZ;
+            hits = hits.filter(function (h) { return h.point.z >= tz - 1e-3; });
+        }
         if (!hits.length) { return; }
         var p = hits[0].point.clone();
         if (hits[0].object.isPoints && hits[0].index !== undefined) {
             var a = this.live ? this.live.pos : this.data.points, k = hits[0].index;
-            p.set(a[3 * k], a[3 * k + 1], a[3 * k + 2]);
+            // the point itself, where it is shown (the scan may be reoriented)
+            p.set(a[3 * k], a[3 * k + 1], a[3 * k + 2]).applyMatrix4(hits[0].object.matrixWorld);
         }
         if (this.picks.length >= 2) { this.picks = []; }
         this.picks.push(p);
@@ -529,6 +545,116 @@ var ScanViewer = (function () {
         this._grid();
         this._markers();
         if (this.opts.onPick) { this.opts.onPick(this.picks); }
+    };
+
+    /* "Discard below": hide everything under a horizontal plane at height z
+       (mm above the table; null = show everything). With showPlane the
+       plane itself is drawn, for placing it. One clipping plane on the
+       renderer, so it also covers what is added later (photo walls, a
+       re-built mesh, the cut path) and the table grid under the plane. */
+    ScanViewer.prototype.setTrim = function (z, showPlane) {
+        this.trimZ = (z === null || z === undefined || isNaN(z)) ? null : z;
+        this._clear(this.trimGroup);
+        if (this.trimZ === null) {
+            this.renderer.clippingPlanes = [];
+            this._refGrid();
+            return;
+        }
+        this.clipPlane.constant = -this.trimZ;
+        this.renderer.clippingPlanes = [this.clipPlane];
+        this._refGrid();
+        if (!showPlane || !this.data) { return; }
+        var e = this._extent(), w = 2 * e.r + 16;
+        var sheet = new THREE.Mesh(new THREE.PlaneBufferGeometry(w, w),
+            new THREE.MeshBasicMaterial({ color: 0x3fb5b8, transparent: true, opacity: 0.28,
+                side: THREE.DoubleSide, depthWrite: false }));
+        sheet.position.set(e.cx, e.cy, this.trimZ + 0.02);
+        this.trimGroup.add(sheet);
+        var edge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneBufferGeometry(w, w)),
+            new THREE.LineBasicMaterial({ color: 0x6fe3e6 }));
+        edge.position.copy(sheet.position);
+        this.trimGroup.add(edge);
+    };
+
+    /* Middle of the scan in plan and the radius of its plan outline: what
+       stays in view however the scan is turned about its pivot. */
+    ScanViewer.prototype._extent = function () {
+        var b = this._bounds();
+        return { cx: (b.min.x + b.max.x) / 2, cy: (b.min.y + b.max.y) / 2,
+            r: Math.hypot(b.max.x - b.min.x, b.max.y - b.min.y) / 2 };
+    };
+
+    /* Reorient the model: turn it by rot degrees about the vertical, then
+       tilt it by pitch degrees about machine X, both about the middle of
+       the scan at table level (the daemon's STL export does the same:
+       sweep.orientation_matrix / orientation_pivot). The "discard below"
+       plane stays horizontal, so it cuts the model as it is turned. */
+    ScanViewer.prototype.setOrient = function (rot, pitch) {
+        this.orient = { rot: rot || 0, pitch: pitch || 0 };
+        if (this.data && this.data.meta && this.data.meta.bounds_mm) {
+            var e = this._extent();
+            this.orientGroup.position.set(e.cx, e.cy, 0);
+            this.group.position.set(-e.cx, -e.cy, 0);
+        } else {
+            this.orientGroup.position.set(0, 0, 0);
+            this.group.position.set(0, 0, 0);
+        }
+        var d = Math.PI / 180;
+        this.orientGroup.rotation.set(this.orient.pitch * d, 0, this.orient.rot * d);   // Rx * Rz
+        this.orientGroup.updateMatrixWorld(true);
+        if (this.picks.length) { this.clearPicks(); }        // measured on the model as it was
+        this._refGrid();
+    };
+
+    /* Heights the "discard below" plane can usefully be put at: the range
+       the scan covers as it is turned now. */
+    ScanViewer.prototype.heightRange = function () {
+        var b = this._bounds(), lo = Infinity, hi = -Infinity, p = new THREE.Vector3();
+        this.orientGroup.updateMatrixWorld(true);
+        [b.min.x, b.max.x].forEach(function (x) {
+            [b.min.y, b.max.y].forEach(function (y) {
+                [b.min.z, b.max.z].forEach(function (z) {
+                    p.set(x, y, z).applyMatrix4(this.group.matrixWorld);
+                    lo = Math.min(lo, p.z); hi = Math.max(hi, p.z);
+                }, this);
+            }, this);
+        }, this);
+        return [Math.min(0, lo), hi];
+    };
+
+    /* The reference grid of the reorient / trim tools: a 10 mm grid on the
+       table (or on the "discard below" plane when there is one) and two
+       upright ones behind and beside the scan, heavier lines every 50 mm,
+       to judge by eye when a face is level or square. */
+    ScanViewer.prototype.showRefGrid = function (on) {
+        this.refGridOn = !!on;
+        this._refGrid();
+    };
+
+    ScanViewer.prototype._refGrid = function () {
+        this._clear(this.refGroup);
+        if (!this.refGridOn || !this.data || !this.data.meta || !this.data.meta.bounds_mm) { return; }
+        var e = this._extent(), b = this._bounds(), step = 10;
+        var half = Math.ceil((e.r + 10) / step) * step;
+        var zTop = Math.ceil((Math.max(b.max.z, e.r * 0.6) + 10) / step) * step;
+        var z0 = this.trimZ !== null ? this.trimZ + 0.05 : 0.05;
+        var self = this;
+        // lines of a w x h rectangle grid in a local u,v plane, placed by `at(u, v)`
+        function grid(u0, u1, v0, v1, at) {
+            var fine = [], bold = [];
+            function line(a, c, k) { (k % 5 === 0 ? bold : fine).push(a[0], a[1], a[2], c[0], c[1], c[2]); }
+            for (var u = u0, i = 0; u <= u1 + 1e-6; u += step, i++) { line(at(u, v0), at(u, v1), i); }
+            for (var w = v0, j = 0; w <= v1 + 1e-6; w += step, j++) { line(at(u0, w), at(u1, w), j); }
+            [[fine, 0x2f8d90, 0.55], [bold, 0x6fe3e6, 0.9]].forEach(function (s) {
+                var g = new THREE.BufferGeometry();
+                g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(s[0]), 3));
+                self.refGroup.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({
+                    color: s[1], transparent: true, opacity: s[2] })));
+            });
+        }
+        grid(-half, half, -half, half, function (u, w) { return [e.cx + u, e.cy + w, z0]; });      // floor
+        grid(-half, half, 0, zTop, function (u, w) { return [e.cx + u, e.cy + half, w]; });        // behind (+Y)
+        grid(-half, half, 0, zTop, function (u, w) { return [e.cx - half, e.cy + u, w]; });        // beside (-X)
     };
 
     ScanViewer.prototype.clearPicks = function () {

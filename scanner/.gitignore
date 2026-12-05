@@ -12,4 +12,5 @@ chessboard_*.pdf
 laser.json
 line_corr.json
 pan.json
+mount_side.json
 *.so

@@ -22,7 +22,6 @@ if (!fabmo) {
     } };
 }
 var BASE = STANDALONE ? location.origin : "http://" + location.hostname + ":3150";
-document.getElementById("daemon-url").textContent = BASE;
 
 var $ = function (id) { return document.getElementById(id); };
 
@@ -41,136 +40,23 @@ function api(method, path, body) {
 
 // ---------------------------------------------------------------- settings
 
-var NUM_KEYS = ["part_zmax_in", "scan_step_mm", "survey_z_in", "safe_z_in",
-    "clearance_in", "cam_z_at_zero_in", "laser_output", "diff_threshold",
-    "lane_width_mm"];
-var LIST_KEYS = ["survey_region_in", "headings_deg"];
-var BOOL_KEYS = ["use_laser", "use_pan", "pan_prompt", "surface_smooth_strong"];
+// Only the settings this page has a control for; the rest of the daemon's
+// settings (data/scanner.json) are left as they are.
+var BOOL_KEYS = ["surface_smooth_strong"];
 var settings = {};
 
 function settingsToUI() {
-    NUM_KEYS.forEach(function (k) { $("s-" + k).value = settings[k]; });
-    LIST_KEYS.forEach(function (k) { $("s-" + k).value = settings[k].join(", "); });
     BOOL_KEYS.forEach(function (k) { $("s-" + k).checked = !!settings[k]; });
+    $("sw-mount").value = settings.mount === "side" ? "side" : "table";
+    $("sw-view").value = settings.side_view === "y" ? "y" : "x";
+    sweepMode();
 }
 
-function settingsFromUI() {
-    var out = {};
-    NUM_KEYS.forEach(function (k) {
-        var v = parseFloat($("s-" + k).value);
-        if (!isNaN(v)) { out[k] = v; }
-    });
-    LIST_KEYS.forEach(function (k) {
-        var parts = $("s-" + k).value.split(",").map(parseFloat);
-        if (parts.length && parts.every(function (v) { return !isNaN(v); })) {
-            out[k] = parts;
-        }
-    });
-    BOOL_KEYS.forEach(function (k) { out[k] = $("s-" + k).checked; });
-    return out;
-}
-
-function saveSettings() {
-    api("POST", "/settings", settingsFromUI()).then(function (s) {
-        settings = s;
-        settingsToUI();
-        fabmo.notify("info", "Scanner settings saved");
-    }).catch(function (e) { fabmo.notify("error", e.message); });
-}
-
-$("btn-savesettings").onclick = saveSettings;
 BOOL_KEYS.forEach(function (k) {
     $("s-" + k).onchange = function () {
         var body = {}; body[k] = $("s-" + k).checked;
         api("POST", "/settings", body).then(function (s) { settings = s; });
     };
-});
-
-// ---------------------------------------------------------------- table map
-
-var mapShown = null;   // which artifact the <img> currently shows
-
-function showMap(path) {
-    var img = $("mapimg");
-    mapShown = path;
-    if (!path) {
-        img.style.display = "none";
-        $("map-empty").style.display = "block";
-        return;
-    }
-    img.onload = function () {
-        $("map-empty").style.display = "none";
-        img.style.display = "block";
-        drawOverlay();
-    };
-    img.onerror = function () { mapShown = null; };
-    img.src = BASE + "/artifact/" + path + "?t=" + Date.now();
-}
-
-function refreshMap(haveRef, lastLocate) {
-    var want = lastLocate ? "locate/overlay.png" : (haveRef ? "reference/mosaic.png" : null);
-    if (want !== mapShown) { showMap(want); }
-}
-
-// machine inches -> displayed-canvas px, using the survey region
-function toPx(x, y, cw, ch) {
-    var r = settings.survey_region_in || [0, 0, 24, 18];
-    return [
-        (x - r[0]) / (r[2] - r[0]) * cw,
-        (r[3] - y) / (r[3] - r[1]) * ch,
-    ];
-}
-
-var lastPlan = null;
-
-function drawOverlay() {
-    var img = $("mapimg"), cv = $("mapcanvas");
-    if (img.style.display === "none") { cv.width = 0; return; }
-    cv.width = img.clientWidth; cv.height = img.clientHeight;
-    var ctx = cv.getContext("2d");
-    ctx.clearRect(0, 0, cv.width, cv.height);
-    var bb = bboxFromUI();
-    if (bb) {
-        var a = toPx(bb[0], bb[3], cv.width, cv.height);
-        var b = toPx(bb[2], bb[1], cv.width, cv.height);
-        ctx.strokeStyle = "rgba(255,120,40,0.9)";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
-    }
-    if (lastPlan && lastPlan.passes) {
-        ctx.strokeStyle = "rgba(60,110,165,0.8)";
-        ctx.lineWidth = 1;
-        lastPlan.passes.forEach(function (p) {
-            var pts = p.points;
-            var s = toPx(pts[0].x, pts[0].y, cv.width, cv.height);
-            var e = toPx(pts[pts.length - 1].x, pts[pts.length - 1].y, cv.width, cv.height);
-            ctx.beginPath(); ctx.moveTo(s[0], s[1]); ctx.lineTo(e[0], e[1]); ctx.stroke();
-            ctx.fillStyle = "rgba(60,110,165,0.9)";
-            ctx.beginPath(); ctx.arc(s[0], s[1], 2.5, 0, 7); ctx.fill();
-        });
-    }
-}
-window.addEventListener("resize", drawOverlay);
-
-// ---------------------------------------------------------------- bbox
-
-function bboxFromUI() {
-    var v = ["bb-x0", "bb-y0", "bb-x1", "bb-y1"].map(function (id) {
-        return parseFloat($(id).value);
-    });
-    if (v.some(isNaN) || v[0] >= v[2] || v[1] >= v[3]) { return null; }
-    return v;
-}
-
-function bboxToUI(bb) {
-    ["bb-x0", "bb-y0", "bb-x1", "bb-y1"].forEach(function (id, i) {
-        $(id).value = bb[i].toFixed(2);
-    });
-    drawOverlay();
-}
-
-["bb-x0", "bb-y0", "bb-x1", "bb-y1"].forEach(function (id) {
-    $(id).onchange = drawOverlay;
 });
 
 // ---------------------------------------------------------------- actions
@@ -182,79 +68,43 @@ function startOp(path, body, label) {
     }).catch(function (e) { fabmo.notify("error", e.message); });
 }
 
-$("btn-reference").onclick = function () {
-    startOp("/reference", {}, "Reference capture");
-};
-$("btn-locate").onclick = function () { startOp("/locate", {}, "Part search"); };
-$("btn-scan").onclick = function () {
-    var bb = bboxFromUI();
-    if (!bb) { return fabmo.notify("warning", "Set a valid bounding box first (Find Part or type one in)."); }
-    api("POST", "/settings", settingsFromUI()).then(function (s) {
-        settings = s;
-        startOp("/scan", { bbox_in: bb }, "Scan");
-    });
-};
-$("btn-dryrun").onclick = function () {
-    var bb = bboxFromUI();
-    if (!bb) { return fabmo.notify("warning", "Set a valid bounding box first."); }
-    api("POST", "/settings", settingsFromUI()).then(function (s) {
-        settings = s;
-        return api("POST", "/scan", { bbox_in: bb, dry_run: true });
-    }).then(function (p) {
-        lastPlan = p;
-        $("plansummary").textContent =
-            "Plan: " + p.n_passes + " passes, " + p.n_frames + " frames, " +
-            "pass Z " + p.z_pass_in + "\" (safe Z " + p.safe_z_in + "\"), headings " +
-            p.passes.map(function (x) { return x.heading_deg; })
-                .filter(function (v, i, a) { return a.indexOf(v) === i; }).join("/") + "°";
-        drawOverlay();
-    }).catch(function (e) { fabmo.notify("error", e.message); });
-};
 $("btn-abort").onclick = function () { api("POST", "/abort"); };
 $("btn-confirm").onclick = function () { api("POST", "/confirm"); };
 
 // ---------------------------------------------------------------- sweep
 
-var SEC_PER_STOP = 1.7;   // single-job sweep, 0.8 s + 0.6 s dwells (measured 1.8 s at 0.9 + 0.7)
-
 var panInfo = { manual: false, heading: 0, index_deg: 45 };   // from /status
 
-$("sw-headat").onchange = function () {
-    var v = parseFloat($("sw-headat").value);
-    if (isNaN(v)) { return; }
-    api("POST", "/settings", { pan_heading_deg: v }).then(function (s) {
-        settings = s;
-        panInfo.heading = v;
-        sweepEstimate();
-    });
-};
+var MAX_ROW_SPACING = 3;   // inches one row reliably covers across the sweep
 
-function parseHeadings() {
-    var v = $("sw-headings").value.split(/[ ,;]+/).filter(function (x) { return x !== ""; })
-        .map(parseFloat);
-    return v.length ? v : [0];
-}
-
-function isMulti(hs) {
-    return hs.length > 1 || hs.some(function (h) { return Math.abs(h) > 0.05; });
-}
-
+// Sweeps are always continuous. The operator puts the laser line on the
+// low corner of the area; rows are laid out from the width so that none is
+// wider than MAX_ROW_SPACING, the first one half a row in from that corner.
 function sweepParams() {
-    var hs = parseHeadings();
+    var width = parseFloat($("sw-width").value);
+    var rows = width > 0 ? Math.max(1, Math.ceil(width / MAX_ROW_SPACING - 1e-6)) : 1;
+    var spacing = width > 0 ? +(width / rows).toFixed(3) : 0;
+    var side = $("sw-mount").value === "side";
     var p = {
-        axis: $("sw-axis").value,
-        start: parseFloat($("sw-start").value),
-        end: parseFloat($("sw-end").value),
-        step: parseFloat($("sw-step").value),
-        rows: parseInt($("sw-rows").value, 10) || 1,
-        row_spacing: parseFloat($("sw-rowsp").value) || 0,
-        row_start: parseFloat($("sw-row0").value) || 0,
+        mode: "continuous",
+        axis: side ? "z" : $("sw-axis").value,
+        start: 0,
+        end: parseFloat($("sw-dist").value),
+        step: 0.1,                        // stop-and-go only; the daemon still expects a number
+        width: width,
+        rows: rows,
+        row_spacing: spacing,
+        row_start: +(spacing / 2).toFixed(3),
+        speed: parseFloat($("sw-speed").value),
+        two_pass: $("sw-twopass").checked,
+        detail: $("sw-detail").value,
     };
-    p.mode = $("sw-mode").value;
-    if (p.mode === "continuous") {
-        p.speed = parseFloat($("sw-speed").value);
-        p.two_pass = $("sw-twopass").checked;
-        p.detail = $("sw-detail").value;
+    if (side) {
+        // beside the machine: up in Z, rows step along the axis across the view
+        p.mount = "side";
+        p.view_axis = $("sw-view").value;
+        p.row_axis = p.view_axis === "x" ? "y" : "x";
+    } else {
         if ($("sw-texture").value) { p.texture = true; p.texture_quality = $("sw-texture").value; }
         if ($("sw-cross").value) {
             p.cross = true;
@@ -262,169 +112,122 @@ function sweepParams() {
             p.cross_headings = $("sw-cross").value === "4" ? [90, 180, -90] : [90];
         }
     }
-    if (isMulti(hs)) {
-        p.mode = "stops";                 // multi-heading scans are stop-and-go
-        delete p.speed;
-        delete p.two_pass;
-        delete p.detail;
-        delete p.texture;
-        delete p.texture_quality;
-        delete p.cross;
-        delete p.cross_heading;
-        p.headings = hs;
-        p.length = parseFloat($("sw-length").value);
-        p.rows = 1;
-    }
     var name = $("sw-name").value.trim();
     if (name) { p.session = name; }
     return p;
 }
 
+// The panel follows where the object is: on the table (head looks down,
+// sweep along X or Y) or beside the machine (head on its side, sweep up Z).
+var sideScanReady = false;     // from /status: can the daemon run a side scan yet
+
+function sweepSideBlocked() { return $("sw-mount").value === "side" && !sideScanReady; }
+
+function sweepMode() {
+    var side = $("sw-mount").value === "side";
+    Array.prototype.forEach.call(document.querySelectorAll(".table-only"), function (el) {
+        el.style.display = side ? "none" : "";
+    });
+    Array.prototype.forEach.call(document.querySelectorAll(".side-only"), function (el) {
+        el.style.display = side ? "" : "none";
+    });
+    // Directions and Axis share a row with nothing else in side mode
+    $("sw-axis").parentNode.style.display = side ? "none" : "";
+    $("sw-dist-label").textContent = side ? "Height (in)" : "Length (in)";
+    $("sw-sidenote").style.display = sweepSideBlocked() ? "" : "none";
+    $("btn-sweep").disabled = $("btn-sweep").disabled || sweepSideBlocked();
+    sweepEstimate();
+}
+
+["sw-mount", "sw-view"].forEach(function (id) {
+    $(id).onchange = function () {
+        hideSweepConfirm();
+        sweepMode();
+        // the mounting position is the machine's, not this browser's: keep it in the daemon
+        api("POST", "/settings", { mount: $("sw-mount").value, side_view: $("sw-view").value })
+            .then(function (s) { settings = s; }).catch(function () {});
+    };
+});
+
+function fmtTime(sec) {
+    return sec < 90 ? Math.round(sec) + " s" : Math.round(sec / 60) + " min";
+}
+
+var sweepPlace = "";       // where to put the head and what gets covered, for the confirmation
+
+// The description lives in the panel's "i" popover; when the numbers are
+// not usable the reason is shown in the panel itself, so Start is never
+// refused silently.
 function sweepEstimate() {
-    var p = sweepParams();
-    var multi = !!p.headings;
-    Array.prototype.forEach.call(document.querySelectorAll(".single-only"), function (el) {
-        el.style.display = multi ? "none" : "";
-    });
-    Array.prototype.forEach.call(document.querySelectorAll(".multi-only"), function (el) {
-        el.style.display = multi ? "" : "none";
-    });
-    var cont = !multi && p.mode === "continuous";
-    Array.prototype.forEach.call(document.querySelectorAll(".cont-only"), function (el) {
-        el.style.display = cont ? "" : "none";
-    });
-    if (cont) {
-        if ([p.start, p.end].some(isNaN) || p.end <= p.start || !(p.speed > 0 && p.speed <= 2)) {
-            $("sw-estimate").textContent = "Set From < To and a speed up to 2 in/s.";
-            return null;
-        }
-        if (p.rows < 1 || p.rows > 20 || (p.rows > 1 && p.row_spacing <= 0)) {
-            $("sw-estimate").textContent = "Rows: 1 to 20, with a row spacing above 0.";
-            return null;
-        }
-        var A = p.axis.toUpperCase(), sg = function (v) { return (v >= 0 ? "+" : "") + v; };
-        var OA = p.axis === "y" ? "X" : "Y";
-        var tmove = (((p.end - p.start + 0.6) / p.speed + 3) * (p.two_pass ? 2 : 1) + 4) * p.rows;
-        var lstep = p.detail === "standard" ? 0.04 : 0.01;  // processed lines: 0.04 in default
-        var nfr = (p.end - p.start) / lstep * p.rows *
-            (p.detail === "best" ? Math.max(1, 0.01 * 62 / p.speed) : 1);  // every frame is read
-        var tproc = nfr * (p.two_pass ? 0.12 : 0.06) + 8;
-        var rowtxt = "";
-        if (p.cross) {
-            // every direction covers the same area (continuous.cross_layout)
-            var nd = p.cross_headings.length + 1, sp = p.row_spacing;
-            var len = p.end - p.start, wid = p.rows > 1 && sp > 0 ? p.rows * sp : len;
-            var nx = p.rows > 1 && sp > 0 ? Math.max(1, Math.ceil(len / sp - 1e-6)) : 1;
-            var inY = len * p.rows, inX = wid * nx;                 // inches of sweep per direction
-            var swY = nd === 4 ? 2 : 1, swX = nd === 4 ? 2 : 1;
-            var laser = ((len + 0.6) / p.speed + 7) * p.rows * swY + ((wid + 0.6) / p.speed + 7) * nx * swX;
-            if (p.two_pass) { laser *= 2; }
-            var hi = p.texture_quality === "high";
-            var photo = !p.texture ? 0 :
-                ((len + 0.6) / (hi ? 0.06 : 0.2) + 8) * p.rows +                    // first direction
-                ((len + 0.6) / 0.2 + 8) * p.rows * (swY - 1) + ((wid + 0.6) / 0.2 + 8) * nx * swX;
-            var gb = !p.texture ? 0 : inY * (hi ? 0.17 : 0.045) + (inY * (swY - 1) + inX * swX) * 0.045;
-            $("sw-estimate").textContent = "Scan from " + nd + " directions" +
-                (p.two_pass ? " (laser-off pass too)" : "") + ": " + p.rows + " row" +
-                (p.rows > 1 ? "s" : "") + " along Y from " + sg(p.start) + " to " + sg(p.end) +
-                " in" + (p.rows > 1 ? " (" + sp + " in apart, first at X " + sg(p.row_start) + ")" : "") +
-                ". Then a prompt to turn the camera head to +90° (clockwise from above) and the same area is swept as " +
-                nx + " row" + (nx > 1 ? "s" : "") + " of " + (+wid.toFixed(2)) + " in along X" +
-                (nd === 4 ? "; then the same again at 180° (along Y) and -90° (along X)" : "") +
-                ". ~" + Math.round((laser + photo) / 60) + " min of motion" +
-                (p.texture ? " (" + Math.round(photo / 60) + " min of it photo passes" +
-                    (hi ? ", 4K in the first direction only" : "") + "; ~" + (+gb.toFixed(1)) + " GB of photos)" : "") +
-                " + processing, plus your turns of the head. Axis is not used. " +
-                "Needs about 3 in of extra travel around the area; the scan checks before it moves.";
-            return p;
-        }
-        if (p.rows > 1) {
-            var lastRow = p.row_start + (p.rows - 1) * p.row_spacing;
-            rowtxt = " " + p.rows + " rows at " + OA + " " + sg(p.row_start) + " … " +
-                sg(+lastRow.toFixed(3)) + " in.";
-        } else if (p.row_start) {
-            rowtxt = " Row at " + OA + " " + sg(p.row_start) + " in.";
-        }
-        var thigh = p.texture_quality === "high";          // 4K photo pass at 0.06 in/s
-        var ttex = p.texture ? ((p.end - p.start + 0.6) / (thigh ? 0.06 : 0.2) + 8) * p.rows : 0;
-        $("sw-estimate").textContent = "Continuous" +
-            (p.two_pass ? ", two passes (laser off, then on): head moves " : ": laser on, head moves ") + A + " from " + sg(p.start) +
-            " to " + sg(p.end) + " in at " + p.speed + " in/s, relative to the current position." +
-            rowtxt + (p.texture ? " A photo pass with the laser off is made first (~" + Math.round(ttex) +
-                " s" + (thigh ? ", 4K, ~" + Math.round((p.end - p.start) * p.rows * 0.17 * 10) / 10 + " GB of photos" : "") +
-                "); the preview is painted with it." : "") +
-            " ~" + Math.round(tmove) + " s of motion + ~" + Math.round(tproc + (p.texture ? (thigh ? 150 : 70) : 0)) +
-            " s processing. Head returns to its start; laser is switched off at the end.";
-        return p;
-    }
-    if (multi) {
-        var hs = p.headings;
-        if (panInfo.manual) {
-            var ix = panInfo.index_deg || 45;
-            if (hs.some(isNaN) || hs.some(function (h) {
-                return Math.abs(h) > 180 || Math.abs(h / ix - Math.round(h / ix)) > 1e-6;
-            })) {
-                $("sw-estimate").textContent = "Headings must be multiples of " + ix +
-                    "° within ±180° (the head's detents).";
-                return null;
-            }
-        } else if (hs.some(isNaN) || hs.some(function (h) { return Math.abs(h) > 95; })) {
-            $("sw-estimate").textContent = "Headings must be numbers within ±95°.";
-            return null;
-        }
-        if (!(p.length > 0) || !(p.step > 0)) {
-            $("sw-estimate").textContent = "Set a positive length and step (inches).";
-            return null;
-        }
-        var nm = (Math.round(p.length / p.step) + 1) * hs.length;
-        var tm = nm * SEC_PER_STOP + hs.length * 6;
-        if (panInfo.manual) {
-            var turns = hs.filter(function (h) { return Math.abs(h - panInfo.heading) > 0.01; }).length;
-            $("sw-estimate").textContent = "Multi-heading scan at " +
-                hs.slice().sort(function (a, b) { return a - b; }).join("°, ") + "°: at each heading the " +
-                "head sweeps " + p.length + " in across the spot where the laser line is now, " +
-                "moving diagonally as needed: " + nm + " stops, ~" + (tm / 60).toFixed(1) +
-                " min of motion, relative to the current position. The machine stops " + turns +
-                " time" + (turns === 1 ? "" : "s") + " and asks you to turn the head by hand " +
-                "(it is at " + panInfo.heading + "° now), then goes on when you press Done. " +
-                "Head returns to its start X/Y; laser is switched off at the end.";
-            return p;
-        }
-        $("sw-estimate").textContent = "Multi-heading scan at B " +
-            hs.slice().sort(function (a, b) { return a - b; }).join("°, ") + "°: at each heading the " +
-            "head sweeps " + p.length + " in across the spot where the laser line is now, " +
-            "turning B and moving diagonally as needed: " + nm + " stops, ~" +
-            (tm / 60).toFixed(1) + " min, relative to the current position. Head returns to " +
-            "its start and B 0; laser is switched off at the end.";
-        return p;
-    }
-    if ([p.start, p.end, p.step].some(isNaN) || p.step <= 0 || p.end <= p.start) {
-        $("sw-estimate").textContent = "Set From < To and a positive step (inches).";
-        return null;
-    }
-    if (p.rows < 1 || p.rows > 20 || (p.rows > 1 && p.row_spacing <= 0)) {
-        $("sw-estimate").textContent = "Rows 1–20, with a positive row spacing for more than one.";
-        return null;
-    }
-    var n = (Math.round((p.end - p.start) / p.step) + 1) * p.rows;
-    var t = n * SEC_PER_STOP + (p.rows - 1) * 4;
-    var A = p.axis.toUpperCase(), O = p.axis === "y" ? "X" : "Y";
-    var sg = function (v) { return (v >= 0 ? "+" : "") + v; };
-    var txt = "Moves " + A + " from " + sg(p.start) + " to " + sg(p.end) + " in";
-    if (p.rows > 1) {
-        var last = p.row_start + (p.rows - 1) * p.row_spacing;
-        txt += ", " + p.rows + " rows at " + O + " " + sg(p.row_start) + " … " + sg(+last.toFixed(3)) +
-            " in";
-    } else if (p.row_start) {
-        txt += " at " + O + " " + sg(p.row_start) + " in";
-    }
-    $("sw-estimate").textContent = txt + ", relative to the current position: " + n +
-        " stops, ~" + (t < 90 ? Math.round(t) + " s" : (t / 60).toFixed(1) + " min") +
-        ". Head returns to its start; laser is switched off at the end.";
+    var p = sweepDescribe();
+    $("sw-error").textContent = p ? "" : $("sw-estimate").textContent;
+    $("sw-error").style.display = p ? "none" : "";
     return p;
 }
-["sw-axis", "sw-start", "sw-end", "sw-step", "sw-cross", "sw-detail", "sw-texture", "sw-rows", "sw-rowsp", "sw-row0",
-    "sw-headings", "sw-length", "sw-mode", "sw-speed", "sw-twopass"].forEach(function (id) {
+
+function sweepDescribe() {
+    var p = sweepParams();
+    if (!(p.end > 0) || !(p.width > 0) || !(p.speed > 0 && p.speed <= 2)) {
+        $("sw-estimate").textContent = "Set a " + (p.mount === "side" ? "height" : "length") +
+            " and width above 0 and a speed up to 2 in/s.";
+        return null;
+    }
+    if (p.rows > 20) {
+        $("sw-estimate").textContent = "Width can be at most " + 20 * MAX_ROW_SPACING + " in (20 rows).";
+        return null;
+    }
+    var A = p.axis.toUpperCase(), OA = p.axis === "y" ? "X" : "Y";
+    var len = p.end, sp = p.row_spacing, hi = p.texture_quality === "high";
+    var place = "Place the head so the middle of the laser line is on the corner of the area nearest X0, Y0. " +
+        "The scan covers " + len + " in toward +" + A + " and " + p.width + " in toward +" + OA + ": " +
+        (p.rows > 1 ? p.rows + " rows, " + sp + " in apart" : "1 row") + ". ";
+    if (p.mount === "side") {
+        var RA = p.row_axis.toUpperCase();
+        place = "Head fitted on its side, facing " + p.view_axis.toUpperCase() +
+            "− toward the object. Place it so the middle of the laser line is on the lowest corner of the " +
+            "area to scan: lowest Z, and the end nearest " + RA + "0. The scan covers " + len +
+            " in upward (+Z) and " + p.width + " in toward +" + RA + ": " +
+            (p.rows > 1 ? p.rows + " rows, " + sp + " in apart" : "1 row") + ". ";
+    }
+    sweepPlace = place;
+    var lstep = p.detail === "standard" ? 0.04 : 0.01;  // processed lines: 0.04 in default
+    var perFrame = (p.detail === "best" ? Math.max(1, 0.01 * 62 / p.speed) : 1) * (p.two_pass ? 0.12 : 0.06);
+    if (p.cross) {
+        // every direction covers the same area (continuous.cross_layout)
+        var nd = p.cross_headings.length + 1;
+        var wid = p.rows > 1 ? p.width : len;
+        var nx = p.rows > 1 ? Math.max(1, Math.ceil(len / sp - 1e-6)) : 1;
+        var inY = len * p.rows, inX = wid * nx;                 // inches of sweep per direction
+        var sw = nd === 4 ? 2 : 1;
+        var laser = (((len + 0.6) / p.speed + 7) * p.rows + ((wid + 0.6) / p.speed + 7) * nx) * sw;
+        if (p.two_pass) { laser *= 2; }
+        var photo = !p.texture ? 0 :
+            ((len + 0.6) / (hi ? 0.06 : 0.2) + 8) * p.rows +                    // first direction
+            ((len + 0.6) / 0.2 + 8) * p.rows * (sw - 1) + ((wid + 0.6) / 0.2 + 8) * nx * sw;
+        var gb = !p.texture ? 0 : inY * (hi ? 0.17 : 0.045) + (inY * (sw - 1) + inX * sw) * 0.045;
+        $("sw-estimate").textContent = place + "After the first direction you are asked to turn the camera head " +
+            (nd === 4 ? "a quarter turn three times (+90°, 180°, -90°)" : "to +90° (clockwise from above)") +
+            " and the same area is swept again each time. About " + fmtTime(laser + photo) + " of motion" +
+            (p.texture ? " (" + fmtTime(photo) + " of it photo passes" +
+                (hi ? ", 4K in the first direction only" : "") + "; ~" + (+gb.toFixed(1)) + " GB of photos)" : "") +
+            " plus processing and your turns of the head. Needs about 3 in of extra travel around the area; " +
+            "the scan checks before it moves." +
+            (p.rows === 1 ? " With a single row the turned sweeps cover the length, not the width." : "");
+        return p;
+    }
+    var tmove = (((len + 0.6) / p.speed + 3) * (p.two_pass ? 2 : 1) + 4) * p.rows;
+    var tproc = len / lstep * p.rows * perFrame + 8 + (p.texture ? (hi ? 150 : 70) : 0);
+    var ttex = p.texture ? ((len + 0.6) / (hi ? 0.06 : 0.2) + 8) * p.rows : 0;
+    $("sw-estimate").textContent = place +
+        (p.two_pass ? "Each row is swept twice (laser off, then on). " : "") +
+        (p.texture ? "A photo pass with the laser off is made first (" + fmtTime(ttex) +
+            (hi ? ", 4K, ~" + Math.round(len * p.rows * 0.17 * 10) / 10 + " GB of photos" : "") + "). " : "") +
+        "About " + fmtTime(tmove) + " of motion and " + fmtTime(tproc) +
+        " of processing. The head returns to its start and the laser is switched off at the end.";
+    return p;
+}
+["sw-axis", "sw-dist", "sw-cross", "sw-detail", "sw-texture", "sw-width",
+    "sw-speed", "sw-twopass"].forEach(function (id) {
     $(id).oninput = sweepEstimate;
     $(id).onchange = sweepEstimate;
 });
@@ -442,13 +245,9 @@ function hideSweepConfirm() {
 $("btn-sweep").onclick = function () {
     var p = sweepEstimate();
     if (!p) { return; }
-    var n = Math.round((p.end - p.start) / p.step) + 1;
     pendingSweep = p;
-    $("sw-confirm-msg").textContent = "Start this " + (p.mode === "continuous" ? "continuous " : "") +
-        (p.headings ? "multi-heading " :
-        (p.rows > 1 ? p.rows + "-row " : "")) +
-        "sweep? " + $("sw-estimate").textContent.split(", relative")[0] +
-        ", relative to where the head is now. " +
+    $("sw-confirm-msg").textContent = "Start this " + (p.rows > 1 ? p.rows + "-row " : "") +
+        "scan? " + sweepPlace +
         "Make sure the head clears the part over the whole area and keep hands clear.";
     $("sw-confirm").style.display = "block";
 };
@@ -458,58 +257,85 @@ $("sw-confirm-go").onclick = function () {
     if (p) { startOp("/sweep", p, "Sweep"); }
 };
 $("sw-confirm-cancel").onclick = hideSweepConfirm;
-["sw-axis", "sw-start", "sw-end", "sw-step", "sw-name", "sw-rows", "sw-rowsp", "sw-row0",
-    "sw-headings", "sw-length", "sw-mode", "sw-speed", "sw-twopass"].forEach(function (id) {
+["sw-axis", "sw-dist", "sw-name", "sw-width", "sw-cross", "sw-detail", "sw-texture",
+    "sw-speed", "sw-twopass"].forEach(function (id) {
     $(id).addEventListener("input", hideSweepConfirm);   // parameters changed: re-confirm
 });
 
 // ---------------------------------------------------------------- sessions
 
 var sessions = [];
-var selected = null;
+var selected = null;      // the scan shown in the 3D preview
+var expanded = null;      // the scan whose card is open in the list
 
 function fmt(v, d) { return (v === undefined || v === null) ? "–" : v.toFixed(d); }
 
+// The list shows only name and date (plus a note while a scan has no
+// result yet); the numbers are on the selected row.
 function sessionMeta(s) {
     var bits = [];
     if (s.created) { bits.push(s.created.replace(/:\d\d$/, "")); }
-    var st = s.stats;
-    if (st) {
-        bits.push(Math.round(st.n_points / 1000) + "k pts");
-        if (st.detail && st.detail !== "standard") { bits.push(st.detail); }
-        if (st.smooth === "strong") { bits.push("stronger smoothing"); }
-        if (st.too_large_for) { bits.push("too large for " + st.too_large_for + " here"); }
-        if (st.top) { bits.push("top " + fmt(st.top.height_mm, 2) + " mm"); }
-    } else if (s.kind === "sweep") {
-        bits.push(s.complete === false ? "incomplete" : "not processed");
-    } else {
-        bits.push((s.kind || "scan") + ", " + (s.frames || 0) + " frames");
-    }
+    if (!s.stats) { bits.push(s.complete === false ? "incomplete" : "not processed"); }
+    return bits.join("\n");
+}
+
+function sessionDetail(s) {
+    var bits = [], st = s.stats;
+    if (!st) { return ""; }
+    bits.push(Math.round(st.n_points / 1000) + "k pts");
+    if (st.detail && st.detail !== "standard") { bits.push(st.detail); }
+    if (st.smooth === "strong") { bits.push("stronger smoothing"); }
+    if (st.too_large_for) { bits.push("too large for " + st.too_large_for + " here"); }
+    if (st.top) { bits.push("top " + fmt(st.top.height_mm, 2) + " mm"); }
     return bits.join(" · ");
 }
 
 function renderSessions() {
     var box = $("sessions");
     box.innerHTML = "";
+    $("scan-filter").style.display = sessions.length ? "" : "none";
     if (!sessions.length) {
         box.innerHTML = '<div class="hint">No scans yet.</div>';
         return;
     }
-    sessions.forEach(function (s) {
+    var q = $("scan-filter").value.trim().toLowerCase();
+    var shown = sessions.filter(function (s) { return !q || s.session.toLowerCase().indexOf(q) !== -1; });
+    if (!shown.length) {
+        box.innerHTML = '<div class="hint">No scan names contain "' + q.replace(/[&<>"]/g, "") + '".</div>';
+        return;
+    }
+    shown.forEach(function (s) {
         var row = document.createElement("div");
-        row.className = "srow" + (selected === s.session ? " sel" : "");
+        var open = expanded === s.session;
+        row.className = "srow" + (selected === s.session ? " sel" : "") + (open ? " open" : "");
         var art = BASE + "/artifact/scans/" + encodeURIComponent(s.session) + "/";
-        row.innerHTML = '<div class="nm"></div><div class="meta"></div>' +
-            '<div class="acts">' +
-            (s.stats ? '<a href="' + BASE + "/export/stl?session=" + encodeURIComponent(s.session) +
+        var isCont = s.kind === "continuous" || s.kind === "cross";
+        var hasTex = s.stats && s.stats.texture && !s.stats.texture.error;
+        var canReproc = s.kind === "sweep" || s.stats;
+        var canTexture = s.kind === "continuous" && s.stats && s.stats.mount !== "side";
+        var canFill = (s.kind === "sweep" || s.kind === "continuous") && s.stats && !s.stats.registration;
+        var group = function (label, html) {
+            return html ? '<div class="sgroup"><span class="glabel">' + label + '</span>' + html + '</div>' : "";
+        };
+        row.innerHTML = '<div class="shead"><img class="thumb" loading="lazy" alt="">' +
+            '<div class="stext"><div class="nm"></div><div class="meta"></div></div>' +
+            '<span class="chev">' + (open ? "\u25be" : "\u25b8") + '</span></div>' +
+            '<div class="sbody">' +
+            '<div class="meta detail"></div>' +
+            (s.stats ? '<div class="sgroup"><button class="small primary" data-act="load" title="Show this ' +
+                'scan in the 3D preview and make it the one Cut a copy works on.">' +
+                (selected === s.session ? "Reload" : "Load") + '</button></div>' : "") +
+            group("Download", (s.stats ? '<a href="' + BASE + "/export/stl?session=" + encodeURIComponent(s.session) +
                 '" download title="Closed solid of the part (mm), base 2 mm below the table">STL</a>' +
                 '<a href="' + BASE + "/export/stl?crop=all&session=" + encodeURIComponent(s.session) +
                 '" download title="Closed solid of the whole scanned area">STL (all)</a>' +
                 '<a href="' + art + 'cloud.ply" download title="Raw point cloud (mm)">PLY</a>' : "") +
-            (s.kind === "sweep" || s.stats ?
-                '<button class="small" data-act="process">Re-process</button>' : "") +
-            ((s.kind === "continuous" || s.kind === "cross") && s.stats ?
-                '<select class="small" data-act="detail" title="Process this scan again from its ' +
+                (hasTex ? '<a href="' + BASE + "/export/obj?session=" + encodeURIComponent(s.session) +
+                '" download title="Textured mesh (mm): model.obj, model.mtl and texture.jpg in one zip">OBJ</a>' +
+                '<a href="' + art + 'texture.jpg" target="_blank" title="Overhead photo-mosaic of the part (' +
+                s.stats.texture.texel_mm + ' mm per pixel)">Photo</a>' : "")) +
+            group("Process again", (canReproc ? '<button class="small" data-act="process">Re-process</button>' : "") +
+                (isCont && s.stats ? '<select class="small" data-act="detail" title="Process this scan again from its ' +
                 'stored frames at another detail. Standard: a line about every millimetre, 1 mm ' +
                 'surface. Fine: a line every 0.25 mm, 0.25 mm surface. Best: as Fine, with the ' +
                 'frames in between averaged in and the surface smoothed (edges kept). No machine ' +
@@ -518,26 +344,25 @@ function renderSessions() {
                     return '<option value="' + dv + '"' +
                         ((s.stats.detail || "standard") === dv ? " selected" : "") + '>' +
                         dv.charAt(0).toUpperCase() + dv.slice(1) + '</option>';
-                }).join("") + '</select>' : "") +
-            (s.stats && s.stats.texture && !s.stats.texture.error ?
-                '<a href="' + BASE + "/export/obj?session=" + encodeURIComponent(s.session) +
-                '" download title="Textured mesh (mm): model.obj, model.mtl and texture.jpg in one zip">OBJ</a>' +
-                '<a href="' + art + 'texture.jpg" target="_blank" title="Overhead photo-mosaic of the part (' +
-                s.stats.texture.texel_mm + ' mm per pixel)">Photo</a>' : "") +
-            (s.kind === "continuous" && s.stats ?
-                '<button class="small" data-act="texture" title="Sweep the scan again with the laser ' +
+                }).join("") + '</select>' : "")) +
+            group("Scan again (machine moves)", (canTexture ? '<button class="small" data-act="texture" title="Sweep the scan again with the laser ' +
                 'off, as a photo pass, and map the colours onto the surface (textured OBJ, overhead ' +
                 'photo). The part must not have moved since the scan. The machine moves.">' +
                 (s.stats.texture ? "Redo texture" : "Add texture") + '</button>' : "") +
-            ((s.kind === "sweep" || s.kind === "continuous") && s.stats && !s.stats.registration ?
-                '<button class="small" data-act="fillgaps" title="Sweep again what the scan is ' +
+                (canFill ? '<button class="small" data-act="fillgaps" title="Sweep again what the scan is ' +
                 'missing and merge it in: first any stretches the camera gave no frames for ' +
                 '(camera drop-out, continuous scans), otherwise the positions where the part ' +
                 'has holes (stop-and-go). The machine moves.">' +
-                'Fill gaps</button>' : "") +
+                'Fill gaps</button>' : "")) +
+            (!s.stats && !canReproc ? '<div class="meta">Nothing to download or process for this scan.</div>' : "") +
             "</div>";
         row.querySelector(".nm").textContent = s.session;
         row.querySelector(".meta").textContent = sessionMeta(s);
+        row.querySelector(".detail").textContent = sessionDetail(s);
+        // the height map every processed scan already has, as the picture (a few kB)
+        var th = row.querySelector(".thumb");
+        th.onerror = function () { th.style.visibility = "hidden"; };
+        th.src = art + "heightmap.png" + (s.stats && s.stats.processed ? "?t=" + encodeURIComponent(s.stats.processed) : "");
         var dsel = row.querySelector('select[data-act="detail"]');
         if (dsel) {
             dsel.onclick = function (e) { e.stopPropagation(); };
@@ -550,6 +375,11 @@ function renderSessions() {
         row.onclick = function (e) {
             if (e.target.tagName === "A" || e.target.tagName === "SELECT" ||
                 e.target.tagName === "OPTION") { return; }
+            if (e.target.dataset && e.target.dataset.act === "load") {
+                e.stopPropagation();
+                selectSession(s);
+                return;
+            }
             if (e.target.dataset && e.target.dataset.act === "process") {
                 e.stopPropagation();
                 var pb = { session: s.session };
@@ -593,23 +423,30 @@ function renderSessions() {
                 startOp("/fillgaps", { session: s.session }, "Filling gaps in " + s.session);
                 return;
             }
-            selectSession(s);
+            // the card's header opens or closes it; the scan is shown by its Load button
+            if (e.target.closest && e.target.closest(".sbody")) { return; }
+            expanded = expanded === s.session ? null : s.session;
+            renderSessions();
         };
         box.appendChild(row);
     });
 }
 
+$("scan-filter").oninput = renderSessions;
+
 function refreshSessions(thenSelect) {
     return api("GET", "/sessions").then(function (list) {
-        sessions = list;
+        // newest first by date, whatever the names are; undated ones last
+        sessions = list.slice().sort(function (a, b) {
+            return (b.created || "").localeCompare(a.created || "") || b.session.localeCompare(a.session);
+        });
         renderSessions();
         if (thenSelect) {
             var s = list.filter(function (x) { return x.session === thenSelect; })[0];
             if (s) { selectSession(s); }
-        } else if (!selected) {
-            var first = list.filter(function (x) {
-                return QS.session ? x.session === QS.session : x.stats;
-            })[0];
+        } else if (!selected && QS.session) {
+            // nothing is shown until asked for: the Load button, or ?session=<name> in the URL
+            var first = list.filter(function (x) { return x.session === QS.session; })[0];
             if (first) { selectSession(first); }
         }
     }).catch(function () {
@@ -648,7 +485,7 @@ function copyText(c) {
 
 function showCopy(s) {
     copySession = s && s.stats ? s.session : null;
-    $("cp-for").textContent = copySession ? "Scan: " + copySession : "Select a processed scan above.";
+    $("cp-for").textContent = copySession ? "Scan: " + copySession : "Load a processed scan from the list above.";
     $("cp-go").disabled = !copySession;
     var c = s && s.copy;
     $("cp-result").textContent = c ? copyText(c) + " (made " + c.created + ")" : "";
@@ -720,6 +557,7 @@ function selectSession(s) {
     renderSessions();
     showCopy(s);
     if (!s.stats) {
+        trimLoaded(null);
         $("v-path-wrap").style.display = "none";
         $("v-empty").textContent = s.kind === "sweep" ?
             "This scan hasn't been processed — use Re-process." :
@@ -750,6 +588,7 @@ function selectSession(s) {
                     step: tx.walls.step || 1 }
                     : null } : null });
         $("v-color").style.display = viewer.hasPhoto() ? "" : "none";
+        trimLoaded(s);
         loadToolpath(s);
         if (QS.view) { viewer.view(QS.view); QS.view = null; }
         $("v-empty").style.display = "none";
@@ -763,8 +602,11 @@ function selectSession(s) {
 
 function showInfo(s) {
     var st = s.stats, t = st.top, lines = [];
-    lines.push("<b>" + st.n_points.toLocaleString() + "</b> points from " + st.n_shots +
-        " shots · table rms " + fmt(st.table.rms_mm, 2) + " mm");
+    // a scan of an object beside the machine has no table: say how it was seen instead
+    lines.push("<b>" + st.n_points.toLocaleString() + "</b> points from " + st.n_shots + " shots · " +
+        (st.table ? "table rms " + fmt(st.table.rms_mm, 2) + " mm" :
+         "side scan" + (st.view ? ", camera looking along " + (st.view.sign > 0 ? "+" : "−") +
+             st.view.axis.toUpperCase() : "")));
     if (t) {
         var ex = t.extent_mm, dx = ex.x[1] - ex.x[0], dy = ex.y[1] - ex.y[0];
         lines.push("Top <b>" + fmt(t.height_mm, 2) + " mm</b> (" + fmt(t.height_mm / 25.4, 3) +
@@ -789,6 +631,8 @@ function showLegend() {
         $("v-legend").style.display = "none";
         return;
     }
+    $("v-legend-title").textContent = viewer.data && viewer.data.meta && viewer.data.meta.mount === "side" ?
+        "depth toward the camera" : "height above table";
     var l = viewer.legend();
     $("v-legend-bar").style.background = l.gradient;
     $("v-legend-min").textContent = l.min.toFixed(1) + " mm";
@@ -830,6 +674,7 @@ function pollLive(st) {
         live = { session: L.session, from: 0, busy: false };
         if (!viewer) { viewer = new ScanViewer($("viewer"), { onPick: showPicks }); }
         viewer.startLive(Math.max(50000, L.total * 4000));
+        trimLoaded(null);                          // a new scan: nothing hidden
         selected = null;
         renderSessions();
         $("v-empty").style.display = "none";
@@ -892,12 +737,305 @@ $("v-psize").oninput = function () {
     if (viewer) { viewer.setPointSize(parseFloat($("v-psize").value)); }
 };
 
+// ---------------------------------------------------------------- model tools
+
+// Edits of the loaded scan's model, kept with the scan by the daemon (POST
+// /edit, edits.json) and applied by the viewer and the STL export; nothing
+// is changed in the scan itself, so each can be taken back.
+//   Reorient        rotate about the vertical, then pitch about X
+//   Discard below   a horizontal plane in Z; what is under it is left out
+//                   (the table, or a support the part stood on). It cuts
+//                   the model as it is turned, whichever was set first.
+// While either tool is open the viewer shows its reference grid.
+var editScan = null;          // the loaded scan's entry (sessions[]) the tools work on
+var editTool = null;          // "orient" | "trim" | null: the open tool
+
+function editsSaved() { return (editScan && editScan.edits) || {}; }
+function trimSaved() {
+    var z = editsSaved().below_mm;
+    return z === undefined || z === null ? null : z;
+}
+function orientSaved() {
+    return { rot: editsSaved().rotate_deg || 0, pitch: editsSaved().pitch_deg || 0 };
+}
+
+// A side scan's "below" is "behind": its depth runs toward the camera.
+function editSide() { return !!(editScan && editScan.stats && editScan.stats.mount === "side"); }
+
+function trimLoaded(s) {       // a scan was put in the viewer (or the viewer emptied)
+    editScan = s && s.stats ? s : null;
+    $("v-tools").style.display = editScan ? "" : "none";
+    editClose();
+}
+
+function editClose() {         // leave the open tool: back to what is saved for the scan
+    editTool = null;
+    $("v-trim-panel").style.display = "none";
+    $("v-orient-panel").style.display = "none";
+    var z = trimSaved(), o = orientSaved(), turned = !!(o.rot || o.pitch);
+    $("v-trim").className = z !== null ? "on" : "";
+    var word = editSide() ? "behind" : "below";
+    $("v-trim").textContent = z !== null ? "Discarding " + word + " " + z.toFixed(1) + " mm" :
+        "Discard " + word + "…";
+    $("v-trim-title").textContent = "Discard " + word + " plane";
+    $("v-orient").className = turned ? "on" : "";
+    $("v-orient").textContent = turned ? "Reoriented " + o.rot + "° / " + o.pitch + "°" : "Reorient…";
+    if (viewer) {
+        viewer.showRefGrid(false);
+        viewer.setOrient(o.rot, o.pitch);
+        viewer.setTrim(z, false);
+    }
+}
+
+function editOpen(tool) {
+    if (!editScan || !viewer || !viewer.data) { return false; }
+    if (editTool === tool) { editClose(); return false; }
+    editClose();
+    editTool = tool;
+    $("v-" + tool + "-panel").style.display = "";
+    viewer.showRefGrid(true);
+    return true;
+}
+
+function editStore(patch, noteId) {
+    var s = editScan;
+    patch.session = s.session;
+    api("POST", "/edit", patch).then(function (r) {
+        s.edits = r.edits;
+        if (editScan === s) { editClose(); }
+    }).catch(function (e) {
+        $(noteId).textContent = "Could not save: " + e.message;
+    });
+}
+
+// ---- reorient
+
+function orientShow(rot, pitch) {
+    rot = Math.max(-180, Math.min(180, rot || 0));
+    pitch = Math.max(-90, Math.min(90, pitch || 0));
+    $("v-rot").value = rot;
+    $("v-rot-slider").value = rot;
+    $("v-pitch").value = pitch;
+    $("v-pitch-slider").value = pitch;
+    viewer.setOrient(rot, pitch);
+    var o = orientSaved(), same = Math.abs(o.rot - rot) < 0.01 && Math.abs(o.pitch - pitch) < 0.01;
+    $("v-orient-note").textContent = same ? (rot || pitch ? "Saved for this scan." : "") :
+        "Not saved yet." + (trimSaved() !== null ?
+            " The discard plane stays at " + trimSaved().toFixed(1) + " mm: check it after turning." : "");
+}
+
+$("v-orient").onclick = function () {
+    if (editOpen("orient")) { orientShow(orientSaved().rot, orientSaved().pitch); }
+};
+[["v-rot", "v-rot-slider"], ["v-pitch", "v-pitch-slider"]].forEach(function (pair) {
+    $(pair[1]).oninput = function () {
+        $(pair[0]).value = $(pair[1]).value;
+        orientShow(parseFloat($("v-rot").value), parseFloat($("v-pitch").value));
+    };
+    $(pair[0]).onchange = function () {
+        orientShow(parseFloat($("v-rot").value), parseFloat($("v-pitch").value));
+    };
+});
+$("v-orient-zero").onclick = function () { orientShow(0, 0); };
+$("v-orient-cancel").onclick = editClose;
+$("v-orient-save").onclick = function () {
+    editStore({ rotate_deg: parseFloat($("v-rot").value) || 0,
+        pitch_deg: parseFloat($("v-pitch").value) || 0 }, "v-orient-note");
+};
+
+// ---- discard below plane
+
+function trimShow(z) {         // the plane moved, in the tool
+    $("v-trim-z").value = z.toFixed(1);
+    $("v-trim-slider").value = z;
+    $("v-trim-in").textContent = "(" + (z / 25.4).toFixed(3) +
+        (editSide() ? " in toward the camera)" : " in above the table)");
+    viewer.setTrim(z, true);
+    var saved = trimSaved();
+    $("v-trim-note").textContent = saved === null ? "Not saved yet: the whole scan is still exported." :
+        Math.abs(saved - z) < 0.05 ? "Saved for this scan." :
+        "Saved height is " + saved.toFixed(1) + " mm; this one is not saved yet.";
+}
+
+$("v-trim").onclick = function () {
+    if (!editOpen("trim")) { return; }
+    var r = viewer.heightRange(), lo = Math.floor(r[0] * 10) / 10, hi = Math.ceil(r[1] * 10) / 10;
+    $("v-trim-slider").min = $("v-trim-z").min = lo;
+    $("v-trim-slider").max = $("v-trim-z").max = hi;
+    $("v-trim-clear").style.display = trimSaved() !== null ? "" : "none";
+    // start at the saved height, or just above the table
+    trimShow(trimSaved() !== null ? trimSaved() : Math.min(hi, 1.0));
+};
+$("v-trim-slider").oninput = function () { trimShow(parseFloat($("v-trim-slider").value)); };
+$("v-trim-z").onchange = function () {
+    var z = parseFloat($("v-trim-z").value);
+    if (!isNaN(z)) { trimShow(z); }
+};
+$("v-trim-cancel").onclick = editClose;
+$("v-trim-save").onclick = function () {
+    var z = parseFloat($("v-trim-z").value);
+    if (!isNaN(z)) { editStore({ below_mm: z }, "v-trim-note"); }
+};
+$("v-trim-clear").onclick = function () { editStore({ below_mm: null }, "v-trim-note"); };
+
+// ---------------------------------------------------------------- calibration
+
+// A scan needs three calibrations (camera lens, camera position, laser
+// line: scand's calibrate.py). Until all exist, Start Sweep is replaced by
+// a Calibrate button with a note; the Calibrate button at the top is always
+// there. The dialog runs the three steps on the printed checkerboard.
+var CAL_STEPS = ["lens", "mount", "laser"];
+var CAL_KEY = { lens: "camera", mount: "mount", laser: "laser" };    // names in /status
+var calState = null;
+var calOpen = false;
+var calSquareSet = false;      // the square size has been filled in from the daemon once
+var calRunning = null;         // the step this page saw running last
+var calNote = {};              // step -> {text, err}: how its last run here ended
+
+function calEl(step, part) { return $("cal-" + step + (part ? "-" + part : "")); }
+
+function showCalibration(cal, st) {
+    calState = cal;
+    st = st || {};
+    // beside the machine the head's orientation is assumed from the mount:
+    // the lens and laser steps are enough there (ready_side)
+    var ready = !!cal.ready;
+    var canScan = $("sw-mount").value === "side" ? !!(cal.ready_side || cal.ready) : ready;
+    $("btn-sweep").style.display = canScan ? "" : "none";
+    $("btn-sweep-cal").style.display = canScan ? "none" : "";
+    $("sw-calnote").style.display = canScan ? "none" : "";
+    if (!canScan) { hideSweepConfirm(); }
+
+    var busy = st.state === "busy";
+    var running = busy && /^cal_/.test(st.op || "") ? st.op.slice(4) : null;
+    // a step that was running a moment ago has just ended: keep how it ended
+    if (calRunning && calRunning !== running) {
+        calNote[calRunning] = st.error ? { text: st.error, err: true } :
+            { text: st.message === "aborted" ? "Stopped." : (st.message || ""), err: false };
+    }
+    if (running) { delete calNote[running]; }
+    calRunning = running;
+
+    var detail = cal.detail || {};
+    if (!calSquareSet && cal.square_mm) {
+        $("cal-square").value = cal.square_mm;
+        calSquareSet = true;
+    }
+    var missing = 0;
+    CAL_STEPS.forEach(function (step, i) {
+        var d = detail[CAL_KEY[step]] || { done: !!cal[CAL_KEY[step]] };
+        if (!d.done) { missing++; }
+        var again = d.done && (d.stale || d.grade === "poor");
+        calEl(step).className = "calstep" + (d.done ? (again ? " check" : " done") : "") +
+            (running === step ? " active" : "");
+        calEl(step, "result").textContent = !d.done ? "" :
+            [d.summary, d.when ? "made " + d.when : ""].filter(Boolean).join(" · ") +
+            (d.grade === "poor" ? ". The result is poor: run this step again." :
+             d.stale ? ". An earlier step has been redone since: run this one again." : "");
+        // the steps build on each other
+        var prereq = i === 0 || CAL_STEPS.slice(0, i).every(function (s) { return cal[CAL_KEY[s]]; });
+        var btn = calEl(step).querySelector("[data-cal]"), stop = calEl(step).querySelector("[data-calstop]");
+        btn.disabled = busy || !prereq;
+        btn.title = !prereq ? "Do the steps above first" : busy && !running ? "The scanner is busy" : "";
+        if (btn.dataset.armed !== "1") { btn.textContent = d.done ? "Run again" : btn.dataset.label; }
+        btn.style.display = running === step ? "none" : "";
+        stop.style.display = running === step && step !== "laser" ? "" : "none";
+        var pr = st.progress || { done: 0, total: 0 };
+        calEl(step, "progress").style.display = running === step && pr.total ? "block" : "none";
+        calEl(step, "progress").firstChild.style.width =
+            (pr.total ? 100 * pr.done / pr.total : 0).toFixed(1) + "%";
+        var line = calEl(step, "status");
+        if (running === step) {
+            line.textContent = st.phase || "Starting…";
+            line.className = "statusline";
+        } else {
+            line.textContent = calNote[step] ? calNote[step].text : "";
+            line.className = "statusline" + (calNote[step] && calNote[step].err ? " err" : "");
+        }
+    });
+    $("cal-summary").textContent = ready ? "The scanner is calibrated." :
+        missing === 3 ? "The scanner has not been calibrated yet." :
+        missing + " of 3 calibration steps still to do.";
+}
+
+function calStart(step, btn) {
+    var body = {};
+    if (step === "lens") {
+        body.square_mm = parseFloat($("cal-square").value);
+        if (!(body.square_mm > 0)) {
+            calNote[step] = { text: "Enter the size of the checkerboard's squares first.", err: true };
+            return showCalibration(calState, {});
+        }
+    } else if (btn.dataset.armed !== "1") {
+        // two clicks before the machine moves (confirm() is blocked in the dashboard)
+        btn.dataset.armed = "1";
+        btn.textContent = "Machine will move — confirm";
+        btn.className = "danger";
+        setTimeout(function () {
+            btn.dataset.armed = "";
+            btn.className = "primary";
+            btn.textContent = btn.dataset.label;
+        }, 6000);
+        return;
+    }
+    btn.dataset.armed = "";
+    btn.className = "primary";
+    delete calNote[step];
+    api("POST", "/calibrate/" + step, body).then(function () {
+        calRunning = step;
+        poll();
+    }).catch(function (e) {
+        calNote[step] = { text: e.message, err: true };
+        showCalibration(calState, {});
+    });
+}
+
+Array.prototype.forEach.call(document.querySelectorAll("[data-cal]"), function (btn) {
+    btn.onclick = function () { calStart(btn.dataset.cal, btn); };
+});
+Array.prototype.forEach.call(document.querySelectorAll("[data-calstop]"), function (btn) {
+    btn.onclick = function () { api("POST", "/abort"); };
+});
+
+// The camera picture in the dialog: one request at a time, about one a
+// second, only while the dialog is open.
+function calPreview() {
+    if (!calOpen) { return; }
+    var img = new Image();
+    img.onload = function () {
+        $("cal-preview").src = img.src;
+        $("cal-preview-msg").style.display = "none";
+        setTimeout(calPreview, 700);
+    };
+    img.onerror = function () {
+        $("cal-preview-msg").textContent = "No picture from the camera right now.";
+        $("cal-preview-msg").style.display = "flex";
+        setTimeout(calPreview, 3000);
+    };
+    img.src = BASE + "/calibrate/preview.jpg?t=" + Date.now();
+}
+
+function openCalibration() {
+    $("cal-overlay").className = "overlay show";
+    if (!calOpen) { calOpen = true; calPreview(); }
+}
+function closeCalibration() {
+    $("cal-overlay").className = "overlay";
+    calOpen = false;
+}
+
+$("btn-calibrate").onclick = openCalibration;
+$("btn-sweep-cal").onclick = openCalibration;
+$("cal-close").onclick = closeCalibration;
+$("cal-overlay").onclick = function (e) { if (e.target === $("cal-overlay")) { closeCalibration(); } };
+
 // ---------------------------------------------------------------- polling
 
-function setPill(id, text, cls) {
-    var el = $(id);
-    el.textContent = text;
-    el.className = "pill" + (cls ? " " + cls : "");
+// Nothing is shown at the top while all is well; a note appears there only
+// when the scanner service or the machine cannot be reached.
+function topAlert(text) {
+    $("top-alert").textContent = text || "";
+    $("top-alert").style.display = text ? "" : "none";
 }
 
 var prevBusy = false;
@@ -906,16 +1044,17 @@ var prevOp = null;
 function poll() {
     api("GET", "/status").then(function (st) {
         var busy = st.state === "busy";
-        setPill("pill-daemon", "daemon: " + (busy ? st.op : "idle"), busy ? "busy" : "ok");
         var m = st.machine || {};
-        setPill("pill-machine", "machine: " + m.state,
-            m.state === "idle" ? "ok" : m.state === "unreachable" ? "err" : "busy");
-        setPill("pill-cal",
-            st.have_mount_cal ? "cal: hand-eye" : "cal: nominal mount",
-            st.have_mount_cal ? "ok" : "busy");
+        topAlert(m.state === "unreachable" ? "Machine not reachable" : "");
 
-        ["btn-reference", "btn-locate", "btn-scan", "btn-dryrun", "btn-sweep", "sw-confirm-go"].forEach(function (id) {
-            $(id).disabled = busy;
+        showCalibration(st.calibration ||
+            { camera: !!st.have_mount_cal, mount: !!st.have_mount_cal, laser: !!st.have_mount_cal,
+              ready: !!st.have_mount_cal }, st);     // a daemon from before /status had "calibration"
+
+        sideScanReady = !!(st.capabilities && st.capabilities.side_scan);
+        $("sw-sidenote").style.display = sweepSideBlocked() ? "" : "none";
+        ["btn-sweep", "sw-confirm-go"].forEach(function (id) {
+            $(id).disabled = busy || sweepSideBlocked();
         });
         $("btn-abort").style.display = busy ? "" : "none";
 
@@ -939,10 +1078,6 @@ function poll() {
         if (st.pan) {
             var changed = st.pan.manual !== panInfo.manual || st.pan.heading !== panInfo.heading;
             panInfo = st.pan;
-            Array.prototype.forEach.call(document.querySelectorAll(".manual-only"), function (el) {
-                el.style.display = panInfo.manual ? "" : "none";
-            });
-            if (document.activeElement !== $("sw-headat")) { $("sw-headat").value = panInfo.heading; }
             if (changed) { sweepEstimate(); }
         }
 
@@ -950,15 +1085,7 @@ function poll() {
         cb.style.display = st.waiting_confirm ? "flex" : "none";
         if (st.waiting_confirm) { $("confirm-msg").textContent = st.waiting_confirm; }
 
-        if (st.last_locate && st.last_locate.found) {
-            $("locate-info").textContent = "Part: " +
-                st.last_locate.bbox_in.map(function (v) { return v.toFixed(2); }).join(", ") +
-                " (in), " + st.last_locate.n_blobs + " blob(s)";
-            if (!bboxFromUI()) { bboxToUI(st.last_locate.bbox_in); }
-        }
-
         if (prevBusy && !busy) {   // an operation just finished
-            mapShown = null;       // force image reload (cache-bust)
             var done = st.last_sweep && st.last_sweep.session;
             if (done && (prevOp === "sweep" || prevOp === "process" || prevOp === "fillgaps" || prevOp === "texture")) {
                 selected = null;   // reload even if it was already shown
@@ -966,15 +1093,13 @@ function poll() {
             } else {
                 refreshSessions();
             }
-            if (st.last_locate && st.last_locate.found) { bboxToUI(st.last_locate.bbox_in); }
         }
         prevBusy = busy;
         prevOp = busy ? st.op : prevOp;
         pollLive(st);
-        refreshMap(st.have_reference, st.last_locate);
     }).catch(function () {
-        setPill("pill-daemon", "daemon: unreachable", "err");
-        ["btn-reference", "btn-locate", "btn-scan", "btn-dryrun", "btn-sweep", "sw-confirm-go"].forEach(function (id) {
+        topAlert("Scanner service not reachable");
+        ["btn-sweep", "sw-confirm-go"].forEach(function (id) {
             $(id).disabled = true;
         });
     });
@@ -987,3 +1112,25 @@ api("GET", "/settings").then(function (s) {
 refreshSessions();
 poll();
 setInterval(poll, 1000);
+
+// ---------------------------------------------------------------- "i" popovers
+
+// Hovering an "i" button shows its text; clicking keeps it open (touch
+// screens have no hover) until the next click anywhere.
+Array.prototype.forEach.call(document.querySelectorAll(".infobtn"), function (btn) {
+    var pop = $(btn.dataset.info), pinned = false;
+    function show(on) {
+        pop.className = "infopop" + (on ? " show" : "");
+        btn.className = "infobtn" + (on && pinned ? " on" : "");
+    }
+    btn.onmouseenter = function () { show(true); };
+    btn.onmouseleave = function () { if (!pinned) { show(false); } };
+    btn.onclick = function (e) {
+        e.stopPropagation();
+        pinned = !pinned;
+        show(pinned);
+    };
+    document.addEventListener("click", function () {
+        if (pinned) { pinned = false; show(false); }
+    });
+});
