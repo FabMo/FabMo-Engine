@@ -35,7 +35,14 @@ describe("VS", () => {
             expect([rt.jogspeed_xy, rt.jogspeed_y, rt.jogspeed_z]).toEqual([6, 6, 4]);
             expect([rt.jogspeed_a, rt.jogspeed_b, rt.jogspeed_c]).toEqual([5, 20, 21]);
             // jog speeds go to G2 at once (as with JS); move speeds ride on the moves
-            expect(rt.sent).toEqual([{ xvm: 360 }, { yvm: 360 }, { zvm: 240 }, { avm: 300 }, { bvm: 1200 }, { cvm: 1260 }]);
+            expect(rt.sent).toEqual([
+                { xvm: 360 },
+                { yvm: 360 },
+                { zvm: 240 },
+                { avm: 300 },
+                { bvm: 1200 },
+                { cvm: 1260 },
+            ]);
             expect([121, 122, 123, 127, 128, 129].map((n) => sysvar(rt, n))).toEqual([3, 3, 1, 6, 6, 4]);
             done();
         });
@@ -76,6 +83,31 @@ describe("VS", () => {
     });
 });
 
+describe("VC", () => {
+    test("stores its four live values, skips the obsolete places, and completes", (done) => {
+        const saved = config.opensbp;
+        const stored = [];
+        config.opensbp = { setMany: (data, cb) => (stored.push(data), cb(null, data)) };
+        //            dia   kickX      kickY      safeZ plunge overlap safeA  (8-12 not implemented)
+        const args = [0.5, undefined, undefined, 0.75, 1, 25, 0.4, 1, 2, 3, "Z", 8];
+        value.VC.call({}, args, () => {
+            config.opensbp = saved;
+            expect(stored).toEqual([{ cutterDia: 0.5, safeZpullUp: 0.75, pocketOverlap: 25, safeApullUp: 0.4 }]);
+            done();
+        });
+    });
+
+    test("the obsolete and not-yet-implemented places have no row in the Fill-In (disptype 0) but keep their position", () => {
+        const p = commands.VC.params;
+        expect(p.length).toBe(12);
+        expect([p[1].disptype, p[2].disptype, p[4].disptype]).toEqual(["0", "0", "0"]);
+        // 8-12 (triggered output) are hidden until the handler implements them
+        expect(p.slice(7).map((x) => x.disptype)).toEqual(["0", "0", "0", "0", "0"]);
+        // the four live ones are the only rows shown
+        expect(p.filter((x) => x.disptype !== "0").length).toBe(4);
+    });
+});
+
 describe("system variable list", () => {
     test("every system variable named in the command table is in the list", () => {
         const missing = [];
@@ -98,7 +130,10 @@ describe("system variable list", () => {
 
     test("a listed variable is read from its place in the config tree", () => {
         const saved = { opensbp: config.opensbp, machine: config.machine };
-        config.opensbp = { get: (k) => ({ cutterDia: 0.25, pocketOverlap: 50 })[k], _cache: { tempVariables: {}, variables: {} } };
+        config.opensbp = {
+            get: (k) => ({ cutterDia: 0.25, pocketOverlap: 50 })[k],
+            _cache: { tempVariables: {}, variables: {} },
+        };
         config.machine = { get: (k) => ({ envelope: { xmax: 96 }, manual: { z_jerk: 50 } })[k] };
         const rt = new SBPRuntime();
         try {

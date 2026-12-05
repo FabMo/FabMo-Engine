@@ -939,7 +939,7 @@ SBPRuntime.prototype._update = function () {
 //      args - A list of the arguments that were provided with the command by the user (as strings)
 // Parameter types in sb3_commands.json whose values must evaluate to a number.
 // Option lists (opt), check boxes (ck), strings and the odd legacy types are not checked here.
-var NUMERIC_PARAM_TYPES = /^(dist|distm|distma|distmb|dista|distb|distr|distra|sng|int)$/;
+var NUMERIC_PARAM_TYPES = /^(dist|distm|distmz|distma|distmb|distmc|dista|distb|distr|distra|sng|int)$/;
 
 SBPRuntime.prototype._evaluateArguments = function (command, args) {
     // Scrub the argument list:  extend to the correct length, mark undefined values as undefined

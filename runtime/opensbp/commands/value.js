@@ -31,8 +31,7 @@ exports.VC = function (args, callback) {
         //Safe Z Pull Up
         sbp_values.safeZpullUp = args[3];
     }
-    if (args[4] !== undefined) { 	// Plunge Direction
-    }
+    // args[4] = Plunge Direction (obsolete)
     if (args[5] !== undefined) {
         // % Pocket Overlap for CR and CG commands
         sbp_values.pocketOverlap = args[5];
@@ -41,11 +40,12 @@ exports.VC = function (args, callback) {
         // Safe A Pull Up
         sbp_values.safeApullUp = args[6];
     }
-    args[7] = triggeredOutput		// triggered output switch
-    args[8] = triggerONthreshold		// trigger ON threshold
-    args[9] = triggerOFFthreshold	// trigger OFF threshold
-    args[10] = vertAxisMonitor		// vertical axis monitored
-    args[11] = triggerOutputNum		// triggered output switch #
+    // Not implemented (these are notes, not code -- as code they throw and VC fails):
+    //   args[7]  triggered output switch
+    //   args[8]  trigger ON threshold
+    //   args[9]  trigger OFF threshold
+    //   args[10] vertical axis monitored
+    //   args[11] triggered output switch #
 
     // eslint-disable-next-line no-unused-vars
     config.opensbp.setMany(sbp_values, function (err, values) {
@@ -105,6 +105,14 @@ exports.VL = async function (args, callback) {
     if (args[13] !== undefined) {
         g2_VL.ctm = args[13];
     }
+    // Software Limit Checking ON/OFF
+    if (args[14] !== undefined) {
+        g2_VL.file_limit_checking = args[14];
+    }
+    // Number of Axes to Check
+    if (args[15] !== undefined) {
+        g2_VL.num_axes_to_check = args[15];
+    }
 
     try {
         await config.driver.setManyWrapper(g2_VL);
@@ -113,8 +121,9 @@ exports.VL = async function (args, callback) {
         callback(error);
     }
 };
+
 exports.VN = function (args, callback) {
-    // args[0]: Limits on/off — 1=on, 0=off
+    // args[0]: Hardware Limits on/off — 1=on, 0=off
     // Transient change: stored on runtime for SV to persist later (like movespeed_xy/VS)
     if (args[0] !== undefined) {
         var limits_on = parseFloat(args[0]) !== 0;
@@ -128,6 +137,23 @@ exports.VN = function (args, callback) {
         config.machine.applyLimitInputActions(limits_on);
     }
     // REST OF INPUT DEFINITION for OpenSBP
+    // args[1]: potential Switch 4 Type
+    // args[2]: potential Laser Control
+    // args[3]: BEGINNING OF INPUT DEFS
+    // args[4]: unused for now
+    // args[5]: unused for now
+    // args[6]: unused for now
+    // args[7]: unused for now
+    // args[8]: unused for now
+    // args[9]: unused for now
+    // args[10]: unused for now
+    // args[11]: unused for now
+    // args[12]: unused for now
+    // args[13]: unused for now
+    // args[14]: unused for now
+    // args[15]: BEGINNING OF OUTPUT DEFS
+    // continue ...
+    // end unused args
     callback();
 };
 

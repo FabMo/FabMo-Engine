@@ -3032,7 +3032,7 @@
             "desc": "Whether plunging is a negative (-) or positive (+) value; only use + for special situations     ",
             "abrev": "dirP",
             "typeext": 0,
-            "disptype": "1",
+            "disptype": "0",
             "default": "0",
             "default_desc": "plunge negative",
             "opts": [
@@ -3042,7 +3042,7 @@
                }
             ],
             "sysvar": "0",
-            "type": "sng"
+            "type": "obs"
          },
          {
             "name": "Pocket Overlap",
@@ -3050,7 +3050,7 @@
             "abrev": "pktLp",
             "typeext": 0,
             "disptype": "1",
-            "default": "10",
+            "default": "20",
             "sysvar": 26,
             "range": [
                "0",
@@ -3077,7 +3077,7 @@
             "desc": "Enable Contingent Output Switch that is triggered by vertical move; e.g. for automatic Air Drill activation",
             "abrev": "ctACT",
             "typeext": 0,
-            "disptype": "1",
+            "disptype": "0",
             "default": "0",
             "default_desc": "Off",
             "opts": [],
@@ -3089,7 +3089,7 @@
             "desc": "Sets the ON Threshold; Height below which the designated Output Switch turns ON in plunge of designated axis",
             "abrev": "ctLO",
             "typeext": 0,
-            "disptype": "1",
+            "disptype": "0",
             "default": "",
             "sysvar": 0,
             "range": [
@@ -3103,7 +3103,7 @@
             "desc": "Sets the OFF Threshold; Height above which the designated Output Switch turns OFF in pull up of designated axis",
             "abrev": "ctHI",
             "typeext": 0,
-            "disptype": "1",
+            "disptype": "0",
             "default": "",
             "sysvar": 0,
             "range": [
@@ -3117,7 +3117,7 @@
             "desc": "Trigger on Z axis or A axis motion",
             "abrev": "ctAX",
             "typeext": 0,
-            "disptype": "1",
+            "disptype": "0",
             "default": "Z",
             "sysvar": 0,
             "range": [
@@ -3131,12 +3131,385 @@
             "desc": "Number of the OutPut Switch that is used; #1,2 & 4 Reserved",
             "abrev": "sw",
             "typeext": 0,
-            "disptype": "1",
+            "disptype": "0",
             "default": "8",
             "sysvar": 0,
             "range": [
                "1",
                "12"
+            ],
+            "type": "sng"
+         }
+      ]
+   },
+   "VL": {
+      "cmd": "VL",
+      "name": "Values for Software Limits",
+      "params": [
+         {
+            "name": "Low X Limit",
+            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
+            "abrev": "loX",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "-.5",
+            "sysvar": 101,
+            "range": [
+               null,
+               null
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "High X Limit",
+            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
+            "abrev": "hiX",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "96.5",
+            "sysvar": 102,
+            "range": [
+               null,
+               null
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Low Y Limit",
+            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
+            "abrev": "loY",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "-.5",
+            "sysvar": 103,
+            "range": [
+               null,
+               null
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "High Y Limit",
+            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
+            "abrev": "hiY",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "48.5",
+            "sysvar": 104,
+            "range": [
+               null,
+               null
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Low Z Limit",
+            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
+            "abrev": "loZ",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "-3.0",
+            "sysvar": 105,
+            "range": [
+               null,
+               null
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "High Z Limit",
+            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
+            "abrev": "hiZ",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "8.0",
+            "sysvar": 106,
+            "range": [
+               null,
+               null
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Low A Limit",
+            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
+            "abrev": "loA",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "-3.0",
+            "sysvar": 107,
+            "range": [
+               null,
+               null
+            ],
+            "type": "distma"
+         },
+         {
+            "name": "High A Limit",
+            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
+            "abrev": "hiA",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "8.0",
+            "sysvar": 108,
+            "range": [
+               null,
+               null
+            ],
+            "type": "distma"
+         },
+         {
+            "name": "Low B Limit",
+            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
+            "abrev": "loB",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "-500",
+            "sysvar": 109,
+            "range": [
+               null,
+               null
+            ],
+            "type": "distmb"
+         },
+         {
+            "name": "High B Limit",
+            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
+            "abrev": "hiB",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "500",
+            "sysvar": 110,
+            "range": [
+               null,
+               null
+            ],
+            "type": "distmb"
+         },
+         {
+            "name": "Low C Limit",
+            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
+            "abrev": "loC",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "-500",
+            "sysvar": 111,
+            "range": [
+               null,
+               null
+            ],
+            "type": "distmc"
+         },
+         {
+            "name": "High C Limit",
+            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
+            "abrev": "hiC",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "500",
+            "sysvar": 112,
+            "range": [
+               null,
+               null
+            ],
+            "type": "distmc"
+         },
+         {
+            "name": "File Limit Checking",
+            "desc": "Turn ON or OFF software-based limit checking",
+            "abrev": "ON",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "1",
+            "default_desc": "ON",
+            "opts": [
+               {
+                  "value": "0",
+                  "desc": "0ff"
+               }
+            ],
+            "sysvar": 0,
+            "type": "int"
+         },
+         {
+            "name": "Number of Axes to Check",
+            "desc": "Define how many axes to check",
+            "abrev": "lmNm",
+            "typeext": 0,
+            "default": "5",
+            "sysvar": 0,
+            "range": [
+               null,
+               null
+            ],
+            "type": "int"
+         }
+      ]
+   },
+   "VN": {
+      "cmd": "VN",
+      "name": "Values for Limit Notifier",
+      "params": [
+         {
+            "name": "Limit Switches ON or OFF",
+            "desc": "Turn LIMIT Switches ON or OFF (for the file only, unless stored with SV)",
+            "abrev": "limON",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "1",
+            "default_desc": "Limits ON",
+            "opts": [
+               {
+                  "value": "0",
+                  "desc": "Limits OFF"
+               }
+            ],
+            "sysvar": 46,
+            "type": "sng"
+         }
+      ]
+   },
+   "VR": {
+      "cmd": "VR",
+      "name": "Accel/Decel Ramp",
+      "params": [
+         {
+            "name": "X Jerk Limit",
+            "desc": "Sets Jerk Limit in Current Units for X motion (snappiness of accel/decel) ",
+            "abrev": "mjX",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "75",
+            "sysvar": 141,
+            "range": [
+               "25",
+               "2000"
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Y Jerk Limit",
+            "desc": "Y Jerk Limit follows the X value (setting X sets both); kept as a separate value for future use ",
+            "abrev": "mjY",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "75",
+            "sysvar": 142,
+            "range": [
+               "25",
+               "2000"
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Z Jerk Limit",
+            "desc": "Sets Jerk Limit in Current Units for Z motion (snappiness of accel/decel) ",
+            "abrev": "mjZ",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "50",
+            "sysvar": 143,
+            "range": [
+               "25",
+               "2000"
+            ],
+            "type": "distmz"
+         },
+         {
+            "name": "A Jerk Limit",
+            "desc": "Sets Jerk Limit in Current Units for A motion (snappiness of accel/decel) ",
+            "abrev": "mjA",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "50",
+            "sysvar": 144,
+            "range": [
+               "25",
+               "3000"
+            ],
+            "type": "distma"
+         },
+         {
+            "name": "B Jerk Limit",
+            "desc": "Sets Jerk Limit in Current Units for B motion (snappiness of accel/decel) ",
+            "abrev": "mjB",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "1000",
+            "sysvar": 145,
+            "range": [
+               "25",
+               "3000"
+            ],
+            "type": "distmb"
+         },
+         {
+            "name": "C Jerk Limit",
+            "desc": "Sets Jerk Limit in Current Units for C motion (snappiness of accel/decel) ",
+            "abrev": "mjC",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "1000",
+            "sysvar": 146,
+            "range": [
+               "25",
+               "3000"
+            ],
+            "type": "distmc"
+         },
+         {
+            "name": "Manual Keypad XY Jerk Limit",
+            "desc": "Sets the XY Jerk Limit for manual keypad movements",
+            "abrev": "mjKPXY",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "75",
+            "sysvar": 148,
+            "range": [
+               25,
+               3000
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Manual Keypad Z Jerk Limit",
+            "desc": "Sets the Z Jerk Limit for manual keypad movements",
+            "abrev": "mjKPZ",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "50",
+            "sysvar": 149,
+            "range": [
+               25,
+               3000
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Junction Integration Time",
+            "desc": "Sets aggressiveness of cornering - higher values make corners more aggresive",
+            "abrev": "jt",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "1.5",
+            "sysvar": 151,
+            "range": [
+               ".5",
+               "3"
+            ],
+            "type": "sng"
+         },
+         {
+            "name": "Chordal Tolerance",
+            "desc": "Sets the chordal tolerance for cornering - higher values allow more deviation from the path",
+            "abrev": "ct",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "0.001",
+            "sysvar": 152,
+            "range": [
+               "0.0005",
+               "0.1"
             ],
             "type": "sng"
          }
@@ -3313,379 +3686,6 @@
                "5000"
             ],
             "type": "distm"
-         }
-      ]
-   },
-   "VN": {
-      "cmd": "VN",
-      "name": "Limit switches ON/OFF",
-      "params": [
-         {
-            "name": "Limit Switches ON or OFF",
-            "desc": "Turn LIMIT Switches ON or OFF (for the file only, unless stored with SV)",
-            "abrev": "limON",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "1",
-            "default_desc": "Limits ON",
-            "opts": [
-               {
-                  "value": "0",
-                  "desc": "Limits OFF"
-               }
-            ],
-            "sysvar": 46,
-            "type": "opt"
-         }
-      ]
-   },
-   "VR": {
-      "cmd": "VR",
-      "name": "Accel/Decel Ramp",
-      "params": [
-         {
-            "name": "X Jerk Limit",
-            "desc": "Sets Jerk Limit in Current Units for X motion (snappiness of accel/decel) ",
-            "abrev": "mjX",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "75",
-            "sysvar": 141,
-            "range": [
-               "25",
-               "2000"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Y Jerk Limit",
-            "desc": "Y Jerk Limit follows the X value (setting X sets both); kept as a separate value for future use ",
-            "abrev": "mjY",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "75",
-            "sysvar": 142,
-            "range": [
-               "25",
-               "2000"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Z Jerk Limit",
-            "desc": "Sets Jerk Limit in Current Units for Z motion (snappiness of accel/decel) ",
-            "abrev": "mjZ",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "50",
-            "sysvar": 143,
-            "range": [
-               "25",
-               "2000"
-            ],
-            "type": "distmz"
-         },
-         {
-            "name": "A Jerk Limit",
-            "desc": "Sets Jerk Limit in Current Units for A motion (snappiness of accel/decel) ",
-            "abrev": "mjA",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "50",
-            "sysvar": 144,
-            "range": [
-               "25",
-               "3000"
-            ],
-            "type": "distma"
-         },
-         {
-            "name": "B Jerk Limit",
-            "desc": "Sets Jerk Limit in Current Units for B motion (snappiness of accel/decel) ",
-            "abrev": "mjB",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "1000",
-            "sysvar": 145,
-            "range": [
-               "25",
-               "3000"
-            ],
-            "type": "distmb"
-         },
-         {
-            "name": "C Jerk Limit",
-            "desc": "Sets Jerk Limit in Current Units for C motion (snappiness of accel/decel) ",
-            "abrev": "mjC",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "1000",
-            "sysvar": 146,
-            "range": [
-               "25",
-               "3000"
-            ],
-            "type": "distmc"
-         },
-         {
-            "name": "Manual Keypad XY Jerk Limit",
-            "desc": "Sets the XY Jerk Limit for manual keypad movements",
-            "abrev": "mjKPXY",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "75",
-            "sysvar": 148,
-            "range": [
-               25,
-               3000
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Manual Keypad Z Jerk Limit",
-            "desc": "Sets the Z Jerk Limit for manual keypad movements",
-            "abrev": "mjKPZ",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "50",
-            "sysvar": 149,
-            "range": [
-               25,
-               3000
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Junction Integration Time",
-            "desc": "Sets aggressiveness of cornering - higher values make corners more aggresive",
-            "abrev": "jt",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "1.5",
-            "sysvar": 151,
-            "range": [
-               ".5",
-               "3"
-            ],
-            "type": "sng"
-         },
-         {
-            "name": "Chordal Tolerance",
-            "desc": "Sets the chordal tolerance for cornering - higher values allow more deviation from the path",
-            "abrev": "ct",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "0.001",
-            "sysvar": 152,
-            "range": [
-               "0.0005",
-               "0.1"
-            ],
-            "type": "sng"
-         }
-      ]
-   },
-   "VL": {
-      "cmd": "VL",
-      "name": "Limits for table",
-      "params": [
-         {
-            "name": "Low X Limit",
-            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
-            "abrev": "loX",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "-.5",
-            "sysvar": 101,
-            "range": [
-               null,
-               null
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "High X Limit",
-            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
-            "abrev": "hiX",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "96.5",
-            "sysvar": 102,
-            "range": [
-               null,
-               null
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Low Y Limit",
-            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
-            "abrev": "loY",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "-.5",
-            "sysvar": 103,
-            "range": [
-               null,
-               null
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "High Y Limit",
-            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
-            "abrev": "hiY",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "48.5",
-            "sysvar": 104,
-            "range": [
-               null,
-               null
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Low Z Limit",
-            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
-            "abrev": "loZ",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "-3.0",
-            "sysvar": 105,
-            "range": [
-               null,
-               null
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "High Z Limit",
-            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
-            "abrev": "hiZ",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "8.0",
-            "sysvar": 106,
-            "range": [
-               null,
-               null
-            ],
-            "type": "distma"
-         },
-         {
-            "name": "Low A Limit",
-            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
-            "abrev": "loA",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "-3.0",
-            "sysvar": 107,
-            "range": [
-               null,
-               null
-            ],
-            "type": "distma"
-         },
-         {
-            "name": "High A Limit",
-            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
-            "abrev": "hiA",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "8.0",
-            "sysvar": 108,
-            "range": [
-               null,
-               null
-            ],
-            "type": "opt"
-         },
-         {
-            "name": "File Limit Checking",
-            "desc": "Turn ON or OFF software-based limit checking",
-            "abrev": "ON",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "1",
-            "default_desc": "ON",
-            "opts": [
-               {
-                  "value": "0",
-                  "desc": "0ff"
-               }
-            ],
-            "sysvar": 0,
-            "type": "distmb"
-         },
-         {
-            "name": "Low B Limit",
-            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
-            "abrev": "loB",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "-500",
-            "sysvar": 109,
-            "range": [
-               null,
-               null
-            ],
-            "type": "distmb"
-         },
-         {
-            "name": "High B Limit",
-            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
-            "abrev": "hiB",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "500",
-            "sysvar": 110,
-            "range": [
-               null,
-               null
-            ],
-            "type": "int"
-         },
-         {
-            "name": "Number of Axes to Check",
-            "desc": "Define how many axes to check",
-            "abrev": "lmNm",
-            "typeext": 0,
-            "default": "5",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "int"
-         },
-         {
-            "name": "Low C Limit",
-            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
-            "abrev": "loC",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "-500",
-            "sysvar": 111,
-            "range": [
-               null,
-               null
-            ],
-            "type": "distmb"
-         },
-         {
-            "name": "High C Limit",
-            "desc": "Set Table Limits for software limit checking; depends on Table Base Coordinates",
-            "abrev": "hiC",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "500",
-            "sysvar": 112,
-            "range": [
-               null,
-               null
-            ],
-            "type": "int"
          }
       ]
    },
