@@ -1,4 +1,5 @@
 {
+  "di3type": "xyz_limit",
   "homing": {
     "first_axis": "x",
     "center_first_axis": 1

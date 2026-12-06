@@ -98,8 +98,10 @@ module.exports = function(container) {
   // Used to flag files whose cutting extents would exceed the machine envelope.
   var softLimits = null;
 
-  self.setSoftLimits = function (envelope, g55x, g55y, g55z, units) {
+  // zCeiling: true when the Z ceiling is in force (see runtime/bounds.js zCeilingActive)
+  self.setSoftLimits = function (envelope, g55x, g55y, g55z, units, zCeiling) {
       softLimits = {
+          zCeiling: !!zCeiling,
           envelope: envelope,
           g55: { x: g55x || 0, y: g55y || 0, z: g55z || 0 },
           units: units || ''
@@ -199,7 +201,12 @@ module.exports = function(container) {
           }
       });
 
-      // Z is deliberately not checked — see runtime/bounds.js checkAgainstEnvelope.
+      // Z only has a ceiling (table-base Z 0), in force when a Z limit input
+      // is defined and table-base Z was set from it. No Z min check.
+      var bMaxZ = bounds.max.z;
+      if (softLimits.zCeiling && typeof bMaxZ === 'number' && bMaxZ + g55.z > 0.0005) {
+          violations.push({ axis: 'z', direction: 'max', overage: bMaxZ + g55.z });
+      }
       if (violations.length) {
           self.gui.showSoftLimitWarning(violations, softLimits.units);
       } else {

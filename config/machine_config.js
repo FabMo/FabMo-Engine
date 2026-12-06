@@ -335,6 +335,8 @@ var INPUT_TYPES = {
     a_limit: true,
     b_limit: true,
     c_limit: true,
+    xy_limit: true, // one input shared by the X and Y switches
+    xyz_limit: true, // one input shared by the X, Y and Z switches (Desktops: input 3)
     zzero_plate: true,
     toolbar_present: true,
     toolbar_up: true,

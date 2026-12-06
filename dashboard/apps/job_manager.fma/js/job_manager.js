@@ -461,9 +461,22 @@ function setFirstCard(job) {
   }
 }
 
+// Mirror of runtime/bounds.js:zCeilingActive: a Z limit input is defined and
+// the homing macros have set table-base Z from it since the engine started.
+function zCeilingActive(cfg) {
+  var tv = cfg.opensbp && cfg.opensbp.tempVariables;
+  if (!tv || String(tv.ZTABLEBASESET).toLowerCase() !== 'true') return false;
+  for (var key in cfg.machine) {
+    var role = String(cfg.machine[key]).toLowerCase();
+    if (/^di\d+type$/.test(key) && (role === 'z_limit' || role === 'xyz_limit')) return true;
+  }
+  return false;
+}
+
 // Mirror of runtime/bounds.js:checkAgainstEnvelope. X/Y use envelope min/max;
-// Z is not checked. Returns { exceeds, violations } or null if inputs are
-// missing.
+// Z only against its ceiling (table-base Z 0), and only when an input is
+// defined as the Z limit switch and table-base Z has been set from it.
+// Returns { exceeds, violations } or null if inputs are missing.
 function evaluateSoftLimits(jobBounds, cfg) {
   if (!jobBounds || !cfg || !cfg.machine || !cfg.driver) return null;
   // "Enforce Software Limits" unchecked → the user has opted out of envelope
@@ -493,7 +506,11 @@ function evaluateSoftLimits(jobBounds, cfg) {
       violations.push({ axis: a, direction: 'min', overage: envMin - (bMin + off) });
     }
   });
-  // Z is deliberately not checked — see runtime/bounds.js checkAgainstEnvelope.
+  // Z ceiling — mirror of runtime/bounds.js zCeilingActive. No Z min check.
+  var bMaxZ = jobBounds.max && jobBounds.max.z;
+  if (typeof bMaxZ === 'number' && zCeilingActive(cfg) && bMaxZ + g55.z > 0.0005) {
+    violations.push({ axis: 'z', direction: 'max', overage: bMaxZ + g55.z });
+  }
   return { exceeds: violations.length > 0, violations: violations };
 }
 

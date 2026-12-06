@@ -74,6 +74,7 @@ home_z:
         'DIALOG "Last variance for Z home =  " + $sb_lastVarianceHomeUU[&u].z
     JZ, (-1 * $sb_homeOffUU[&u].z)
 
+    &zTableBaseSet = true                                            ' Table Base Z set from the switch (both cases below): engine enforces the Z ceiling
     IF $ATC.Type = 0 THEN GOTO SET_TABLE_BASE                        ' If not an ATC then also Set Table Base Zero
       GOTO SET_TABLE_BASE_FOR_ATC
 

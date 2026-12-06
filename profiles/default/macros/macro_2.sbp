@@ -44,6 +44,7 @@ first_home_z_toProx:                                                 ' Table Bas
 
     SET_TABLE_BASE:  
       VA,,,,,,,,,0,,,                                                ' SET TABLE BASE ZERO for Z Axis (if not ATC)
+      &zTableBaseSet = true                                          ' Table Base Z now known from the switch: engine enforces the Z ceiling
     NO_RESET:
       RETURN                                                         ' (for ATC we leave here with offset to a local Z of 0)
 
