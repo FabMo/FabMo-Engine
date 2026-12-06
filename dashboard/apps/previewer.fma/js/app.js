@@ -1006,6 +1006,7 @@ function nowPreviewJob() {
     );
 
     viewer.setGantryAxis(cached_Config.machine.gantry_axis);
+    viewer.setAxisUse(cached_Config.machine.a_axis_use, cached_Config.machine.b_axis_use);
     viewer.setFiveAxis(cached_Config.machine.fiveaxis, cached_Config.machine.units);
 
     // Keep-out zones render on the table, and rerouted (amber) jogs show why

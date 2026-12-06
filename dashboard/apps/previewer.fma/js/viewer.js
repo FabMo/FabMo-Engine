@@ -605,6 +605,13 @@ module.exports = function(container) {
   var pivotTrail = null;
   var fiveSettings = null;
 
+  // What the A and B axes are fitted with (machine.a_axis_use / b_axis_use):
+  // decides whether a file that turns them is drawn as indexer work, as
+  // 5-axis work, or flat (a tangential knife). See path.js rotaryKind.
+  self.setAxisUse = function (a, b) {
+    self.path.setAxisUse(a, b);
+  }
+
   self.setFiveAxis = function (config, units) {
     var k = FiveAxis.settings(config, units === 'mm' ? 25.4 : 1);
     // The Z column is as long as the machine's Z travel unless told otherwise.
@@ -1505,8 +1512,10 @@ module.exports = function(container) {
     // Rotary files: the path is drawn on the workpiece, so the reported
     // machine position is carried there by the reported indexer (B) angle.
     var machinePosition = position;
-    if (self.path.rotary && position && typeof position[4] === 'number')
-      position = self.path.wrapPoint(position, position[4]);
+    // (position is [x, y, z, a, b]; the indexer is A or B, path.rotary.ri)
+    var ri = self.path.rotary ? 3 + self.path.rotary.ri : 4;
+    if (self.path.rotary && position && typeof position[ri] === 'number')
+      position = self.path.wrapPoint(position, position[ri]);
     // 5-axis files are drawn by the tool tip, so match on that.
     if (self.path.fiveAxis && position && typeof position[4] === 'number')
       position = FiveAxis.tipOf([position[0], position[1], position[2],
