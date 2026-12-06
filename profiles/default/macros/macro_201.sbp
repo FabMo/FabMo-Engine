@@ -43,7 +43,7 @@ $ATC.type               := 0        '- REQUIRED: Set to 0 for standard MTC tools
 $ATC.Manual             := 0        '- 1 = change tools by hand on an ATC machine (Macro 9); leave $ATC.type as the hardware type
 '$ToolIn                 := 0    'Don't think this var exists; REMOVE
 $sb_TOOLcurrent         := 0
-'$sb_MTCmode             := "QUIT"   '- IGNORE; QUIT; MTC ... defaulting to IGNORE for moment
+'$sb_MTCmode             := "QUIT"   '- NO LONGER USED: Macro 9 always does the change mid-file
 '$sb_MTC_XY_mode         := "FIXED"  '- FIXED; STAY where to do tool change
 '$sb_MTC_Z_mode          := "FIXED"  '- MAX; FIXED method pull-up
 '$sb_MTC_Zero_mode       := "MACRO"  '- MACRO; or, DRO keypad manual method to zero Z
