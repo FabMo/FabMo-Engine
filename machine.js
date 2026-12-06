@@ -1263,6 +1263,11 @@ Machine.prototype._checkDriverFaultEdge = function () {
             if (err) log.error("Could not clear XYHOMED after driver fault: " + err);
             config.opensbp.setTempVariable({ name: "ZHOMED" }, "false", function (err2) {
                 if (err2) log.error("Could not clear ZHOMED after driver fault: " + err2);
+                // table-base Z is no longer known either, so the Z ceiling
+                // (bounds.zCeilingActive) stands down until Z is homed again
+                config.opensbp.setTempVariable({ name: "ZTABLEBASESET" }, "false", function (err3) {
+                    if (err3) log.error("Could not clear ZTABLEBASESET after driver fault: " + err3);
+                });
             });
         });
     }

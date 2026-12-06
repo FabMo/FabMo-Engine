@@ -2059,6 +2059,8 @@ var INPUT_TYPE_LABELS = {
     a_limit: "A Limit",
     b_limit: "B Limit",
     c_limit: "C Limit",
+    xy_limit: "XY Limit",
+    xyz_limit: "XYZ Limit",
     zzero_plate: "Z Plate",
     toolbar_present: "Toolbar",
     toolbar_up: "Toolbar Up",

@@ -48,7 +48,7 @@ function analyzeJobBounds(job) {
                 y: config.driver.get("g55y") || 0,
                 z: config.driver.get("g55z") || 0,
             };
-            var check = bounds.checkAgainstEnvelope(result.bounds, envelope, g55);
+            var check = bounds.checkAgainstEnvelope(result.bounds, envelope, g55, { zCeiling: bounds.zCeilingEnforced() });
             db.Job.getById(job._id, function (err, fresh) {
                 if (err || !fresh) return;
                 // Only persist work-coord bounds; the dashboard re-evaluates
@@ -190,7 +190,7 @@ function evaluateJobBoundsAgainstEnvelope(jobBounds) {
         y: config.driver.get("g55y") || 0,
         z: config.driver.get("g55z") || 0,
     };
-    return bounds.checkAgainstEnvelope(jobBounds, envelope, g55);
+    return bounds.checkAgainstEnvelope(jobBounds, envelope, g55, { zCeiling: bounds.zCeilingEnforced() });
 }
 
 function keepoutZones() {
