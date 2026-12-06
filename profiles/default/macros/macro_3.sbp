@@ -116,9 +116,11 @@ END
 
 ' --- Checks and Failures ---
   backOffProx_if_needed:                                             ' Managing prox switches is complicated by multiple arrangements
-      &proxTriggered = 0
-      GOSUB checkProxs
-      IF &proxTriggered == 1 THEN GOSUB handleBackOff
+      IF %($sb_proxCk.z)== 1 THEN MZ, -1 * &backOff_Dist             ' Z: the switch is at the top, so down is always away from it
+      &proxTriggered = 0                                             ' X and Y have switches at BOTH ends of travel: which way is "off" is not known here,
+      IF %($sb_proxCk.x)== 1 THEN GOSUB onProx                       ' so the tool is never moved automatically -- the operator moves it off with the Keypad
+      IF %($sb_proxCk.y)== 1 THEN GOSUB onProx
+      IF &proxTriggered == 1 THEN GOSUB move_off_xy_prox
       &proxTriggered = 0
       GOSUB checkProxs
       IF &proxTriggered == 1 THEN GOSUB fail_no_clear
@@ -133,9 +135,10 @@ END
       &proxTriggered = 1
       RETURN
 
-  handleBackOff:
-      M3, &backOff_Dist, &backOff_Dist, -1 * &backOff_Dist
-      RETURN    
+  move_off_xy_prox:
+      SK, "The tool is on an X or Y limit switch. Move it off the switch, then Close to continue Homing."
+      Z3                                                             ' Zero again where the operator left the tool (worst case homing distances)
+      RETURN
 
   fail_no_clear:
       PAUSE "Proximity Switch Not Clear! (A switch is stuck on.)" ' Could not clear.
