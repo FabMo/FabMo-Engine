@@ -9,6 +9,7 @@ var Fabmo = require('../../../static/js/libs/fabmo.js');
 require('../../../static/js/libs/i18n.js');   // installs window.t / window.i18nReady / window.i18nApply
 var fabmo = new Fabmo;
 require('./remote_support.js')(fabmo);   // remote-support controls (General tab, Software)
+var Accessories = require('./accessories.js');   // Machine tab > Accessories
 
 // Having ABC operate differently than XYZ and G2 makes this axis overloaded with special cases
 // ... and using ips rather than G2's mps makes it even more complicated; lots of fussing here
@@ -54,7 +55,11 @@ var flattenObject = function(ob) {
   return toReturn;
 };
 
+var accessoriesUI = null;   // set once the page is ready
+
 function update() {
+  // settings changed elsewhere (an Axis Mode, say) can change what the Accessories cards say
+  if (accessoriesUI) accessoriesUI.reload();
   fabmo.getVersion(function(err, version) {
     switch(version.type) {
       case 'dev':
@@ -546,6 +551,7 @@ function updateOutputStates(status) {
 }
 
 $(document).ready(function() {
+    accessoriesUI = Accessories.init(fabmo, function (err) { notifyChange(err, 'accessories'); });
     $(document).foundation();
 
     // Setup Unit Labels

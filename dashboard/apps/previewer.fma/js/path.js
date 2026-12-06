@@ -190,6 +190,33 @@ module.exports = function(scene, callbacks) {
   // file that also turns A is 5-axis work, which this does not draw. The
   // indexer is parallel to whichever of X and Y the cutting moves travel
   // along; the other one sits still over the rotation axis.
+  //
+  // What each rotary axis is fitted with comes from the machine settings
+  // (machine.a_axis_use / b_axis_use, see setAxisUse): an indexer may be on
+  // A when B carries something else; an axis that steers a tangential
+  // knife turns all the time on an ordinary flat job and says nothing about
+  // how to draw it; and on a 5-axis machine any turn is 5-axis work. An axis
+  // left on "auto" is read the old way: A turning is 5-axis, B alone an indexer.
+  self.axisUse = {a: 'auto', b: 'auto'};
+  self.setAxisUse = function (a, b) {
+    var ok = {auto: 1, indexer: 1, knife: 1, five_axis: 1};
+    self.axisUse = {a: ok[a] ? a : 'auto', b: ok[b] ? b : 'auto'};
+  };
+
+  // 'fiveAxis', 0 (indexer on A), 1 (indexer on B) or null (draw it flat).
+  function rotaryKind(turnsA, turnsB) {
+    var use = self.axisUse;
+    if (use.a === 'knife') turnsA = false;
+    if (use.b === 'knife') turnsB = false;
+    if (!turnsA && !turnsB) return null;
+    if (use.a === 'five_axis' || use.b === 'five_axis') return 'fiveAxis';
+    if (use.a === 'indexer') return turnsA ? 0 : null;
+    if (use.b === 'indexer') return turnsB ? 1 : null;
+    if (turnsA && use.a === 'auto') return 'fiveAxis';
+    if (turnsB && use.b === 'auto') return 1;
+    return null;
+  }
+
   function detectRotary(lines) {
     var x = 0, y = 0, z = 0, a = 0, b = 0, cutting = false, turns = false, turnsA = false;
     var range = {x: [Infinity, -Infinity], y: [Infinity, -Infinity]};
@@ -226,12 +253,14 @@ module.exports = function(scene, callbacks) {
       }
     }
 
-    // A turning means a 5-axis head, drawn by the tip of the tool.
-    if (turnsA) return {fiveAxis: true};
-    if (!turns) return null;
+    var kind = rotaryKind(turnsA, turns);
+    // A 5-axis head is drawn by the tip of the tool.
+    if (kind === 'fiveAxis') return {fiveAxis: true};
+    if (kind === null) return null;
 
     var spanX = range.x[1] - range.x[0], spanY = range.y[1] - range.y[0];
     return {
+      ri: kind,              // which of [A, B] is the indexer: 0 or 1
       // Axis the indexer is parallel to. Y is the usual arrangement, and
       // the answer when the file gives nothing to choose by.
       axis: (isFinite(spanX) && spanY < spanX) ? 'x' : 'y',
@@ -288,10 +317,11 @@ module.exports = function(scene, callbacks) {
     if (!r && !five) return addSegment(start, end, rapid);
 
     if (typeof rot0 == 'undefined') rot0 = rot1 = self.rot;
-    var turn = Math.abs(rot1[1] - rot0[1]);
+    var ri = r ? r.ri : 1;                 // the indexer's place in [A, B]
+    var turn = Math.abs(rot1[ri] - rot0[ri]);
 
     if (r) {
-      if (!r.centre && (rot0[1] || rot1[1])) {
+      if (!r.centre && (rot0[ri] || rot1[ri])) {
         // First turned move: the tool is over the rotation axis here.
         // With Z zeroed on the surface the centre is one stock radius down;
         // the viewer supplies that from Setup.
@@ -309,7 +339,7 @@ module.exports = function(scene, callbacks) {
     }
 
     function drawn(m, rot) {
-      return r ? self.wrapPoint(m, rot[1])
+      return r ? self.wrapPoint(m, rot[ri])
                : FiveAxis.tipOf([m[0], m[1], m[2], rot[0], rot[1]], five);
     }
 
@@ -946,10 +976,11 @@ module.exports = function(scene, callbacks) {
       frac = Math.max(0, Math.min(1, frac));
       var lerp = function (u, v) { return u + (v - u) * frac; };
       // Indexer angle, and all five axis values for the 5-axis head.
-      self.angle = lerp(move.rot0[1], move.rot1[1]);
+      var ri = self.rotary ? self.rotary.ri : 1;
+      self.angle = lerp(move.rot0[ri], move.rot1[ri]);
       self.machineState = [lerp(move.m0[0], move.m1[0]), lerp(move.m0[1], move.m1[1]),
                            lerp(move.m0[2], move.m1[2]),
-                           lerp(move.rot0[0], move.rot1[0]), self.angle];
+                           lerp(move.rot0[0], move.rot1[0]), lerp(move.rot0[1], move.rot1[1])];
     }
 
     callbacks.position(p);

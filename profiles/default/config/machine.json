@@ -10,6 +10,8 @@
 	"ap_input" : 0,
 	"ap_time" : 8,
     "gantry_axis" : "y",
+    "a_axis_use" : "auto",
+    "b_axis_use" : "auto",
     "limits_on" : true,
     "softlimits_on" : false,
     "features" : {
