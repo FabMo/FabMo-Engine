@@ -70,12 +70,18 @@ END
 
 ' --- Checks and Errors ---
 	backOffProx_if_needed:                                            ' The tool may have been left on any switch (e.g. parked with the Keypad for a tool change)
-	    IF %($sb_proxCk.z) == 1 THEN MZ, -1 * &backOff_Dist             ' Back off only the axis whose switch is on; where the axes share
-	    IF %($sb_proxCk.x) == 1 THEN MX, %(1) + &backOff_Dist           ' one input, each move is tried in turn until the input clears
-	    IF %($sb_proxCk.y) == 1 THEN MY, %(2) + &backOff_Dist
+	    IF %($sb_proxCk.z) == 1 THEN MZ, -1 * &backOff_Dist             ' Z: the switch is at the top, so down is always away from it
+	    &onXYprox = 0                                                   ' X and Y have switches at BOTH ends of travel: which way is "off" is not known here,
+	    IF %($sb_proxCk.x) == 1 THEN &onXYprox = 1                      ' so the tool is never moved automatically -- the operator moves it off with the Keypad
+	    IF %($sb_proxCk.y) == 1 THEN &onXYprox = 1
+	    IF &onXYprox == 1 THEN GOSUB move_off_xy_prox
 	    IF %($sb_proxCk.z) == 1 THEN GOTO fail_on_prox
 	    IF %($sb_proxCk.x) == 1 THEN GOTO fail_on_prox
 	    IF %($sb_proxCk.y) == 1 THEN GOTO fail_on_prox
+	    RETURN
+	
+	move_off_xy_prox:
+	    SK, "The tool is on an X or Y limit switch. Move it off the switch (keeping the bit above the Z-Zero plate), then Close to continue Z-Zeroing."
 	    RETURN
 	
 	check_plate_clearance:
@@ -83,7 +89,7 @@ END
 		RETURN
 	
 	fail_on_prox:
-		PAUSE "A proximity switch (X, Y or Z) is still triggered after backing off. Move Off and Retry."
+		PAUSE "A limit switch (X, Y or Z) is still triggered. Cannot Z-Zero. Move Off and Retry."
 		END
 	
 	fail_on_plate:
