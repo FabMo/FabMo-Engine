@@ -1121,7 +1121,8 @@ function recordPriorStateAndSetTimer(thisMachine, armTimeout, status) {
 // driverFault    -  DriverFault    YES       Drive Fault ON       1   [feedhold]; works like interlock but triggered by stepper driver fault on input 15
 
 // We check for interlock state before any action that ARMS tool for action and with any general change in state
-function checkForInterlocks(thisMachine, action) {
+//   ignoreLimit - leave Limit inputs out of the check (see limitIsOnlyStanding)
+function checkForInterlocks(thisMachine, action, ignoreLimit) {
     let getInterlockState = "";
     var limitsEnabled = thisMachine.getLimitsEnabled(); // read once; honors a VN override
 
@@ -1143,7 +1144,7 @@ function checkForInterlocks(thisMachine, action) {
         //      - for the case of Stop, Faststop or Interlock, the opensbp runtime should generate an error with explanation
         if (checkAssignedInput) {
             // If this input is a limit switch and limits are disabled, skip it entirely
-            if (checkAssignedInput === "limit" && !limitsEnabled) {
+            if (checkAssignedInput === "limit" && (!limitsEnabled || ignoreLimit)) {
                 continue;
             }
             if (thisMachine.driver.status["in" + pin]) {
@@ -1168,6 +1169,31 @@ function checkForInterlocks(thisMachine, action) {
         }
     }
     return getInterlockState;
+}
+
+// True while a feedhold is in effect: G2 is holding, or a hold has been asked
+// for. A limit switch tripped during a move always gets here, because the
+// input's G2 action is a feedhold.
+function feedholdInEffect(thisMachine) {
+    var driver = thisMachine.driver || {};
+    var dstat = driver.status || {};
+    return !!(
+        driver.pause_flag ||
+        dstat.inFeedHold ||
+        (driver.STAT_HOLDING !== undefined && dstat.stat === driver.STAT_HOLDING) ||
+        (thisMachine.status && thisMachine.status.inFeedHold)
+    );
+}
+
+// A Limit input that is ON while the tool stands still at a program's own
+// PAUSE or DIALOG is not a limit hit: nothing was moving, and nothing stopped
+// the tool. Treating it as one replaced the program's message with "Limit
+// Hit!", whose only way out is Quit -- so a tool parked on its X or Y switch
+// during a manual tool change lost the rest of the cut at the first dialog.
+// With no feedhold in effect the program's pause is shown, and resumed, as
+// written. A switch tripped in motion is unchanged.
+function limitIsOnlyStanding(thisMachine) {
+    return !feedholdInEffect(thisMachine);
 }
 
 // Effective limit-switch enable: the VN override while one is in effect,
@@ -1333,7 +1359,11 @@ Machine.prototype.arm = function (action, timeout) {
     var requireAuth = config.machine.get("auth_required");
 
     var interlockRequired = true; // ... hard coded here; may need to manipulate at some point (no longer in configs)
-    let isInterlocked = checkForInterlocks(this, action); // check switches before arming
+    // Resuming a program's own PAUSE/DIALOG with the tool standing on a limit
+    // switch is not blocked (see limitIsOnlyStanding).
+    var standingResume =
+        this.status.state === "paused" && action && action.type === "resume" && limitIsOnlyStanding(this);
+    let isInterlocked = checkForInterlocks(this, action, standingResume); // check switches before arming
 
     var nextAction = null;
     let arm_obj = decideNextAction(
@@ -1969,7 +1999,13 @@ Machine.prototype.setState = function (source, newstate, stateinfo) {
                     // Set a more detailed state processing for user displays and limit overrides
                     // ... will be immediately re-processed through here
                     var interlockRequired = true; // ... hard coded here; may need to manipulate at some point (no longer in configs)
-                    let isInterlocked = checkForInterlocks(this); // check switches when setting machine state (parallels arming)
+                    // A program's own PAUSE/DIALOG with the tool standing on a
+                    // limit switch stays a pause (see limitIsOnlyStanding).
+                    var standing = limitIsOnlyStanding(this);
+                    let isInterlocked = checkForInterlocks(this, undefined, standing); // check switches when setting machine state (parallels arming)
+                    if (standing && checkForInterlocks(this) === "limit" && isInterlocked !== "limit") {
+                        log.warn("Paused with a Limit input ON and no feedhold: tool is standing on a limit switch; not a limit hit.");
+                    }
                     if (interlockRequired && isInterlocked && !interlockBypass) {
                         this.interlock_action = null;
                         this.driver.ok_to_disconnect = true;
@@ -2674,4 +2710,6 @@ exports.connect = connect;
 
 //Any export below this line is for unit testing purposes only
 exports.private_decideNextAction = decideNextAction;
+exports.private_checkForInterlocks = checkForInterlocks;
+exports.private_feedholdInEffect = feedholdInEffect;
 exports.private_Machine = Machine;

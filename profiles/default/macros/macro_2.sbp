@@ -18,7 +18,7 @@ $ATC.type := 0                                                        ' Set ATC.
 ' === Main Program =============
     &zHOMED = false
     ZZ    ' Set current Z location to 0.00 as a known starting point
-    IF $sb_hasZProx = 1 THEN GOSUB backOffProx_if_needed
+    GOSUB backOffProx_if_needed                                       ' Check all three switches, as Macro 3 does
     GOSUB check_plate_clearance
     IF $sb_hasZProx = 1 THEN GOSUB first_home_z_toProx
     GOSUB find_z_zero_plate
@@ -70,21 +70,27 @@ END
 
 
 ' --- Checks and Errors ---
-	backOffProx_if_needed:
-	    IF %($sb_proxCk.z) == 1 THEN GOSUB try_backOffProx_z
+	backOffProx_if_needed:                                            ' The tool may have been left on any switch (e.g. parked with the Keypad for a tool change)
+	    IF %($sb_proxCk.z) == 1 THEN MZ, -1 * &backOff_Dist             ' Z: the switch is at the top, so down is always away from it
+	    &onXYprox = 0                                                   ' X and Y have switches at BOTH ends of travel: which way is "off" is not known here,
+	    IF %($sb_proxCk.x) == 1 THEN &onXYprox = 1                      ' so the tool is never moved automatically -- the operator moves it off with the Keypad
+	    IF %($sb_proxCk.y) == 1 THEN &onXYprox = 1
+	    IF &onXYprox == 1 THEN GOSUB move_off_xy_prox
+	    IF %($sb_proxCk.z) == 1 THEN GOTO fail_on_prox
+	    IF %($sb_proxCk.x) == 1 THEN GOTO fail_on_prox
+	    IF %($sb_proxCk.y) == 1 THEN GOTO fail_on_prox
 	    RETURN
 	
-	try_backOffProx_z:
-		MZ, -1 * &backOff_Dist
-	    IF %($sb_proxCk.z) == 1 THEN GOTO fail_on_prox
-	    RETURN    
+	move_off_xy_prox:
+	    SK, "The tool is on an X or Y limit switch. Move it off the switch (keeping the bit above the Z-Zero plate), then Close to continue Z-Zeroing."
+	    RETURN
 	
 	check_plate_clearance:
 	    IF %($sb_zZeroCk) == 1 THEN GOTO fail_on_plate
 		RETURN
 	
 	fail_on_prox:
-		PAUSE "Z prox switch is already triggered. Cannot clear the tool. Possibly on other axis prox switch?Move Off and Retry."
+		PAUSE "A limit switch (X, Y or Z) is still triggered. Cannot Z-Zero. Move Off and Retry."
 		END
 	
 	fail_on_plate:

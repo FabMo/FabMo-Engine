@@ -3788,6 +3788,10 @@ SBPRuntime.prototype._pushFileStack = function () {
     frame.end_message = this.end_message;
     frame.label_index = this.label_index;
     frame.filename = this.currentFilename;  // filename tracking for reporting
+    // Loading the macro re-reads the transforms from the saved settings
+    // (_setupTransforms), which would drop a ghost-run Z lift for the rest of
+    // the calling file. Keep the caller's transforms to put back on return.
+    frame.transforms = this.transforms;
     this.file_stack.push(frame);
     log.info("[macro-trace] PUSH depth=" + this.file_stack.length +
              "  saved filename=" + frame.filename +
@@ -3811,6 +3815,9 @@ SBPRuntime.prototype._popFileStack = function () {
     this.label_index = frame.label_index;
     this.end_message = frame.end_message;
     this.currentFilename = frame.filename;
+    if (frame.transforms) {
+        this.transforms = frame.transforms;
+    }
     log.info("[macro-trace] POP  depth=" + this.file_stack.length +
              "  leaving=" + leavingFilename + " (program.length=" + leavingLength + ")" +
              "  restored=" + this.currentFilename + " (program.length=" + this.program.length +
