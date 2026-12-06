@@ -18,7 +18,7 @@ $ATC.type := 0                                                        ' Set ATC.
 ' === Main Program =============
     &zHOMED = false
     ZZ    ' Set current Z location to 0.00 as a known starting point
-    IF $sb_hasZProx = 1 THEN GOSUB backOffProx_if_needed
+    GOSUB backOffProx_if_needed                                       ' Check all three switches, as Macro 3 does
     GOSUB check_plate_clearance
     IF $sb_hasZProx = 1 THEN GOSUB first_home_z_toProx
     GOSUB find_z_zero_plate
@@ -69,21 +69,21 @@ END
 
 
 ' --- Checks and Errors ---
-	backOffProx_if_needed:
-	    IF %($sb_proxCk.z) == 1 THEN GOSUB try_backOffProx_z
-	    RETURN
-	
-	try_backOffProx_z:
-		MZ, -1 * &backOff_Dist
+	backOffProx_if_needed:                                            ' The tool may have been left on any switch (e.g. parked with the Keypad for a tool change)
+	    IF %($sb_proxCk.z) == 1 THEN MZ, -1 * &backOff_Dist             ' Back off only the axis whose switch is on; where the axes share
+	    IF %($sb_proxCk.x) == 1 THEN MX, %(1) + &backOff_Dist           ' one input, each move is tried in turn until the input clears
+	    IF %($sb_proxCk.y) == 1 THEN MY, %(2) + &backOff_Dist
 	    IF %($sb_proxCk.z) == 1 THEN GOTO fail_on_prox
-	    RETURN    
+	    IF %($sb_proxCk.x) == 1 THEN GOTO fail_on_prox
+	    IF %($sb_proxCk.y) == 1 THEN GOTO fail_on_prox
+	    RETURN
 	
 	check_plate_clearance:
 	    IF %($sb_zZeroCk) == 1 THEN GOTO fail_on_plate
 		RETURN
 	
 	fail_on_prox:
-		PAUSE "Z prox switch is already triggered. Cannot clear the tool. Possibly on other axis prox switch?Move Off and Retry."
+		PAUSE "A proximity switch (X, Y or Z) is still triggered after backing off. Move Off and Retry."
 		END
 	
 	fail_on_plate:
