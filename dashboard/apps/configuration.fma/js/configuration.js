@@ -1858,53 +1858,134 @@ $('#spindle-setup-configure').on('click', runSpindleConfigure);
             if (online) {
                 serverSideInstall();
             } else {
-                $('#update-offline-flow').show();
+                showBrowserFlow('offline');
             }
         });
     }
 
+    // Show the "download it with this browser, then drop it here" steps.
+    // why: 'offline' (the tool has no connection) or 'failed' (the tool has
+    // one, but its own download did not get through).
+    function showBrowserFlow(why) {
+        $('#update-offline-explain').text(window.t(why === 'failed'
+            ? 'config.software.update_tool_download_failed_explain'
+            : 'config.software.update_offline_explain'));
+        $('#update-offline-flow').show();
+    }
+
+    function applyDownloaded() {
+        progress(window.t('config.software.update_installing_restart'));
+        // The engine is about to stop and restart.
+        fabmo.notifyUpdateStarted({ version: latestPkg.version, stage: 'installing' });
+        $.post('/updater/update/apply').done(function(applyResp) {
+            // The engine gates apply on machine-idle (a job may have
+            // started from a pendant during the download) — a
+            // rejection comes back as 200 + {status:"error"}.
+            if (applyResp && applyResp.status === 'error') {
+                progress(window.t('config.software.update_failed', { message: applyResp.message }), true);
+                fabmo.notifyUpdateStarted({ stage: 'failed', message: applyResp.message });
+                $('#btn-update').removeClass('disabled');
+            }
+        }).fail(function() {
+            // The engine often restarts before this response lands —
+            // that is the success case, not an error.
+        });
+    }
+
+    // The tool's own download did not get through. Nothing has changed on
+    // the tool, so the button comes back for another try, and the browser
+    // route is offered alongside it.
+    function downloadFailed(msg) {
+        progress(window.t('config.software.update_failed', { message: msg }), true);
+        fabmo.notifyUpdateStarted({ stage: 'failed', message: msg });
+        $('#btn-update').removeClass('disabled');
+        showBrowserFlow('failed');
+    }
+
+    // Follow a download the updater is running on its own (it answered the
+    // request at once). The updater gives up on a dead connection itself;
+    // the limits here only cover an updater that stops answering or never
+    // gets as far as the download.
+    var DOWNLOAD_POLL_MS = 2000;
+    var DOWNLOAD_POLL_MAX_ERRORS = 10;
+    var DOWNLOAD_QUIET_MS = 3 * 60 * 1000;
+    function followDownload(version) {
+        var errors = 0;
+        var lastReceived = -1;
+        var lastPct = -1;
+        var lastChange = Date.now();
+
+        function again() { setTimeout(poll, DOWNLOAD_POLL_MS); }
+
+        function poll() {
+            $.ajax({ url: '/updater/update/download', dataType: 'json', timeout: 8000 }).done(function(resp) {
+                var d = resp && resp.status === 'success' && resp.data;
+                if (!d) {
+                    if (++errors >= DOWNLOAD_POLL_MAX_ERRORS) {
+                        return downloadFailed((resp && resp.message) || 'no answer from the updater');
+                    }
+                    return again();
+                }
+                errors = 0;
+                if (d.state === 'ready' && d.version === version) { return applyDownloaded(); }
+                if (d.state === 'error') { return downloadFailed(d.message || 'download failed'); }
+                if (d.state !== 'downloading' || d.version !== version) {
+                    // The updater restarted, or was asked for something else.
+                    return downloadFailed('the download was interrupted');
+                }
+                if (d.received !== lastReceived) {
+                    lastReceived = d.received;
+                    lastChange = Date.now();
+                } else if (Date.now() - lastChange > DOWNLOAD_QUIET_MS) {
+                    return downloadFailed('the download stopped');
+                }
+                if (d.total && d.received !== null) {
+                    var pct = Math.floor((d.received / d.total) * 100);
+                    if (pct !== lastPct) {
+                        lastPct = pct;
+                        fabmo.notifyUpdateStarted({ version: version, stage: 'downloading', progress: pct });
+                    }
+                }
+                again();
+            }).fail(function() {
+                if (++errors >= DOWNLOAD_POLL_MAX_ERRORS) { return downloadFailed('no answer from the tool'); }
+                again();
+            });
+        }
+        poll();
+    }
+
     function serverSideInstall() {
+        var version = latestPkg.version;
+        $('#update-offline-flow').hide();
         progress(window.t('config.software.update_downloading_tool'));
         // Take the screen over for the download too — it can run for
         // minutes on shop networks, and the user must not wander off and
-        // be ambushed by the restart when it finishes. The updater doesn't
-        // report download bytes, so the screen shows its indeterminate bar.
-        fabmo.notifyUpdateStarted({ version: latestPkg.version, stage: 'downloading' });
+        // be ambushed by the restart when it finishes. The bar is
+        // indeterminate until the updater reports bytes.
+        fabmo.notifyUpdateStarted({ version: version, stage: 'downloading' });
         $.ajax({
             url: '/updater/update/download',
             method: 'POST',
             contentType: 'application/json',
-            data: JSON.stringify({ version: latestPkg.version }),
+            // wait:false — don't hold this request open for the download.
+            // An older updater ignores it and answers when the package is
+            // down, so the long timeout stays for that case.
+            data: JSON.stringify({ version: version, wait: false }),
             dataType: 'json',
             timeout: 10 * 60 * 1000
         }).done(function(resp) {
-            if (resp && resp.status === 'success') {
-                progress(window.t('config.software.update_installing_restart'));
-                // The engine is about to stop and restart.
-                fabmo.notifyUpdateStarted({ version: latestPkg.version, stage: 'installing' });
-                $.post('/updater/update/apply').done(function(applyResp) {
-                    // The engine gates apply on machine-idle (a job may have
-                    // started from a pendant during the download) — a
-                    // rejection comes back as 200 + {status:"error"}.
-                    if (applyResp && applyResp.status === 'error') {
-                        progress(window.t('config.software.update_failed', { message: applyResp.message }), true);
-                        fabmo.notifyUpdateStarted({ stage: 'failed', message: applyResp.message });
-                        $('#btn-update').removeClass('disabled');
-                    }
-                }).fail(function() {
-                    // The engine often restarts before this response lands —
-                    // that is the success case, not an error.
-                });
+            if (!resp || resp.status !== 'success') {
+                return downloadFailed((resp && resp.message) || 'unknown');
+            }
+            var d = resp.data || {};
+            if (typeof d.state === 'string' && 'received' in d) {
+                followDownload(version);
             } else {
-                var msg = (resp && resp.message) || 'unknown';
-                progress(window.t('config.software.update_failed', { message: msg }), true);
-                fabmo.notifyUpdateStarted({ stage: 'failed', message: msg });
-                $('#btn-update').removeClass('disabled');
+                applyDownloaded();
             }
         }).fail(function(xhr, stat) {
-            progress(window.t('config.software.update_failed', { message: stat }), true);
-            fabmo.notifyUpdateStarted({ stage: 'failed', message: stat });
-            $('#btn-update').removeClass('disabled');
+            downloadFailed(stat);
         });
     }
 
