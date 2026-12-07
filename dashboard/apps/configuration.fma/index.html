@@ -96,9 +96,10 @@
                   <a id="update-notes-toggle" style="font-size:0.85em; cursor:pointer; color:#31708f;"><span id="update-notes-arrow">&#9656;</span> <span data-i18n="config.software.whats_new">What's new in this update</span></a>
                   <div id="update-notes" style="display:none; margin-top:4px; padding:6px 10px; border-left:3px solid #c8c8c8; background:#f7f7f7; font-size:0.85em; line-height:1.4; max-height:220px; overflow-y:auto;"></div>
                 </div>
-                <!-- Only shows when Install is clicked while the tool is offline. -->
+                <!-- Shows when Install is clicked while the tool is offline, or when
+                     the tool's own download fails. -->
                 <div id="update-offline-flow" style="display:none; margin-top:10px;">
-                  <p data-i18n="config.software.update_offline_explain" style="font-size:0.9em; margin-bottom:6px;">This tool has no internet connection, but your browser does. Download the update file with your browser, then drop it below.</p>
+                  <p id="update-offline-explain" data-i18n="config.software.update_offline_explain" style="font-size:0.9em; margin-bottom:6px;">This tool has no internet connection, but your browser does. Download the update file with your browser, then drop it below.</p>
                   <a id="btn-download-fmp" class="button radius small" data-i18n="config.software.update_download_step">1. Download the update file</a>
                   <div id="fmp-dropzone" data-i18n="config.software.update_drop_step" style="border:2px dashed #9a9a9a; border-radius:6px; padding:16px; text-align:center; cursor:pointer; color:#666;">2. Then drop the downloaded file here (or click to choose it)</div>
                   <input type="file" id="fmp-file-input" accept=".fmp,.fmu" style="display:none;">
