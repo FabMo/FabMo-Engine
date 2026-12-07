@@ -957,3 +957,34 @@ body {
         display: none;
     }
 }
+
+/* ============================================== SHOP TOOLS, FULL SCREEN */
+
+/* The Shop Tools card pinned over the whole app frame (cards.js, stFull).
+   The open panel is scaled up by a transform set in stFullFit(); the card
+   scrolls if the frame is too small for the panel at 1:1. Below the camera
+   view (90) and the dialogs (100+). */
+.ts-card.ts-st-full {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    margin: 0;
+    padding: 14px 16px;
+    border: 0;
+    border-radius: 0;
+    box-sizing: border-box;
+    overflow: auto;
+}
+.ts-card.ts-st-full > .ts-card-title,
+.ts-card.ts-st-full > .ts-card-grip {
+    display: none;
+}
+.ts-card.ts-st-full .ts-st-panel {
+    transform-origin: 0 0;
+}
+body.ts-st-fullscreen {
+    overflow: hidden;
+}
+.ts-st-fullbtn.st-full-active {
+    color: #2980b9;
+}
