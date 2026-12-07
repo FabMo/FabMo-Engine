@@ -9,8 +9,10 @@ Sb4 (`dashboard/apps/sb4.fma`, app id `fabmo-sb4`, version 4.1.0, Oct 2026)
 was rebuilt on the card layout of Brian's tool_status app ("FabMo
 Dashboard", `dashboard/apps/tool_status.fma`). Every tool_status card is now
 an optional, draggable card in Sb4; the Sb4 command panel is itself a card.
-The intent is that Sb4 supersedes tool_status once it has proven itself on
-real tools, and that Shop Tools / card work continues in Sb4.
+Sb4 has since superseded tool_status: that app was removed from the engine
+in Dec 2026 (and from the profiles that bundled it), and Shop Tools / card
+work continues in Sb4. Where this document says a file is a copy of a
+tool_status file, the Sb4 file is now the only copy.
 
 ## What changed for the user
 
@@ -61,8 +63,8 @@ move. With a page full of card inputs the rule is now (`sb_app.js`
 | Piece | Source | Notes |
 |---|---|---|
 | `index.html` | new | Sb4 nav + card markup. Card markup other than the command and speeds cards is tool_status's verbatim. |
-| `js/cards.js` | copy of `tool_status.fma/js/app.js` | Minimal edits, listed in its header: no own `FabMoDashboard`, `sb4-*` storage keys, Console code replaced by a `consoleLog` shim into the file window, `CARDS`/`DEFAULT_LAYOUT`, menu-bar toggle, default theme. Keep it diffable against tool_status while both apps exist. |
-| `css/cards.css`, `css/themes.css`, `css/theme-bridge.css` | verbatim copies of tool_status's `style.css`, `themes.css`, `theme-bridge.css` | Resync by copying. |
+| `js/cards.js` | copy of `tool_status.fma/js/app.js` | Minimal edits, listed in its header: no own `FabMoDashboard`, `sb4-*` storage keys, Console code replaced by a `consoleLog` shim into the file window, `CARDS`/`DEFAULT_LAYOUT`, menu-bar toggle, default theme. tool_status is retired; this is now the only copy. |
+| `css/cards.css`, `css/themes.css`, `css/theme-bridge.css` | verbatim copies of tool_status's `style.css`, `themes.css`, `theme-bridge.css` | Now the only copies. |
 | `css/foundation-scoped.css` | **generated** | `node scripts/scope-foundation-css.js dashboard/apps/sb4.fma/css/foundation.css dashboard/apps/sb4.fma/css/foundation-scoped.css`. Every Foundation 5 selector is prefixed with `.sb4-scope`, so Foundation cannot restyle the cards. Re-run only if `foundation.css` changes. |
 | `css/style.css` | rewritten | Sb4-only styling plus the theme exemptions for the `.sb4-scope` areas. |
 | `js/sb_app.js`, `js/init_setActions.js`, `js/tool_config.js` | Sb4 code | Edits: focus rule, universal K/U, homed indicators moved to the Machine card, resize guard when the command card is hidden, old left-panel handlers removed. |

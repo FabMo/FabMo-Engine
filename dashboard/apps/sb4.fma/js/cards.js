@@ -1,9 +1,9 @@
 /*
  * Sb4 — card layout, cards, themes and Shop Tools.
  *
- * This file is the tool_status app's js/app.js (dashboard/apps/tool_status.fma)
- * carried over into Sb4 with the smallest possible set of changes, so fixes
- * can still be ported between the two by diff while both apps exist:
+ * This file began as the js/app.js of the tool_status app ("FabMo Dashboard"),
+ * carried over into Sb4. That app was retired in Dec 2026 once Sb4 covered
+ * all of it; this file is now the only copy. What changed on the way in:
  *   - no FabMoDashboard here: index.html creates the one `fabmo` global that
  *     this file and the Sb4 code (sb_app.js, init_setActions.js, ...) share
  *   - storage keys are sb4-* (the two apps keep separate layouts/themes)

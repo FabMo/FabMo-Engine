@@ -31,7 +31,7 @@ for the platform picture, team conventions, and safety rules. Read those first.
 | `routes/` | HTTP + websocket (`websocket.js` broadcasts `status` and `change` events) |
 | `snapshots.js` | named settings restore points — see "Snapshots" below |
 | `dashboard/static/js/main.js`, `libs/fabmoui.js`, `libs/fabmoapi.js`, `libs/fabmo.js` | dashboard shell, DRO/status rendering, client API |
-| `dashboard/apps/*.fma/` | system apps (unzipped): editor, job_manager, previewer, configuration, sb4, tool_status, macro_manager, profile_designer, network_manager, video, selftest… |
+| `dashboard/apps/*.fma/` | system apps (unzipped): editor, job_manager, previewer, configuration, sb4, macro_manager, profile_designer, network_manager, video, selftest… |
 | `profiles/fabmo-profile-*/` | per-machine profiles: `config/*.json`, `macros/macro_N.sbp` |
 | `firmware/` | G2core `.bin` files shipped with the engine; `BOSSA/` flashes them |
 | `pendant/`, `spindles/`, `network/` | pendant drivers, VFD/spindle drivers (Modbus), networking. `spindle1.js` + `spindles/vfd_probe.js`: the installed VFD profile is `/fabmo-def/spindle1_settings.json` (never in `/fabmo/spindles/`); templates in `spindles/spindle-VFD-data/`. Auto-detect runs on first/clean start and first start after an update; see `machine.startAccessories` |
@@ -145,7 +145,7 @@ The pattern for a push is `machine.emit("change", "<topic>")` as in
   runtime special-cases it (opensbp.js ~L745, ~L2397, ~L3396). It is being
   cleaned up; avoid touching that path incidentally.
 - Tool-number variables: canonical `$SB_TOOLCURRENT`; legacy `$ATC.TOOLIN`
-  (ATC macros, tool_status app), `$TOOL_IN`, `&CURRENT_TOOL` (diagnostics).
+  (ATC macros, Console app cards), `$TOOL_IN`, `&CURRENT_TOOL` (diagnostics).
   Reconciliation is a tracked issue; don't rename in passing.
 - Macro 201 runs before the first file and initializes persistent variables.
 - Tool-change macros: 9 (manual), 71/72/75 (ATC, dtatc profile).
@@ -157,8 +157,11 @@ package zipped. `sb4.fma` here is the single source of truth (decided Oct
 2026); the old standalone repo `fabmo-sb-sb4-desktop-app` is retired — do not
 sync to or from it. Bump the version in its `package.json` when changing it.
 To test Sb4-only edits without a webpack rebuild, copy the changed files to
-`/opt/fabmo/approot/approot/sb4.fma/` and hard-reload. Newer beta apps
-(tool_status, probe_logger, profile_designer, segment_optimizer, hello-i18n)
+`/opt/fabmo/approot/approot/sb4.fma/` and hard-reload. The old tool_status
+app ("FabMo Dashboard") is retired (Dec 2026): its cards live on in
+`sb4.fma/js/cards.js`, and its `tool_status.*` translation keys are still
+used there — do not rename or delete that namespace. Newer beta apps
+(probe_logger, profile_designer, segment_optimizer, hello-i18n)
 also have their source of truth here.
 
 ## Do not, without an explicit ask
