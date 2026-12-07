@@ -1569,6 +1569,8 @@
             "back_title": "Back to shop tools",
             "ar_title": "Project onto the table camera view",
             "ar_exit_title": "Exit camera view",
+            "full_title": "Full screen",
+            "full_exit_title": "Exit full screen",
             "ar_grip_title": "Drag to move",
             "array": "Array",
             "drill_array_title": "Drill a grid of holes from the current position",

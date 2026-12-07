@@ -44,6 +44,24 @@ tool_status file, the Sb4 file is now the only copy.
 - The tool_status "Console" card and its fill-in sheet are not in Sb4; the
   Sb4 command line is the console.
 
+## Shop Tools full screen
+
+Each Shop Tool panel (drill press, table saw, planer, chop saw) has an
+expand button beside its title. It pins the Shop Tools card over the whole
+app frame and scales the open panel up as one piece, so the map, fields and
+buttons keep their card proportions at a size that is easier to hit. The
+same button, Escape, or the back arrow leaves it; it is not remembered.
+
+How it works (`stFull*` in `js/cards.js`, rules at the end of
+`css/style.css`): the card gets `ts-st-full` (`position: fixed; inset: 0`),
+`stFullFit()` lays the panel out at its natural width (at most 640 px) and
+applies a CSS `transform: scale()` of up to 3x to fit the frame. Below 1x it
+does not shrink; the card scrolls instead. Because of the transform, screen
+px and panel px differ: anything that converts a pointer position or a
+`getBoundingClientRect()` delta into panel or SVG px must divide by
+`stScale()` (map drags, the in-place edit fields, `stPlaceBtns`). The camera
+(AR) view and full screen are mutually exclusive.
+
 ## Focus rule
 
 Sb4 used to pull focus back to the command line on every click and mouse
