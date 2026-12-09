@@ -530,6 +530,14 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
                       np.maximum(cnt, 1)).astype(np.int16).reshape(H, W)
     del key, near, cnt, rowid
     img = img.reshape(H, W, 3)
+    mask = mask.reshape(H, W)
+    if prio is None and USE_GAP_FILL[0]:
+        # texels the surface has but no colour sample reached: from the photos
+        try:
+            fill_gaps(capdir, tj, man, shots, P, sid, img, mask, lo, texel, log, lbl=lbl)
+        except Exception as e:      # cosmetic: never lose the texture over it
+            log("texture: photo gaps not filled (%s)" % e)
+    mask = mask.ravel()
     if lbl is not None:
         try:
             rs = float(man.get("row_spacing") or 0) * IN_TO_MM
@@ -595,6 +603,148 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
         "model.obj %d triangles on a %.2f mm grid; %.0f s"
         % (len(xyz), W, H, texel, info["covered_pct"], n_tri, cell, time.time() - t0))
     return info
+
+
+USE_GAP_FILL = [False]      # on once checked on a real scan (DEWALT logo, 2026-12-09)
+GAP_MAX_TEXELS = 3000000    # at most this many gap texels are looked up
+GAP_MAX_GAP_MM = 1.0        # the height grid for the gaps bridges this much along the sweep
+
+
+def fill_gaps(capdir, tj, man, shots, P, sid, img, mask, lo, texel, log=print, lbl=None):
+    """Colour for texels the scan has height for but no colour sample: the
+    mosaic is painted from the scan points, and between two scan lines a
+    photo frame is only used where both lines have a point in that image
+    column - on patchy surfaces (glossy print found by the dark pass) whole
+    spots stayed black although the surface is there. For each such texel
+    the surface point is projected into the photo frame of its row that
+    sees it at the image row the scan lines sat on (the band the mosaic is
+    made from, so the light and the angle match), through the camera model
+    fitted to this scan (walltex.fit_views), and sampled there unless
+    something stands in the way. img (H, W, 3) float and mask (H, W) are
+    changed in place, and lbl (the photo row of each texel, for blend_seams)
+    if given. -> texels filled"""
+    import sweep
+    import walltex
+    H, W = mask.shape
+    # the surface at texel size, from the scan points (bridged along the sweep)
+    axis = man.get("axis", "y")
+    Zg, zlo = sweep.height_grid(P[:, :3], texel, axis, max_gap_mm=GAP_MAX_GAP_MM)
+    rr, cc = np.nonzero(~mask)
+    x = lo[0] + (cc + 0.5) * texel
+    y = lo[1] + (rr + 0.5) * texel
+    gi = np.floor((y - zlo[1]) / texel).astype(np.int64)
+    gj = np.floor((x - zlo[0]) / texel).astype(np.int64)
+    inside = (gi >= 0) & (gi < Zg.shape[0]) & (gj >= 0) & (gj < Zg.shape[1])
+    z = np.full(len(rr), np.nan)
+    z[inside] = Zg[gi[inside], gj[inside]]
+    has = np.isfinite(z)
+    rr, cc, x, y, z = rr[has], cc[has], x[has], y[has], z[has]
+    if not len(rr):
+        return 0
+    if len(rr) > GAP_MAX_TEXELS:
+        log("texture: %d texels without colour - too many to look up" % len(rr))
+        return 0
+    cal = sweep.load_cal()
+    share = walltex.SHARE.setdefault(capdir, {})
+    if "views" not in share:
+        share["views"] = walltex.fit_views(shots, P, sid, cal, log)
+    views = share["views"]
+    Q = np.c_[x, y, z]
+    # which row's photos: the row whose camera passed nearest (as the scan's points)
+    other = 0 if axis == "y" else 1
+    row_of_shot = np.array([s_.get("row") or 0 for s_ in shots])
+    trs = [tr for tr in tj.get("rows", []) if (tr["row"] or 0) in views and tr["frames"]]
+    if not trs:
+        return 0
+    cen = []
+    for tr in trs:
+        r = tr["row"] or 0
+        m_ = row_of_shot[sid] == r
+        cen.append(np.median(P[m_, other]) if m_.any() else np.inf)
+    which = np.argmin(np.abs(Q[:, other][:, None] - np.array(cen)[None, :]), axis=1)
+    filled = 0
+    Zt = np.where(np.isfinite(Zg), Zg, np.nan)
+    for k, tr in enumerate(trs):
+        sel = np.nonzero(which == k)[0]
+        if not len(sel):
+            continue
+        r = tr["row"] or 0
+        view = views[r]
+        m_ = (row_of_shot[sid] == r) & np.isfinite(P[:, 4])
+        target = float(np.median(P[m_, 4])) if m_.any() else camera.HEIGHT / 2.0
+        fr = sorted(tr["frames"])
+        pos = np.array([f_[0] for f_ in fr]) * IN_TO_MM          # head position along the sweep, mm
+        base = np.array([tr["origin"]["x"], tr["origin"]["y"], tr["origin"]["z"]], float) * IN_TO_MM
+        sw = "xyz".index(tr.get("axis") or tj.get("axis") or axis)
+
+        def rows_at(pp):
+            pose = np.repeat(base[None, :], len(sel), 0)
+            pose[:, sw] = pp
+            out = np.empty(len(sel))
+            for i0 in range(0, len(sel), 200000):
+                part = slice(i0, i0 + 200000)
+                Pc_r, _c, _d = _project_each(Q[sel][part], view, pose[part], cal)
+                out[part] = Pc_r
+            return out
+        # the head position that puts each point on the target image row:
+        # two guesses, then secant steps (the row changes smoothly with it)
+        p0 = np.full(len(sel), pos[len(pos) // 4])
+        p1 = np.full(len(sel), pos[3 * len(pos) // 4])
+        f0, f1 = rows_at(p0) - target, rows_at(p1) - target
+        for _ in range(4):
+            dd = f1 - f0
+            ok = np.abs(dd) > 1e-6
+            p2 = np.where(ok, p1 - f1 * (p1 - p0) / np.where(ok, dd, 1), p1)
+            p0, f0 = p1, f1
+            p1, f1 = p2, rows_at(p2) - target
+        j = np.clip(np.searchsorted(pos, p1), 0, len(pos) - 1)
+        j0 = np.clip(j - 1, 0, len(pos) - 1)
+        j = np.where(np.abs(pos[j0] - p1) < np.abs(pos[j] - p1), j0, j)
+        near = np.abs(pos[j] - p1) <= 2.0                    # a photo within 2 mm of it
+        tdir = os.path.join(capdir, TEX_DIR, tr["dir"])
+        for jj in np.unique(j[near]):
+            idx = sel[near & (j == jj)]
+            pose = base.copy()
+            pose[sw] = pos[jj]
+            pr, pc, dep = walltex.project(Q[idx], view, pose, cal)
+            ok = (pr > 2) & (pr < camera.HEIGHT - 3) & (pc > 2) & (pc < camera.WIDTH - 3) & (dep > 0)
+            if not ok.any():
+                continue
+            idx, pr, pc = idx[ok], pr[ok], pc[ok]
+            C = np.repeat(walltex.centre(view, pose)[None, :], len(idx), 0)
+            blk = walltex._blocked(Q[idx] + np.array([0, 0, 0.05]), C, Zt, zlo, texel,
+                                   max(texel, 0.5))
+            idx, pr, pc = idx[~blk], pr[~blk], pc[~blk]
+            if not len(idx):
+                continue
+            im = cv2.imread(os.path.join(tdir, fr[jj][1]))
+            if im is None:
+                continue
+            col = walltex._sample(im, pr.astype(np.float32), pc.astype(np.float32))
+            img[rr[idx], cc[idx]] = col
+            mask[rr[idx], cc[idx]] = True
+            if lbl is not None:
+                lbl[rr[idx], cc[idx]] = r
+            filled += len(idx)
+    log("texture: %d texels the scan points left without colour taken from the photos "
+        "(%d had none)" % (filled, len(rr)))
+    return filled
+
+
+def _project_each(Q, view, poses, cal):
+    """walltex.project with a head position per point."""
+    A, b = view[0], view[1]
+    if len(view) > 3:
+        Pc = (np.asarray(Q, np.float64) - b - poses @ view[3].T) @ np.linalg.inv(A).T
+    else:
+        Pc = (np.asarray(Q, np.float64) - b) @ np.linalg.inv(A).T - poses
+    corr = cal.get("corr")
+    if corr is not None:
+        Pc[:, 2] += np.interp(Pc[:, 0], corr[0], corr[1])
+    Xc = Pc @ cal["R_mc"].T
+    uv = cv2.projectPoints(Xc.reshape(-1, 1, 3), np.zeros(3), np.zeros(3),
+                           cal["K"], cal["D"])[0].reshape(-1, 2)
+    return uv[:, 1], uv[:, 0], Xc[:, 2]
 
 
 SEAM_BLEND_MM = 40.0        # a seam's colour correction fades out over this far each side
