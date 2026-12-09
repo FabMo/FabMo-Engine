@@ -2094,10 +2094,29 @@ def _process_dir(capdir, signal=None, log=print, progress=None, precomputed=None
     img = cv2.applyColorMap(v.astype(np.uint8), cv2.COLORMAP_JET)
     img[np.isnan(grid)] = 0
     cv2.imwrite(os.path.join(capdir, "heightmap.png"), cv2.flip(img, 0))   # +Y up
+    # holes with the same surface all round: dark or shiny print that returned
+    # no light at the scan exposure (gaps.dark_holes) - the app then offers
+    # the dark-surfaces pass (continuous.run_dark_pass)
+    try:
+        import gaps
+        lstep = IN_TO_MM * float(man.get("step") or man.get("line_step_in") or 0.01)
+        dh = gaps.dark_holes(P[:, :3], lstep)
+        dh["pass_done"] = bool(man.get("dark_pass"))
+        dh["can_add"] = (man.get("kind") == "continuous" and man.get("mount") != "side"
+                         and not man.get("dark_pass"))
+        stats["dark_holes"] = dh
+        if dh["blobs"]:
+            log("dark surfaces: %d holes, %.0f mm2 (%.1f%% of the surface) with the same height "
+                "all round%s" % (dh["blobs"], dh["area_mm2"], 100 * dh["fraction"],
+                                 " (dark or shiny) - suggest the dark-surfaces pass" if dh["suggest"] else ""))
+    except Exception as e:
+        log("dark surfaces: not checked (%s)" % e)
     stats["processed"] = time.strftime("%Y-%m-%d %H:%M:%S")
     with open(os.path.join(capdir, "scan.json"), "w") as fh:
         json.dump(stats, fh, indent=2)
     log("wrote points.bin, surface.bin, cloud.ply, heightmap.png, scan.json in %s" % capdir)
+    import viewcache                # the app's compact copies of them
+    viewcache.warm(capdir, log=log)
     return stats
 
 

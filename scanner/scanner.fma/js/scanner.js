@@ -97,6 +97,7 @@ function sweepParams() {
         row_start: +(spacing / 2).toFixed(3),
         speed: parseFloat($("sw-speed").value),
         two_pass: $("sw-twopass").checked,
+        dark_pass: $("sw-darkpass").checked,
         detail: $("sw-detail").value,
     };
     if (side) {
@@ -215,11 +216,14 @@ function sweepDescribe() {
             (p.rows === 1 ? " With a single row the turned sweeps cover the length, not the width." : "");
         return p;
     }
-    var tmove = (((len + 0.6) / p.speed + 3) * (p.two_pass ? 2 : 1) + 4) * p.rows;
-    var tproc = len / lstep * p.rows * perFrame + 8 + (p.texture ? (hi ? 150 : 70) : 0);
+    var dark = p.dark_pass && p.mount !== "side";
+    var tmove = (((len + 0.6) / p.speed + 3) * ((p.two_pass ? 2 : 1) + (dark ? 1 : 0)) + 4) * p.rows +
+        (dark ? 4 : 0);
+    var tproc = len / lstep * p.rows * perFrame * (dark ? 1.4 : 1) + 8 + (p.texture ? (hi ? 150 : 70) : 0);
     var ttex = p.texture ? ((len + 0.6) / (hi ? 0.06 : 0.2) + 8) * p.rows : 0;
     $("sw-estimate").textContent = place +
         (p.two_pass ? "Each row is swept twice (laser off, then on). " : "") +
+        (dark ? "Each row is swept again at a long exposure for dark surfaces. " : "") +
         (p.texture ? "A photo pass with the laser off is made first (" + fmtTime(ttex) +
             (hi ? ", 4K, ~" + Math.round(len * p.rows * 0.17 * 10) / 10 + " GB of photos" : "") + "). " : "") +
         "About " + fmtTime(tmove) + " of motion and " + fmtTime(tproc) +
@@ -227,7 +231,7 @@ function sweepDescribe() {
     return p;
 }
 ["sw-axis", "sw-dist", "sw-cross", "sw-detail", "sw-texture", "sw-width",
-    "sw-speed", "sw-twopass"].forEach(function (id) {
+    "sw-speed", "sw-twopass", "sw-darkpass"].forEach(function (id) {
     $(id).oninput = sweepEstimate;
     $(id).onchange = sweepEstimate;
 });
@@ -263,7 +267,7 @@ $("sw-confirm-go").onclick = function () {
 };
 $("sw-confirm-cancel").onclick = hideSweepConfirm;
 ["sw-axis", "sw-dist", "sw-name", "sw-width", "sw-cross", "sw-detail", "sw-texture",
-    "sw-speed", "sw-twopass"].forEach(function (id) {
+    "sw-speed", "sw-twopass", "sw-darkpass"].forEach(function (id) {
     $(id).addEventListener("input", hideSweepConfirm);   // parameters changed: re-confirm
 });
 
@@ -319,6 +323,10 @@ function renderSessions() {
         var canReproc = s.kind === "sweep" || s.stats;
         var canTexture = s.kind === "continuous" && s.stats && s.stats.mount !== "side";
         var canFill = (s.kind === "sweep" || s.kind === "continuous") && s.stats && !s.stats.registration;
+        // holes with the same surface all round: dark print/paint (gaps.dark_holes)
+        var dh = s.stats && s.stats.dark_holes;
+        var canDark = !!(dh && dh.can_add);
+        var darkSuggest = canDark && dh.suggest;
         var group = function (label, html) {
             return html ? '<div class="sgroup"><span class="glabel">' + label + '</span>' + html + '</div>' : "";
         };
@@ -358,7 +366,16 @@ function renderSessions() {
                 'missing and merge it in: first any stretches the camera gave no frames for ' +
                 '(camera drop-out, continuous scans), otherwise the positions where the part ' +
                 'has holes (stop-and-go). The machine moves.">' +
-                'Fill gaps</button>' : "")) +
+                'Fill gaps</button>' : "") +
+                (canDark ? '<button class="small' + (darkSuggest ? " primary" : "") + '" data-act="darkpass" ' +
+                'data-cls="small' + (darkSuggest ? " primary" : "") + '" title="Sweep the same rows again with ' +
+                'the camera at a long exposure and fill in what the scan could not see: black print, dark ' +
+                'paint or plastic, glossy print. Light surfaces keep the first sweep. The part must not have moved since ' +
+                'the scan. Shiny surfaces (glossy print, metal) send the laser away from the camera; ' +
+                'the long exposure recovers some of them, a matte spray all of them. The machine moves.' + (dh.blobs ? " This scan: " + Math.round(dh.area_mm2) +
+                " mm² in " + dh.blobs + " holes with the same surface all round." : "") + '">Dark pass</button>' : "")) +
+            (darkSuggest ? '<div class="meta">' + Math.round(dh.area_mm2) + ' mm² of the surface returned ' +
+                'no laser light: dark or shiny surfaces. Dark pass sweeps it again at a long exposure (shiny ones may need a matte spray).</div>' : "") +
             (!s.stats && !canReproc ? '<div class="meta">Nothing to download or process for this scan.</div>' : "") +
             "</div>";
         row.querySelector(".nm").textContent = s.session;
@@ -409,6 +426,23 @@ function renderSessions() {
                 }
                 startOp("/texture", { session: s.session, texture_quality: $("sw-texture").value || "standard" },
                     "Photo pass for " + s.session + ($("sw-texture").value === "high" ? " (high detail, 4K)" : ""));
+                return;
+            }
+            if (e.target.dataset && e.target.dataset.act === "darkpass") {
+                e.stopPropagation();
+                var db = e.target;
+                if (db.dataset.armed !== "1") {       // two-step, as for Fill gaps
+                    db.dataset.armed = "1";
+                    db.textContent = "Machine will move — confirm";
+                    db.className = "small danger";
+                    setTimeout(function () {
+                        db.dataset.armed = "";
+                        db.textContent = "Dark pass";
+                        db.className = db.dataset.cls;
+                    }, 6000);
+                    return;
+                }
+                startOp("/darkpass", { session: s.session }, "Dark-surfaces pass for " + s.session);
                 return;
             }
             if (e.target.dataset && e.target.dataset.act === "fillgaps") {
@@ -474,6 +508,27 @@ function getBin(url) {
         if (!r.ok) { throw new Error("HTTP " + r.status + " for " + url); }
         return r.arrayBuffer();
     }).then(function (b) { return new Float32Array(b); });
+}
+
+/* The viewer's copy of a scan's cloud. Asked for as uint16 steps from the
+   cloud's corner (scand viewcache.quantized_points: a quarter of the
+   float32 download); an older scand ignores q=16 and sends float32. */
+function getPoints(url) {
+    return fetch(url + "&q=16").then(function (r) {
+        if (!r.ok) { throw new Error("HTTP " + r.status + " for " + url); }
+        var o = r.headers.get("X-Q-Origin"), st = parseFloat(r.headers.get("X-Q-Step"));
+        return r.arrayBuffer().then(function (b) {
+            if (!o || !(st > 0)) { return new Float32Array(b); }
+            o = o.split(",").map(parseFloat);
+            var q = new Uint16Array(b), out = new Float32Array(q.length);
+            for (var i = 0; i < q.length; i += 3) {
+                out[i] = o[0] + q[i] * st;
+                out[i + 1] = o[1] + q[i + 1] * st;
+                out[i + 2] = o[2] + q[i + 2] * st;
+            }
+            return out;
+        });
+    });
 }
 
 // ---------------------------------------------------------------- cut a copy
@@ -574,11 +629,24 @@ function selectSession(s) {
     $("v-empty").style.display = "flex";
     var art = BASE + "/artifact/scans/" + encodeURIComponent(s.session) + "/";
     var bust = "?t=" + encodeURIComponent(s.stats.processed || "");
+    // the surface is shown as soon as it is here (it is the smaller
+    // download); the cloud follows and is added when it arrives. A scan
+    // with no surface, or a points view asked for in the link, waits for both.
+    var ptsP = getPoints(art + "points.bin" + bust + "&max=" + VIEW_MAX_POINTS);
+    var surfFirst = s.stats.surface && QS.mode !== "points";
+    ptsP.catch(function () {});            // reported below when it matters
     Promise.all([
-        getBin(art + "points.bin" + bust + "&max=" + VIEW_MAX_POINTS),
+        surfFirst ? Promise.resolve(null) : ptsP,
         s.stats.surface ? getBin(art + "surface.bin" + bust) : Promise.resolve(null),
     ]).then(function (res) {
         if (selected !== s.session) { return; }
+        if (surfFirst) {
+            ptsP.then(function (p) {
+                if (selected === s.session && viewer) { viewer.setPoints(p); }
+            }, function (e) {
+                if (selected === s.session) { $("v-title").textContent = s.session + " (points: " + e.message + ")"; }
+            });
+        }
         if (!viewer) {
             viewer = new ScanViewer($("viewer"), { onPick: showPicks });
         }
@@ -1099,8 +1167,11 @@ function poll() {
 
         if (prevBusy && !busy) {   // an operation just finished
             var done = st.last_sweep && st.last_sweep.session;
-            if (done && (prevOp === "sweep" || prevOp === "process" || prevOp === "fillgaps" || prevOp === "texture")) {
+            if (done && (prevOp === "sweep" || prevOp === "process" || prevOp === "fillgaps" || prevOp === "texture" ||
+                prevOp === "darkpass")) {
                 selected = null;   // reload even if it was already shown
+                var dh = st.last_sweep.stats && st.last_sweep.stats.dark_holes;
+                if (dh && dh.suggest && dh.can_add) { expanded = done; }   // show the Dark pass button
                 refreshSessions(done);
             } else {
                 refreshSessions();

@@ -61,6 +61,7 @@ import orbit
 import scan_settings
 import sweep
 import table_map
+import viewcache
 from scan_settings import DATA_DIR
 
 STATE_LOCK = threading.Lock()
@@ -321,6 +322,7 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
     import continuous
     speed = float(body.get("speed") or s["continuous_speed_ips"])
     two_pass = bool(body["two_pass"] if "two_pass" in body else s["continuous_two_pass"])
+    dark_pass = bool(body["dark_pass"] if "dark_pass" in body else s["continuous_dark_pass"])
     if rows > 1 and row_spacing <= 0:
         raise RuntimeError("more than one row needs a row spacing")
     # Head fitted on its side, object beside the machine: sweeps up Z, rows
@@ -437,6 +439,11 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
                               progress={"done": 0, "total": 100})
                     continuous.fill_missing(fabmo, box, outdir, man, progress=progress_cb,
                                             abort=ABORT, on_live=on_live)
+            if man["complete"] and dark_pass and not (cross or side):
+                set_state(phase="second sweep for dark surfaces (longer exposure)",
+                          progress={"done": 0, "total": 100})
+                continuous.run_dark_pass(fabmo, box, outdir, man, speed, int(s["laser_output"]),
+                                         float(s["continuous_latency_ms"]), progress_cb, ABORT)
             repeats = int(body.get("repeats") or 1)
             if man["complete"] and repeats > 1 and not cross:
                 set_state(phase="sweeping again (%d sweeps in all)" % repeats,
@@ -476,6 +483,7 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
             note += "; %+g° aligned to %.2f mm" % (r.get("b") or 0, r["rms_after"])
             if "asked_b" in r:
                 note += " (the head was at %+g°, not %+g°)" % (r["b"], r["asked_b"])
+    note += dark_note(stats)
     result = {"session": session, "stats": stats,
               "message": "continuous sweep %s: %d points%s%s" % (
                   session, stats["n_points"],
@@ -590,6 +598,81 @@ def job_fillgaps(body):
     return result
 
 
+def job_darkpass(body):
+    """Add the dark-surfaces pass to a finished continuous scan: the same
+    rows swept again at camera_exposure_dark (continuous.run_dark_pass),
+    then the scan processed again. The part must not have moved since."""
+    import continuous
+    s = scan_settings.load()
+    session = re.sub(r"[^A-Za-z0-9_.-]", "_", str(body.get("session", "")))
+    capdir = os.path.join(orbit.SCANS_DIR, session)
+    if not session or not os.path.isfile(os.path.join(capdir, "manifest.json")):
+        raise RuntimeError("no such scan %r" % session)
+    with open(os.path.join(capdir, "manifest.json")) as fh:
+        man = json.load(fh)
+    if man.get("kind") != "continuous" or man.get("mount") == "side":
+        raise RuntimeError("the dark-surfaces pass is for continuous scans from above "
+                           "(not scans from several directions or beside the machine)")
+    if man.get("dark_pass"):
+        raise RuntimeError("%s already has a dark-surfaces pass" % session)
+    before = None
+    try:
+        with open(os.path.join(capdir, "scan.json")) as fh:
+            st0 = json.load(fh)
+        before = (st0.get("dark_holes") or {}).get("area_mm2")
+        detail = st0.get("detail")
+    except (IOError, ValueError):
+        detail = man.get("detail")
+    if not s["use_pan"] and abs(float(s["pan_heading_deg"])) > 0.01:
+        turn_head(0.0)                      # the scan was made with the head at 0
+    origin = man["origin"]
+    if abs(fabmo.pose()["z"] - origin["z"]) > 0.001:
+        fabmo.goto(z=origin["z"])
+    set_state(phase="second sweep for dark surfaces (longer exposure)",
+              progress={"done": 0, "total": 100})
+    with _cap_lock:
+        if _cap[0] is not None:
+            _cap[0].release()
+            _cap[0] = None
+        box = [continuous.open_raw(), continuous.open_raw]
+        try:
+            continuous.run_dark_pass(fabmo, box, capdir, man,
+                                     float(man.get("speed_ips") or s["continuous_speed_ips"]),
+                                     int(s["laser_output"]),
+                                     float(man.get("latency_ms", s["continuous_latency_ms"])),
+                                     progress_cb, ABORT)
+        finally:
+            box[0].release()
+        cur = fabmo.pose()
+        if abs(cur["x"] - origin["x"]) > 0.001 or abs(cur["y"] - origin["y"]) > 0.001:
+            fabmo.goto(x=origin["x"], y=origin["y"])
+    with open(os.path.join(capdir, "manifest.json"), "w") as fh:
+        json.dump(man, fh)
+    set_state(phase="re-processing " + session, progress={"done": 0, "total": 0})
+    stats = sweep.process_dir(capdir, progress=progress_cb,
+                              detail=detail if detail in sweep.DETAIL else None)
+    after = (stats.get("dark_holes") or {}).get("area_mm2")
+    dp = man["dark_pass"]
+    result = {"session": session, "stats": stats,
+              "message": "%s: dark-surfaces pass added (exposure %d, %d of %d frames paired)%s"
+                         % (session, dp["exposure"], dp["paired"], dp["shots"],
+                            "; dark holes %.0f -> %.0f mm²" % (before, after)
+                            if before is not None and after is not None else "")}
+    set_state(last_sweep=result)
+    return result
+
+
+def dark_note(stats):
+    """The sentence a result gets when the scan looks like it needs the
+    dark-surfaces pass (gaps.dark_holes)."""
+    dh = (stats or {}).get("dark_holes") or {}
+    if not dh.get("suggest") or dh.get("pass_done"):
+        return ""
+    return ("; %.0f mm² of the surface returned no laser light (dark or shiny?) — "
+            "%s" % (dh["area_mm2"], "add a Dark pass from the scan list (the part must not move)"
+                    if dh.get("can_add") else "a dark-surfaces pass may help"))
+
+
 def job_texture(body):
     """Photo pass (laser off, texture exposure) over a finished continuous
     scan, then re-process: texture.jpg, model.obj, cloud_rgb.ply."""
@@ -648,8 +731,8 @@ def job_process(body):
               "message": "re-processed %s%s: %d points%s" % (
                   session, " at %s detail" % stats["detail"] if stats.get("detail") else "",
                   stats["n_points"],
-                  " (too large for %s detail on this computer)" % stats["too_large_for"]
-                  if stats.get("too_large_for") else "")}
+                  (" (too large for %s detail on this computer)" % stats["too_large_for"]
+                   if stats.get("too_large_for") else "") + dark_note(stats))}
     set_state(last_sweep=result)
     return result
 
@@ -680,6 +763,71 @@ def read_edits(capdir):
         return {k: float(e[k]) for k in EDIT_KEYS if e.get(k) is not None}
     except (IOError, ValueError, TypeError, AttributeError):
         return {}
+
+
+# ---- the scan list ----
+
+_ENTRY_FILES = ("manifest.json", "scan.json", "edits.json", "copy.json")
+_ENTRY_CACHE = {}           # session -> (stamp of its files, entry)
+_ENTRY_LOCK = threading.Lock()
+
+
+def _entry_stamp(capdir):
+    out = []
+    for f in _ENTRY_FILES:
+        try:
+            st = os.stat(os.path.join(capdir, f))
+            out.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            out.append(None)
+    return tuple(out)
+
+
+def session_entry(name):
+    """One scan's line in /sessions. Remembered until one of its files
+    changes: a manifest can be close to 1 MB (one record a frame), and
+    reading every scan's on each refresh of the list took about a second."""
+    capdir = os.path.join(orbit.SCANS_DIR, name)
+    stamp = _entry_stamp(capdir)
+    with _ENTRY_LOCK:
+        hit = _ENTRY_CACHE.get(name)
+    if hit and hit[0] == stamp:
+        return dict(hit[1])
+    man = os.path.join(capdir, "manifest.json")
+    entry = {"session": name}
+    try:
+        with open(man) as fh:
+            m = json.load(fh)
+        entry.update(complete=m.get("complete"),
+                     kind=m.get("kind", "orbit" if "plan" in m else "sweep"),
+                     created=m.get("created"),
+                     frames=len(m.get("shots", [])) * 2)
+    except (IOError, ValueError):
+        entry["complete"] = None
+    edits = read_edits(capdir)
+    if edits:
+        entry["edits"] = edits
+    try:
+        with open(os.path.join(capdir, "copy.json")) as fh:
+            entry["copy"] = json.load(fh)
+    except (IOError, ValueError):
+        pass
+    stats = os.path.join(capdir, "scan.json")
+    if os.path.isfile(stats):
+        try:
+            with open(stats) as fh:
+                entry["stats"] = json.load(fh)
+        except ValueError:
+            pass
+        if not entry.get("created"):
+            try:
+                entry["created"] = time.strftime(
+                    "%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(man)))
+            except OSError:
+                pass
+    with _ENTRY_LOCK:
+        _ENTRY_CACHE[name] = (stamp, entry)
+    return dict(entry)
 
 
 # ---- guided calibration (calibrate.py) ----
@@ -734,6 +882,7 @@ def job_cal_laser(_body):
 
 JOBS = {"reference": job_reference, "locate": job_locate, "scan": job_scan,
         "sweep": job_sweep, "process": job_process, "fillgaps": job_fillgaps,
+        "darkpass": job_darkpass,
         "texture": job_texture, "cal_lens": job_cal_lens, "cal_mount": job_cal_mount,
         "cal_laser": job_cal_laser}
 # jobs that never move the machine may start while it is busy elsewhere
@@ -746,7 +895,7 @@ def run_job(op, body):
         # laser jobs run at the scan exposure, chessboard/photo jobs at the long one
         if op != "process":
             camera_services.acquire()       # stop the dashboard's camera servers
-            camera.set_exposure("scan" if op in ("sweep", "fillgaps") else "calib")
+            camera.set_exposure("scan" if op in ("sweep", "fillgaps", "darkpass") else "calib")
         result = JOBS[op](body)
         set_state(state="idle", op=None, phase="", message=result.get("message", "done"),
                   error=None)
@@ -806,6 +955,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.end_headers()
         self.wfile.write(body)
+
+    def _not_modified(self, extra):
+        self.send_response(304)
+        for k, v in extra.items():
+            self.send_header(k, v)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
 
     def _json_body(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -940,36 +1096,7 @@ class Handler(BaseHTTPRequestHandler):
             out = []
             if os.path.isdir(orbit.SCANS_DIR):
                 for name in sorted(os.listdir(orbit.SCANS_DIR), reverse=True):
-                    man = os.path.join(orbit.SCANS_DIR, name, "manifest.json")
-                    entry = {"session": name}
-                    try:
-                        with open(man) as fh:
-                            m = json.load(fh)
-                        entry.update(complete=m.get("complete"),
-                                     kind=m.get("kind", "orbit" if "plan" in m else "sweep"),
-                                     created=m.get("created"),
-                                     frames=len(m.get("shots", [])) * 2)
-                    except (IOError, ValueError):
-                        entry["complete"] = None
-                    edits = read_edits(os.path.join(orbit.SCANS_DIR, name))
-                    if edits:
-                        entry["edits"] = edits
-                    try:
-                        with open(os.path.join(orbit.SCANS_DIR, name, "copy.json")) as fh:
-                            entry["copy"] = json.load(fh)
-                    except (IOError, ValueError):
-                        pass
-                    stats = os.path.join(orbit.SCANS_DIR, name, "scan.json")
-                    if os.path.isfile(stats):
-                        try:
-                            with open(stats) as fh:
-                                entry["stats"] = json.load(fh)
-                        except ValueError:
-                            pass
-                        if not entry.get("created"):
-                            entry["created"] = time.strftime(
-                                "%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(man)))
-                    out.append(entry)
+                    out.append(session_entry(name))
             return self._send(200, out)
         if path in ("/app", "/app/"):
             path = "/app/index.html"
@@ -991,18 +1118,43 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, {"error": "not found"})
             ext = os.path.splitext(full)[1].lower()
             m = re.search(r"[?&]max=(\d+)", self.path)
-            if m and os.path.basename(full) == "points.bin":
+            q16 = re.search(r"[?&]q=16\b", self.path) is not None
+            gz = "gzip" in (self.headers.get("Accept-Encoding") or "")
+            # The browser keeps what it has downloaded and asks again with
+            # If-None-Match: a scan opened before is not downloaded again
+            # unless its file changed (re-processing, a dark pass)
+            st = os.stat(full)
+            etag = '"%x-%x-%s%s%s"' % (st.st_mtime_ns, st.st_size, m.group(1) if m else "",
+                                       "q" if q16 else "", "z" if gz else "")
+            cache = {"ETag": etag, "Cache-Control": "no-cache", "Vary": "Accept-Encoding"}
+            if self.headers.get("If-None-Match") == etag:
+                return self._not_modified(cache)
+            name = os.path.basename(full)
+            if m and name == "points.bin":
                 # the viewer's copy of the cloud: every k-th point, so that a
                 # 15 M point scan is not a 186 MB download (it took minutes
                 # over the network, and the browser then holds it all)
-                import numpy as np
+                if q16 and gz:
+                    # ...and a quarter of that again (viewcache.quantized_points)
+                    cpath, meta = viewcache.quantized_points(full, int(m.group(1)))
+                    with open(cpath, "rb") as fh:
+                        data = fh.read()
+                    cache.update({"Content-Encoding": "gzip",
+                                  "X-Q-Origin": ",".join("%.6f" % v for v in meta["origin"]),
+                                  "X-Q-Step": "%.9g" % meta["step"]})
+                    return self._send(200, data, "application/octet-stream", cache)
                 pts = np.memmap(full, "<f4", "r").reshape(-1, 3)
                 k = max(1, -(-len(pts) // max(1, int(m.group(1)))))
                 return self._send(200, np.ascontiguousarray(pts[::k]).tobytes(),
-                                  "application/octet-stream")
+                                  "application/octet-stream", cache)
+            if gz and ext == ".bin":
+                with open(viewcache.gz_copy(full), "rb") as fh:
+                    data = fh.read()
+                cache["Content-Encoding"] = "gzip"
+                return self._send(200, data, "application/octet-stream", cache)
             with open(full, "rb") as fh:
                 data = fh.read()
-            return self._send(200, data, MIME.get(ext, "application/octet-stream"))
+            return self._send(200, data, MIME.get(ext, "application/octet-stream"), cache)
         return self._send(404, {"error": "unknown endpoint"})
 
     def do_POST(self):
@@ -1093,7 +1245,7 @@ class Handler(BaseHTTPRequestHandler):
                 body.get("mount") == "side" or str(body.get("axis", "")).lower() == "z"):
             return self._send(409, {"error": "scanning an object beside the machine (a sweep "
                                              "along Z) is not available yet"})
-        if path in ("/reference", "/locate", "/scan", "/sweep", "/process", "/fillgaps",
+        if path in ("/reference", "/locate", "/scan", "/sweep", "/process", "/fillgaps", "/darkpass",
                     "/texture"):
             ok, err = start_job(path[1:], body)
             if ok:

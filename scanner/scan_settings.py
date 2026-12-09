@@ -95,6 +95,12 @@ DEFAULTS = {
     # returned light (black plastic vs white PVC); where the line clips at the
     # scan exposure, the short frame's line is used instead.
     "camera_exposure_scan2": 0,
+    # continuous scans: a second laser sweep of the same rows at this longer
+    # exposure fills what the scan exposure cannot see - black print, dark
+    # plastic (continuous.run_dark_pass; ~10x less light than yellow plastic).
+    # Over ~150 the camera runs at 30 fps instead of 60.
+    "camera_exposure_dark": 250,
+    "continuous_dark_pass": False,
 
     # --- mounting position ---
     # "table": the head looks down at a part on the table (sweeps along X or

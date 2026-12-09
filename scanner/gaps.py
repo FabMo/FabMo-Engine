@@ -159,3 +159,60 @@ def patch_targets(capdir, ranges, step_in=0.04):
             t[ax] = g
             stops.append(t)
     return stops, {"axis": ax, "line_offset_mm": off, "z": o["z"], "b": o.get("b")}
+
+
+DARK_MAX_STEP_MM = 1.5      # a hole's two edges this close in height: a surface that returned no light
+DARK_MIN_BLOB_MM2 = 4.0     # smaller holes are speckle
+DARK_MIN_WIDTH_MM = 2.0     # thinner holes (slivers along walls) are not counted
+DARK_SUGGEST_MM2 = 50.0     # suggest the dark-surfaces pass from this much hole area,
+DARK_SUGGEST_FRAC = 0.002   # ... if it is this share of the measured area
+DARK_SUGGEST_BLOB_MM2 = 40.0  # ... or one hole is at least this big (a dark logo on a big scan)
+
+
+def dark_holes(P, line_step_mm=0.25):
+    """Holes that look like DARK SURFACE rather than shadow: cells with no
+    point, with measured cells on both sides along X AND along Y whose
+    heights agree to DARK_MAX_STEP_MM. A laser or camera shadow has a part
+    on one side and the table on the other; black print on a part, or dark
+    tape on the table, has the same surface all round. So does SHINY print:
+    it mirrors the laser away from the camera (2026-12-09, DEWALT battery:
+    the glossy letters - first taken for black - returned noise).
+
+    P: the scan's points (mm, levelled; x, y, z first). Works on the
+    measured points, not surface.bin, whose gap filling hides the smaller
+    ones. -> dict(area_mm2, blobs, fraction (of the measured area),
+    suggest (bool), cell_mm)."""
+    cell = max(0.5, 1.5 * float(line_step_mm))
+    if len(P) == 0:
+        return {"area_mm2": 0.0, "blobs": 0, "fraction": 0.0, "suggest": False, "cell_mm": cell}
+    x0, y0 = float(P[:, 0].min()), float(P[:, 1].min())
+    c = ((P[:, 0] - x0) / cell).astype(np.int64)
+    r = ((P[:, 1] - y0) / cell).astype(np.int64)
+    W, H = int(c.max()) + 1, int(r.max()) + 1
+    g = np.full((H, W), -np.inf, np.float32)
+    np.maximum.at(g, (r, c), P[:, 2].astype(np.float32))
+    g[~np.isfinite(g)] = np.nan
+    nan = ~np.isfinite(g)
+    lx, rx = _nearest_valid(g, 1, False), _nearest_valid(g, 1, True)
+    ly, ry = _nearest_valid(g, 0, False), _nearest_valid(g, 0, True)
+    with np.errstate(invalid="ignore"):
+        flat_x = np.abs(lx - rx) <= DARK_MAX_STEP_MM
+        flat_y = np.abs(ly - ry) <= DARK_MAX_STEP_MM
+    m = (nan & flat_x & flat_y).astype(np.uint8)
+    # only holes with some body: slivers along steep walls and part edges
+    # (guitar-body scan, 2026-11-30) are the line grazing a face, not a
+    # dark surface; letter strokes are several mm wide
+    k = max(1, int(round(DARK_MIN_WIDTH_MM / 2.0 / cell)))
+    ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1))
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, ker) & m
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+    min_cells = DARK_MIN_BLOB_MM2 / (cell * cell)
+    big = [k for k in range(1, n) if st[k, cv2.CC_STAT_AREA] >= min_cells]
+    area = float(sum(st[k, cv2.CC_STAT_AREA] for k in big)) * cell * cell
+    largest = float(max([st[k, cv2.CC_STAT_AREA] for k in big] or [0])) * cell * cell
+    measured = float((~nan).sum()) * cell * cell
+    frac = area / max(measured, 1e-6)
+    return {"area_mm2": round(area, 1), "blobs": len(big), "largest_mm2": round(largest, 1),
+            "fraction": round(frac, 4), "cell_mm": cell,
+            "suggest": bool(area >= DARK_SUGGEST_MM2 and
+                            (frac >= DARK_SUGGEST_FRAC or largest >= DARK_SUGGEST_BLOB_MM2))}

@@ -352,11 +352,12 @@
           <span class="param" title="How much of the scan is kept. Standard: a laser line about every millimetre and a 1 mm surface. Fine: a line every 0.25 mm and a 0.25 mm surface, from the same camera frames: small holes and edges survive, at about four times the processing time and much larger files. Best: as Fine, and the camera frames between the lines are averaged in instead of skipped (less noise, more so at slow speeds) and the surface is smoothed with edges kept; about twice the processing time of Fine. Any continuous scan can be switched later from the scan list."><label>Detail</label>
             <select id="sw-detail" style="width:110px">
               <option value="standard">Standard</option>
-              <option value="fine" selected>Fine</option>
-              <option value="best">Best</option>
+              <option value="fine">Fine</option>
+              <option value="best" selected>Best</option>
             </select></span>
           <span class="param"><label>Speed (in/s)</label><input type="number" step="0.05" min="0.05" max="2" id="sw-speed" value="0.2"></span>
           <span class="param" title="Makes the sweep twice: first with the laser off, then with it on. Each laser-on frame is compared with the laser-off frame taken at the same place, as in stop-and-go. Better against room light and coloured surfaces; twice the motion time."><label>Laser-off pass</label><input type="checkbox" id="sw-twopass"></span>
+          <span class="param" title="Sweeps each row a second time with the laser on and the camera at a much longer exposure (setting camera_exposure_dark). Wherever the normal sweep found no laser line - black print, dark paint or plastic, which return far less of the blue laser than light surfaces - the line from the second sweep is used. The normal sweep is kept everywhere else, so light surfaces are unchanged. Adds one more sweep per row. Not used for scans from several directions or beside the machine."><label>Dark surfaces pass</label><input type="checkbox" id="sw-darkpass"></span>
           <span class="param" title="For Best detail: smooths the surface harder. Flat areas come out flat and part outlines stay, but real relief lower than about 0.5 mm (solder pads, print) is smoothed away with the noise. Changes the surface and STL, not the measured points. Takes effect the next time a scan is processed; re-process a scan at Best from the scan list to apply or remove it."><label>Stronger smoothing</label><input type="checkbox" id="s-surface_smooth_strong"></span>
           </div>
         </details>

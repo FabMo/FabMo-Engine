@@ -119,7 +119,9 @@ def open_raw(dev=None, fps=None):
     (red 10% down under this shop's light, 2026-12-03)."""
     import camera
     if fps is None:
-        fps = 30 if camera.EXPOSURE_KIND[0] == "texture" else 60
+        # a frame of more than ~15 ms exposure does not fit 60 fps (exposure
+        # units are 100 us): the texture photos, and the dark-surface pass
+        fps = 30 if camera.EXPOSURE_KIND[0] == "texture" or camera.exposure_value() > 150 else 60
     dev = dev or camera.find_device()
     camera.lock_controls(dev)
     for _ in range(4):
@@ -800,6 +802,88 @@ def run_continuous_rows(fabmo, cap, outdir, axis, start, end, speed_ips, laser_o
     return merged
 
 
+DARK_DIR = "dark"
+DARK_PAIR_TOL_IN = 0.004     # a dark frame further than this along the sweep is not a pair
+
+
+def run_dark_pass(fabmo, cap_box, outdir, man, speed_ips, laser_out, latency_ms=0.0,
+                  progress=None, abort=None, log=print):
+    """Sweep the same rows again with the laser on at the camera_exposure_dark
+    setting (several times the scan exposure) into <outdir>/dark, and pair
+    every frame of the scan with the dark-pass frame nearest it along the
+    sweep (s["img_on2"]). Processing (_tri, stripe.add_dark_columns) then
+    takes the scan frame's line and adds the dark frame's only in image
+    columns the scan frame found nothing in: dark paint, black plastic.
+    The scan exposure is kept low so that bright surfaces do not clip, and
+    at it black print returns no more than noise (2026-12-09).
+
+    man: the scan's manifest (run_continuous or run_continuous_rows), the
+    head back at its origin. Updates man in place; returns the dark pass's
+    manifest. Not for cross or side scans."""
+    import camera
+    ax = man["axis"]
+    exp_scan, exp_dark = camera.exposure_value("scan"), camera.exposure_value("dark")
+    origin = man["origin"]
+    ddir = os.path.join(outdir, DARK_DIR)
+    log("dark pass: exposure %d (scan %d), same sweep%s"
+        % (exp_dark, exp_scan, " of %d rows" % man["rows"] if man.get("rows") else ""))
+    camera.EXPOSURE_KIND[0] = "dark"
+    try:
+        reopen_camera(cap_box, abort=abort, log=log)        # picks up exposure (and 30 fps)
+        time.sleep(1.0)
+        cur = fabmo.pose()
+        if abs(cur["x"] - origin["x"]) > 0.001 or abs(cur["y"] - origin["y"]) > 0.001:
+            fabmo.goto(x=origin["x"], y=origin["y"])
+        if man.get("rows"):
+            dman = run_continuous_rows(
+                fabmo, cap_box, ddir, ax, man["start"], man["end"], speed_ips, laser_out,
+                man["rows"], man.get("row_spacing", 0.0), man.get("row_start", 0.0),
+                latency_ms, progress, abort, log, colour=man.get("laser_color"),
+                row_axis=man.get("row_axis"), max_rescans=0)
+        else:
+            dman = run_continuous(fabmo, cap_box[0], ddir, ax, man["start"], man["end"],
+                                  speed_ips, laser_out, latency_ms, progress, abort, log,
+                                  colour=man.get("laser_color"))
+    finally:
+        camera.EXPOSURE_KIND[0] = "scan"
+    n = pair_dark(man, dman)
+    man["dark_pass"] = {"exposure": exp_dark, "exposure_scan": exp_scan, "dir": DARK_DIR,
+                        "complete": bool(dman.get("complete")), "paired": n,
+                        "shots": len(man["shots"])}
+    log("dark pass: %d of %d scan frames paired with a dark frame%s"
+        % (n, len(man["shots"]), "" if dman.get("complete") else " (dark pass incomplete)"))
+    return dman
+
+
+def pair_dark(man, dman, tol=DARK_PAIR_TOL_IN):
+    """Give each scan shot the dark-pass frame nearest it along the sweep, in
+    the same row (s["img_on2"], path relative to the scan folder). Returns
+    how many were paired."""
+    ax = man["axis"]
+    by_row = {}
+    for d in dman.get("shots", []):
+        by_row.setdefault(d.get("row"), []).append(d)
+    idx = {}
+    for r, ds in by_row.items():
+        ds.sort(key=lambda d: d["pose"][ax])
+        idx[r] = (np.array([d["pose"][ax] for d in ds]), ds)
+    n = 0
+    for s in man["shots"]:
+        s.pop("img_on2", None)
+        got = idx.get(s.get("row"))
+        if got is None or not len(got[0]):
+            continue
+        pos, ds = got
+        p = s["pose"][ax]
+        k = int(np.clip(np.searchsorted(pos, p), 1, len(pos) - 1)) if len(pos) > 1 else 0
+        if len(pos) > 1 and abs(pos[k - 1] - p) < abs(pos[k] - p):
+            k -= 1
+        if abs(pos[k] - p) <= tol:
+            s["img_on2"] = DARK_DIR + "/" + ds[k]["img_on"]
+            n += 1
+    return n
+
+
 def line_position(capdir, man, n=8):
     """Where the laser line lands relative to the gantry at the reference
     heading: median (x, y, z) in mm of the stripe points of a few frames of
@@ -1357,6 +1441,7 @@ def _tri(args):
     off = args[6] if len(args) > 6 else None
     pix = len(args) > 7 and args[7]         # also return each point's image row, column
     group = args[8] if len(args) > 8 else None      # neighbouring frames to average in
+    dark = args[9] if len(args) > 9 else None       # paired dark-surface frame (run_dark_pass)
     if "cal" not in _CAL:
         _CAL["cal"] = sweep.load_cal()
         cv2.setNumThreads(1)          # one process per core instead of oversubscribing
@@ -1380,6 +1465,18 @@ def _tri(args):
         return i, np.zeros((0, 6 if pix else 4))
     if group:
         pts = average_stripes(pts, [stripe_of(p, o) for p, o in group])
+    if dark:
+        # columns the scan exposure found nothing in, from the longer one
+        r0, r1 = band if band else (0, None)
+        img2 = jpegband.read(dark, r0, r1)
+        if img2 is not None:
+            p2 = stripe.extract_on_only(img2, colour=colour)
+            pm = pts.copy()
+            if len(pm):
+                pm[:, 0] -= r0
+            pts, _n = stripe.add_dark_columns(pm, p2, img2, colour)
+            if len(pts):
+                pts[:, 0] += r0
     if len(pts) == 0:
         return i, np.zeros((0, 6 if pix else 4))
     u = cv2.undistortPoints(pts[:, [1, 0]].reshape(-1, 1, 2).astype(np.float64),
@@ -1560,12 +1657,13 @@ def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour=
                     o = (os.path.join(capdir, t["off_a"]), os.path.join(capdir, t["off_b"]),
                          float(t.get("off_w", 0.0)))
                 group.append((os.path.join(capdir, t["img_on"]), o))
-        jobs.append((i, os.path.join(capdir, s["img_on"]), M, dp, off, group))
+        dark = os.path.join(capdir, s["img_on2"]) if s.get("img_on2") else None
+        jobs.append((i, os.path.join(capdir, s["img_on"]), M, dp, off, group, dark))
     out = {}
     with Pool(workers) as pool:
         band = _stripe_band(jobs, pool, colour=colour)
         BAND[0] = band
-        jobs = [j[:4] + (band, colour, j[4], pix, j[5]) for j in jobs]
+        jobs = [j[:4] + (band, colour, j[4], pix, j[5], j[6]) for j in jobs]
         for n, (i, P) in enumerate(pool.imap_unordered(_tri, jobs, chunksize=4)):
             out[i] = P.astype(np.float32)        # 25 M points of a 6-row scan: half the memory
             if progress:

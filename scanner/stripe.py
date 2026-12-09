@@ -475,6 +475,37 @@ def _extract_on_only_full(img_on, min_signal=6.0, snr=3.5, half_window=12, win=3
 
 
 
+def add_dark_columns(pts_main, pts_dark, img_dark, colour="red", clip=CLIP_LEVEL, half=25,
+                     min_clipped=2):
+    """Fill from a second, LONGER-exposure frame of the same line (dark-surface
+    pass, continuous.run_dark_pass): the scan-exposure points stay as they
+    are; a dark-frame point is added only in an image column where the scan
+    frame found nothing, and only where the dark frame's line is not
+    saturated there (>= min_clipped pixels >= clip within +-half rows) - a
+    clipped line is a bright surface the scan frame should have had, and
+    its centre is less sure. Black print on yellow plastic returns ~10x less
+    of the blue laser than the plastic: at the scan exposure it is noise
+    (2026-12-09, DEWALT battery: 2% of the letters found).
+    Returns (points sorted by column, number added)."""
+    if len(pts_dark) == 0 or img_dark is None:
+        return pts_main, 0
+    h, w = img_dark.shape[:2]
+    c = np.clip(np.round(pts_dark[:, 1]).astype(int), 0, w - 1)
+    keep = np.ones(len(pts_dark), bool)
+    if len(pts_main):
+        have = np.zeros(w, bool)
+        have[np.clip(np.round(pts_main[:, 1]).astype(int), 0, w - 1)] = True
+        keep &= ~have[c]
+    cm, _ = channels(colour)
+    r = np.clip(np.round(pts_dark[:, 0]).astype(int), 0, h - 1)
+    rr = np.clip(r[:, None] + np.arange(-half, half + 1)[None, :], 0, h - 1)
+    keep &= (img_dark[rr, c[:, None], cm] >= clip).sum(1) < min_clipped
+    if not keep.any():
+        return pts_main, 0
+    out = np.vstack([pts_main, pts_dark[keep]]) if len(pts_main) else pts_dark[keep]
+    return out[np.argsort(out[:, 1])], int(keep.sum())
+
+
 def merge_exposures(pts_long, pts_short, on_long, colour="red", clip=250, half=25,
                     min_clipped=2):
     """Combine the stripe found at the scan exposure with the one found in a

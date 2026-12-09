@@ -126,17 +126,34 @@ var ScanViewer = (function () {
         this._loadPhoto(data.texture);
         this.picks = [];
         this._clear(this.pathGroup);
-        var p = data.points, n = p.length / 3, zs = new Float32Array(n);
-        for (var i = 0; i < n; i++) { zs[i] = p[3 * i + 2]; }
-        zs.sort();
-        // colour range: table (0) up to the 99.5th percentile height
-        this.zRange = [Math.min(0, zs[Math.floor(n * 0.005)]),
-            Math.max(1, zs[Math.floor(n * 0.995)])];
+        this.zRange = zRangeOf(data.surface || data.points, data.surface ? 1 : 3);
         this._build();
         this.setOrient(0, 0);                    // a new scan starts as it was scanned
         this.view("iso");
         if (this.opts.onPick) { this.opts.onPick([]); }
     };
+
+    /* The cloud, when it arrives after the surface (scanner.js shows the
+       surface first): drawn now if the points view is showing. */
+    ScanViewer.prototype.setPoints = function (points) {
+        if (!this.data || this.live) { return; }
+        this.data.points = points;
+        if (this.mode === "points" || !this.data.surface) { this._build(); }
+    };
+
+    /* Colour range: the table (0) up to the 99.5th percentile height, of
+       the surface grid (stride 1, NaN = no data) or of the cloud (stride 3). */
+    function zRangeOf(a, stride) {
+        if (!a) { return [0, 1]; }
+        var n = Math.floor(a.length / stride), zs = new Float32Array(n), m = 0;
+        for (var i = 0; i < n; i++) {
+            var z = a[stride * i + stride - 1];
+            if (z === z) { zs[m++] = z; }
+        }
+        if (!m) { return [0, 1]; }
+        zs = zs.subarray(0, m).sort();
+        return [Math.min(0, zs[Math.floor(m * 0.005)]), Math.max(1, zs[Math.floor(m * 0.995)])];
+    }
 
     /* The scan's overhead photo-mosaic (texture.jpg): one image, used as a
        texture map on the surface mesh and sampled per point for the cloud.
@@ -308,7 +325,8 @@ var ScanViewer = (function () {
         this._clear(this.group);
         this._clear(this.helpers);
         if (!this.data) { return; }
-        if (this.mode === "surface" && this.data.surface) {
+        // the points view falls back to the surface until the cloud is here
+        if (this.data.surface && (this.mode === "surface" || !this.data.points)) {
             var self = this;
             this._surfaceMesh().forEach(function (o) { self.group.add(o); });
         } else {
@@ -319,7 +337,7 @@ var ScanViewer = (function () {
     };
 
     ScanViewer.prototype._pointCloud = function () {
-        var p = this.data.points, n = p.length / 3;
+        var p = this.data.points || new Float32Array(0), n = p.length / 3;
         var g = new THREE.BufferGeometry();
         g.setAttribute("position", new THREE.BufferAttribute(p, 3));
         var col = new Float32Array(p.length);
