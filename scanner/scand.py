@@ -55,6 +55,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import calibrate
 import camera
+import camera_services
 import fabmo_client as fabmo
 import orbit
 import scan_settings
@@ -100,7 +101,9 @@ _cap = [None]
 
 def camgrab(flush=4):
     with _cap_lock:
+        camera_services.touch()
         if _cap[0] is None:
+            camera_services.acquire()       # the dashboard's camera servers let go of it
             _cap[0] = camera.open_camera()
             time.sleep(0.5)
         try:
@@ -257,8 +260,8 @@ def job_sweep(body):
                 pass
             _cap[0] = None
         raise RuntimeError(
-            "camera gives %dx%d, calibration is %dx%d — the video app's camera "
-            "server probably holds the camera (sudo systemctl stop camera-server-2)"
+            "camera gives %dx%d, calibration is %dx%d — something else probably "
+            "holds the camera (the dashboard's camera servers are stopped automatically)"
             % (frame.shape[1], frame.shape[0], want_w, want_h))
     set_state(phase=("scanning %d headings (%d stops)" % (len(headings), n)) if multi else
               "sweeping %s (%d stops%s)" % (axis.upper(), n, ", %d rows" % rows if rows > 1 else ""),
@@ -742,6 +745,7 @@ def run_job(op, body):
     try:
         # laser jobs run at the scan exposure, chessboard/photo jobs at the long one
         if op != "process":
+            camera_services.acquire()       # stop the dashboard's camera servers
             camera.set_exposure("scan" if op in ("sweep", "fillgaps") else "calib")
         result = JOBS[op](body)
         set_state(state="idle", op=None, phase="", message=result.get("message", "done"),
@@ -751,6 +755,8 @@ def run_job(op, body):
     except Exception as e:
         traceback.print_exc()
         set_state(state="idle", op=None, phase="", message="", error=str(e))
+    finally:
+        camera_services.touch()             # the camera goes back IDLE_S from now
 
 
 def start_job(op, body):
@@ -1102,6 +1108,23 @@ def main():
     args = ap.parse_args()
     os.makedirs(DATA_DIR, exist_ok=True)
     scan_settings.save(scan_settings.load())  # materialize defaults
+    # Camera servers stopped for a scan are started again once the scanner
+    # has left the camera alone for a while (and at start, if a previous run
+    # died before giving them back).
+    camera_services.recover()
+
+    def give_back_camera():
+        with _cap_lock:
+            if get_state()["state"] == "busy":
+                return
+            if _cap[0] is not None:
+                try:
+                    _cap[0].release()
+                except Exception:
+                    pass
+                _cap[0] = None
+            camera_services.restore()
+    camera_services.start_watcher(lambda: get_state()["state"] != "busy", give_back_camera)
     # The default backlog of 5 is less than the connections a browser opens at
     # once when the app loads: the surplus were dropped and retried by the
     # browser 1, 3, 7, 15 s later (a status reply "taking" 15 s).
