@@ -23,6 +23,7 @@ IF $sb_standard_variables_PRESENT == 0 THEN GOSUB no_variables
 &Tool := -1                                                       ' Only overwrites if we did not get tool number from file
 &current_tool := 0                                                ' Only overwrites if there is not a know tool in spindle 
 
+$sb_hasZProx := 1                                                 ' Same default as Macro 3
 $ATC.Manual := 0                                                  ' 1 = change tools by hand on an ATC machine (Console Tools card); $ATC.Type stays the hardware type
 
 IF $ATC.Manual == 1 THEN GOTO select_manual_change                ' ATC machine switched to manual tool change
@@ -126,8 +127,21 @@ z_zero_with_macro:
     ' The Keypad has closed and the tool is about to move down on its own: last check before Z-Zeroing
     DIALOG "Z-Zeroing is about to start. Make sure the clip is on the bit and the Z-Zero plate is underneath it.", OKTEXT="Start Z-Zeroing ..."
     CN,2
-    DIALOG "Turn Spindle Power back ON ... <br> Then press Resume to continue with this tool."
+    GOSUB raise_after_z_zero
+    DIALOG "Put the dust foot back on if you use one. <br> Turn Spindle Power back ON ... <br> Then press Resume to continue with this tool."
     DIALOG "Clear to Start Spindle ?", OKTEXT="Yes, continue ...", CANCELTEXT="Quit"
+    RETURN
+
+raise_after_z_zero:
+    ' Macro 2 leaves the bit only the plate pull-off distance above the Z-Zero plate: not enough room to get a dust foot back under it.
+    ' With a Z prox switch, Macro 2 has just measured this cutter from the top of travel, so pull up to just below that Home position.
+    ' Without one the top is not known: give the operator the Keypad to raise Z.
+    IF $sb_hasZProx == 1 THEN GOTO raise_to_top
+    SK, "Z-Zeroing is done. Raise Z to make room, remove the Z-Zero plate and put the dust foot back on. Close to continue file."
+    RETURN
+    raise_to_top:
+    &top_z = (-1 * $sb_current_cutter_ZoffsetUU[%(25)]) - $sb_oochUU[%(25)]
+    IF &top_z > %(3) THEN JZ, &top_z                              ' (only ever a move up)
     RETURN
 
 z_zero_with_manual:
