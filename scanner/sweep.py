@@ -710,6 +710,7 @@ def load_cal():
 # to the table; side-by-side rows showed it as ~1 mm steps at the seams
 # (2026-11-29). table_corr.py turns this off to measure the raw error.
 USE_LINE_CORR = [True]
+USE_SELFCAL = [True]        # row_selfcal_* on multi-row scans (off: no row correction)
 USE_SEEN_THROUGH = [True]   # drop_seen_through (reflection check) on / off
 
 
@@ -928,6 +929,157 @@ def row_tilt(P, prow, other, centres, cell=2.0, min_cells=500):
         num += float(np.median(d)) / D * len(d)
         den += len(d)
     return (num / den, den) if den else (None, 0)
+
+
+# Per-scan self-calibration from the overlap of neighbouring rows
+# (row_selfcal). A head seated a little differently from its calibration
+# makes each row's heights tilt along the laser line by an amount that
+# depends on the height (a slightly rotated camera), and turns the laser
+# line a little in plan, which shifts the rows against each other along the
+# sweep. DEWALT case, 2026-12-09: rows 2.45 mm apart on the table but 1.31 mm
+# on the top 62 mm up, and 0.75 mm apart along the sweep.
+SELFCAL_CELL_MM = 2.0          # overlap cells for the height fit
+SELFCAL_MIN_CELLS = 500
+SELFCAL_MIN_SPREAD_MM = 15.0   # heights this far apart needed to fit the height dependence
+SELFCAL_MAX_CELL_SD = 0.5      # a cell whose points spread more is on an edge: not used
+SELFCAL_SHIFT_CELL_MM = 0.25   # grid for matching the rows along the sweep
+SELFCAL_MAX_SHIFT_MM = 3.0
+SELFCAL_WARN_DEG = 0.5         # fitted corrections above this: say the head may need recalibrating
+
+
+def _row_grid(P, m, key, n):
+    cnt = np.bincount(key[m], minlength=n)
+    s1 = np.bincount(key[m], P[m, 2], minlength=n)
+    s2 = np.bincount(key[m], P[m, 2].astype(np.float64) ** 2, minlength=n)
+    mean = np.where(cnt >= 2, s1 / np.maximum(cnt, 1), np.nan)
+    sd = np.sqrt(np.maximum(s2 / np.maximum(cnt, 1) - np.where(cnt >= 2, mean, 0) ** 2, 0))
+    return mean, np.where(cnt >= 2, sd, np.nan)
+
+
+def row_selfcal_heights(P, prow, other, centres, cell=SELFCAL_CELL_MM,
+                        min_cells=SELFCAL_MIN_CELLS):
+    """Height error along the laser line, from where neighbouring rows
+    overlap: error = (b0 + b1 * (z - zref)) * u, u = position along the line
+    from the row's centre. Two rows see a cell at u differing by the row
+    spacing D, so for the cells both cover z_r - z_next = (b0 + b1 z) * D,
+    whatever the surface's shape: a straight-line fit over the cells' heights.
+    With too little height range in the overlap only b0 (b1 = 0).
+    -> dict or None"""
+    sw = 1 - other
+    lo = np.floor(P[:, :2].min(0) / cell)
+    ix = (np.floor(P[:, 0] / cell) - lo[0]).astype(np.int64)
+    W = int(ix.max()) + 1
+    key = (np.floor(P[:, 1] / cell) - lo[1]).astype(np.int64) * W + ix
+    del ix
+    n = int(key.max()) + 1
+    Y, Zc, Dd = [], [], []
+    for r in range(len(centres) - 1):
+        D = centres[r + 1] - centres[r]
+        if not np.isfinite(D) or abs(D) < 1.0:
+            continue
+        (za, sa), (zb, sb) = [_row_grid(P, prow == q, key, n) for q in (r, r + 1)]
+        ok = np.isfinite(za) & np.isfinite(zb) & (sa < SELFCAL_MAX_CELL_SD) & (sb < SELFCAL_MAX_CELL_SD)
+        Y.append((za[ok] - zb[ok]) / D)
+        Zc.append(0.5 * (za[ok] + zb[ok]))
+        Dd.append(np.full(ok.sum(), D))
+    if not Y:
+        return None
+    y, z, D = np.concatenate(Y), np.concatenate(Zc), np.concatenate(Dd)
+    if len(y) < min_cells:
+        return None
+    zref = float(np.median(z))
+    lo_z, hi_z = np.percentile(z, [5, 95])
+    two = hi_z - lo_z >= SELFCAL_MIN_SPREAD_MM and \
+        (z < lo_z + 0.25 * (hi_z - lo_z)).sum() >= min_cells // 5 and \
+        (z > hi_z - 0.25 * (hi_z - lo_z)).sum() >= min_cells // 5
+    keep = np.ones(len(y), bool)
+    b0, b1 = float(np.median(y)), 0.0
+    for _ in range(4):                     # robust: walls and edges that slipped through
+        if two:
+            A = np.c_[np.ones(keep.sum()), z[keep] - zref]
+            b0, b1 = [float(v) for v in np.linalg.lstsq(A, y[keep], rcond=None)[0]]
+        else:
+            b0 = float(np.median(y[keep]))
+        res = (y - b0 - b1 * (z - zref)) * D           # mm between the rows
+        mad = float(np.median(np.abs(res[keep]))) * 1.4826
+        keep = np.abs(res) < max(0.3, 3 * mad)
+    res = res[keep]
+    return {"b0": b0, "b1": b1, "zref": zref, "cells": int(keep.sum()),
+            "z_range_mm": round(float(hi_z - lo_z), 1) if two else 0.0,
+            "residual_mm": round(float(np.sqrt(np.mean(res ** 2))), 3)}
+
+
+def row_selfcal_shift(P, prow, other, centres, cell=SELFCAL_SHIFT_CELL_MM,
+                      max_shift=SELFCAL_MAX_SHIFT_MM):
+    """How far each row is shifted along the sweep against the previous one,
+    in their overlap: the shift that best lines up the edges that cross the
+    sweep (height gradient along it) in the two rows' height maps. A laser
+    line turned a little in plan (angle g) puts a point at u along the line
+    g * u further along the sweep, so neighbouring rows differ by -g * D.
+    -> dict {"g": rad, "shifts_mm": [...], "edge_cells": n} or None"""
+    sw = 1 - other
+    gs, ws, shifts, ncells = [], [], [], 0
+    for r in range(len(centres) - 1):
+        D = centres[r + 1] - centres[r]
+        if not np.isfinite(D) or abs(D) < 1.0:
+            continue
+        ma, mb = prow == r, prow == r + 1
+        # the overlap across the rows: where both have points
+        a0, a1 = np.percentile(P[ma, other], [1, 99])
+        b0_, b1_ = np.percentile(P[mb, other], [1, 99])
+        x0, x1 = max(a0, b0_), min(a1, b1_)
+        if x1 - x0 < 10:
+            continue
+        sel = (P[:, other] >= x0) & (P[:, other] <= x1)
+        y0, y1 = P[sel, sw].min(), P[sel, sw].max()
+        Wx = int((x1 - x0) / cell) + 1
+        Hy = int((y1 - y0) / cell) + 1
+        grids = []
+        for m in (ma & sel, mb & sel):
+            ix = ((P[m, other] - x0) / cell).astype(np.int64)
+            iy = ((P[m, sw] - y0) / cell).astype(np.int64)
+            k = iy * Wx + ix
+            cnt = np.bincount(k, minlength=Wx * Hy)
+            g = np.where(cnt > 0, np.bincount(k, P[m, 2], minlength=Wx * Hy) / np.maximum(cnt, 1),
+                         np.nan).reshape(Hy, Wx)
+            grids.append(np.gradient(g, axis=0))              # along the sweep
+        ga, gb = grids
+        edge = np.abs(ga) > 0.3                                # mm per cell: an edge
+        K = int(max_shift / cell)
+        errs = []
+        for k in range(-K, K + 1):
+            # gb moved k cells along the sweep against ga
+            if k >= 0:
+                A_, B_, E_ = ga[k:], gb[:Hy - k], edge[k:]
+            else:
+                A_, B_, E_ = ga[:Hy + k], gb[-k:], edge[:Hy + k]
+            e = np.abs(A_ - B_)
+            ok = E_ & np.isfinite(e)
+            errs.append(np.median(e[ok]) if ok.sum() >= 300 else np.nan)
+        errs = np.array(errs)
+        if not np.isfinite(errs).any():
+            continue
+        i = int(np.nanargmin(errs))
+        e0 = errs[K]
+        # a clear best, not at the end of the search, and better than none
+        if i == 0 or i == 2 * K or not np.isfinite(errs[i - 1]) or not np.isfinite(errs[i + 1]) \
+                or not (errs[i] < 0.97 * e0):
+            shifts.append(0.0)
+            continue
+        den = errs[i - 1] - 2 * errs[i] + errs[i + 1]
+        frac = 0.5 * (errs[i - 1] - errs[i + 1]) / den if den > 0 else 0.0
+        # gb[j] matched ga[j + k]: row r+1 shows a feature k cells EARLIER
+        # along the sweep than row r -> its content is s_mm further along
+        s_mm = -(i - K + frac) * cell
+        shifts.append(round(float(s_mm), 3))
+        n_e = int(edge.sum())
+        gs.append(s_mm / D)                 # (y_b - y_a) = g * (u_b - u_a) = -g * D -> g = -s / D
+        ws.append(n_e)
+        ncells += n_e
+    if not gs:
+        return None
+    g = -float(np.average(gs, weights=ws))
+    return {"g": g, "shifts_mm": shifts, "edge_cells": ncells}
 
 
 def plane_z(Q, iters=4):
@@ -1437,14 +1589,39 @@ def _gather_points(capdir, man, signal=None, log=print, progress=None, precomput
         # up as a constant step between them. Measure it and take it out
         # (line_corr.json does this for the reference detent; the head
         # seats a little differently at each detent).
-        tilt, n_cells = row_tilt(P, prow, other, centres)
-        if tilt is not None:
-            P[:, 2] -= tilt * (P[:, other] - centres[prow])
-            man["row_tilt_mm_per_mm"] = tilt
-            log("multi-row: rows disagreed by %.2f mm per row (%.3f deg along the line, "
-                "from %d shared cells) — corrected"
-                % (tilt * float(np.nanmedian(np.diff(centres))),
-                   np.degrees(np.arctan(tilt)), n_cells))
+        # The head seats a little differently each time: fit what that does
+        # from the rows' overlap and take it out (row_selfcal_*), heights
+        # first, then the shift along the sweep (it is measured on heights).
+        u_ = P[:, other] - np.float32(0)
+        u_ -= centres[prow].astype(np.float32)
+        Dm = float(np.nanmedian(np.diff(centres)))
+        hc = row_selfcal_heights(P, prow, other, centres) if USE_SELFCAL[0] else None
+        if hc is not None:
+            P[:, 2] -= ((hc["b0"] + hc["b1"] * (P[:, 2] - hc["zref"])) * u_).astype(np.float32)
+            man["row_selfcal"] = dict(hc)
+            log("multi-row: rows disagreed by %.2f mm per row at the median height%s "
+                "(%.3f deg along the line, from %d shared cells, %.2f mm rms left) — corrected"
+                % (hc["b0"] * Dm,
+                   ", %+.2f mm per row per 10 mm higher" % (hc["b1"] * Dm * 10) if hc["b1"] else "",
+                   np.degrees(np.arctan(hc["b0"])), hc["cells"], hc["residual_mm"]))
+        elif USE_SELFCAL[0]:
+            tilt, n_cells = row_tilt(P, prow, other, centres)       # the simple fit
+            if tilt is not None:
+                P[:, 2] -= tilt * u_
+                man["row_selfcal"] = {"b0": tilt, "b1": 0.0, "zref": 0.0, "cells": n_cells}
+                log("multi-row: rows disagreed by %.2f mm per row (%.3f deg along the line, "
+                    "from %d shared cells) — corrected"
+                    % (tilt * Dm, np.degrees(np.arctan(tilt)), n_cells))
+        sh = row_selfcal_shift(P, prow, other, centres) if USE_SELFCAL[0] else None
+        if sh is not None and sh["g"]:
+            P[:, 1 - other] -= (sh["g"] * u_).astype(np.float32)
+            man.setdefault("row_selfcal", {})["g"] = sh["g"]
+            man["row_selfcal"]["shifts_mm"] = sh["shifts_mm"]
+            log("multi-row: rows shifted %s mm along the sweep (laser line turned %.2f deg "
+                "in plan, from %d edge cells) — corrected"
+                % ("/".join("%+.2f" % v for v in sh["shifts_mm"]), np.degrees(sh["g"]),
+                   sh["edge_cells"]))
+        del u_
         best = np.full(len(P), np.inf, np.float32)      # nearest row, one row at a time:
         near = np.zeros(len(P), np.int16)               # an (N, rows) table is 1 GB at 25 M
         d = m_ = None
@@ -1985,6 +2162,24 @@ def _process_dir(capdir, signal=None, log=print, progress=None, precomputed=None
                       "max": np.round(P[:, :3].max(0), 2).tolist()},
         "top": None,
     }
+    sc = man.get("row_selfcal")
+    if sc:
+        # the head's seating as the rows' overlap showed it (row_selfcal_*)
+        dm = float(man.get("row_spacing") or 0) * IN_TO_MM
+        tilt_deg = float(np.degrees(np.arctan(sc.get("b0", 0.0))))
+        turn_deg = float(np.degrees(sc.get("g", 0.0)))
+        stats["selfcal"] = {
+            "tilt_deg": round(tilt_deg, 3),
+            "tilt_per_100mm_deg": round(float(np.degrees(np.arctan(sc.get("b1", 0.0) * 100))), 3),
+            "turn_deg": round(turn_deg, 3),
+            "step_mm": round(sc.get("b0", 0.0) * dm, 2) if dm else None,
+            "shifts_mm": sc.get("shifts_mm"),
+            "residual_mm": sc.get("residual_mm"),
+            "recalibrate": bool(abs(tilt_deg) > SELFCAL_WARN_DEG or abs(turn_deg) > SELFCAL_WARN_DEG)}
+        if stats["selfcal"]["recalibrate"]:
+            log("the head seems seated differently from its calibration (%.2f deg along the "
+                "line, %.2f deg in plan): corrected from the rows' overlap; recalibrate if "
+                "this stays" % (tilt_deg, turn_deg))
     if side:
         # model X/Y/Z in machine axes (rows of the matrix): how to get back
         stats["mount"] = "side"

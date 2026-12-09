@@ -230,17 +230,19 @@ def live_lookup(capdir, tex):
 
 
 # ---------------------------------------------------------------- mapping
-def dense_points(capdir, man, shots, P, sid, log=print, progress=None, with_prio=False):
+def dense_points(capdir, man, shots, P, sid, log=print, progress=None, with_prio=False,
+                 with_row=False):
     """Coloured surface points from the photo pass.
     P: (N, 6) scan points [x, y, z, signal, image row, image column] as
     finally kept (levelled), sid: their shot index into `shots`.
-    -> (M, 3) float32 xyz, (M, 3) uint8 BGR"""
+    -> (M, 3) float32 xyz, (M, 3) uint8 BGR[, (M,) uint8 priority of the
+    pass][, (M,) uint8 photo row each came from]"""
     with open(os.path.join(capdir, TEX_DIR, "texture.json")) as fh:
         tex = json.load(fh)
     ok = np.isfinite(P[:, 4]) & np.isfinite(P[:, 5])
     P, sid = P[ok], sid[ok]
     row_of_shot = np.array([s.get("row") or 0 for s in shots])
-    out_xyz, out_bgr, out_prio = [], [], []
+    out_xyz, out_bgr, out_prio, out_row = [], [], [], []
     n_frames = sum(len(r["frames"]) for r in tex["rows"])
     done = 0
     for tr in tex["rows"]:
@@ -338,12 +340,15 @@ def dense_points(capdir, man, shots, P, sid, log=print, progress=None, with_prio
             out_xyz.append(xyz[good])
             out_bgr.append(np.clip(col + 0.5, 0, 255).astype(np.uint8))
         out_prio += [int(tr.get("prio") or 0)] * (len(out_xyz) - n_before)
+        out_row += [r] * (len(out_xyz) - n_before)
     if not out_xyz:
         raise RuntimeError("the photo pass and the scan lines do not overlap")
-    if with_prio:                        # (before _stack: it empties the lists)
-        prio = np.concatenate([np.full(len(x), q, np.uint8) for x, q in zip(out_xyz, out_prio)])
-        return _stack(out_xyz, np.float32), _stack(out_bgr, np.uint8), prio
-    return _stack(out_xyz, np.float32), _stack(out_bgr, np.uint8)
+    extra = []                           # (before _stack: it empties the lists)
+    if with_prio:
+        extra.append(np.concatenate([np.full(len(x), q, np.uint8) for x, q in zip(out_xyz, out_prio)]))
+    if with_row:
+        extra.append(np.concatenate([np.full(len(x), q, np.uint8) for x, q in zip(out_xyz, out_row)]))
+    return tuple([_stack(out_xyz, np.float32), _stack(out_bgr, np.uint8)] + extra)
 def _fine_samples(rr, xyz, good, s, path, shift_mm, axis):
     """One photo frame of a LARGER camera mode than the scan (s x the
     pixels, same view): a coloured point for every photo column. rr, xyz,
@@ -487,8 +492,9 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
     prio = None
     if tj.get("merged"):
         xyz, bgr, prio = dense_points(capdir, man, shots, P, sid, log, progress, with_prio=True)
+        rowid = None
     else:
-        xyz, bgr = dense_points(capdir, man, shots, P, sid, log, progress)
+        xyz, bgr, rowid = dense_points(capdir, man, shots, P, sid, log, progress, with_row=True)
     import sweep
     sweep.trim_memory("texture samples read", log)
     lo = np.floor(xyz[:, :2].min(0))
@@ -517,8 +523,22 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
     img = np.empty((W * H, 3), np.float32)
     for k in range(3):
         img[:, k] = np.bincount(key, bgr[near, k], minlength=W * H) / np.maximum(cnt, 1)
-    del key, near, cnt
-    img, mask2 = _fill_small(img.reshape(H, W, 3), mask.reshape(H, W))
+    lbl = None
+    if rowid is not None and rowid.max() > 0:
+        # which photo row painted each texel, for matching them at their seams
+        lbl = np.rint(np.bincount(key, rowid[near], minlength=W * H) /
+                      np.maximum(cnt, 1)).astype(np.int16).reshape(H, W)
+    del key, near, cnt, rowid
+    img = img.reshape(H, W, 3)
+    if lbl is not None:
+        try:
+            rs = float(man.get("row_spacing") or 0) * IN_TO_MM
+            blend_seams(img, mask.reshape(H, W), lbl, man.get("axis", "y"), texel, log,
+                        min(SEAM_BLEND_MM, 0.5 * rs) if rs > 0 else None)
+        except Exception as e:      # cosmetic: never lose the texture over it
+            log("texture: seams not blended (%s)" % e)
+        del lbl
+    img, mask2 = _fill_small(img, mask.reshape(H, W))
     img[~mask2] = 0
     mosaic = np.clip(img + 0.5, 0, 255).astype(np.uint8)
     del img, mask2
@@ -575,6 +595,122 @@ def build(capdir, man, shots, P, sid, log=print, progress=None, settings=None):
         "model.obj %d triangles on a %.2f mm grid; %.0f s"
         % (len(xyz), W, H, texel, info["covered_pct"], n_tri, cell, time.time() - t0))
     return info
+
+
+SEAM_BLEND_MM = 40.0        # a seam's colour correction fades out over this far each side
+                            # (at most half the row spacing: the next seam's own band)
+SEAM_SAMPLE_PX = (3, 10)    # texels this far from the seam (each side) are compared
+SEAM_SMOOTH_MM = 12.0       # ... in windows this long along the seam
+
+
+def blend_seams(img, mask, lbl, axis, texel, log=print, band_mm=None):
+    """Hide the seams between photo rows in the mosaic (in place).
+
+    Neighbouring rows photograph the same surface from different sides, and
+    glossy surfaces show more sheen to one of them (a light changed between
+    rows does the same): the mosaic then changes tone in a sharp line where
+    one row's texels end and the next row's begin. Along each seam the
+    colour difference across it is measured (median over a short stretch,
+    per channel), and half of it is taken off each side, fading to nothing
+    band_mm (default SEAM_BLEND_MM) away. Only the texels near the seam
+    change; the difference is additive (sheen adds light, it does not
+    scale it). A narrow band leaves a visible crease where the fade ends
+    (DEWALT case, 2026-12-09: 20 mm did, 38 mm hid it).
+
+    img (H, W, 3) float, mask (H, W) texels with samples, lbl (H, W) photo
+    row of each texel; rows step across the sweep axis, so for a sweep
+    along Y the seams run along Y (columns change from one row to the next).
+    """
+    if axis == "x":                                     # seams run along X: work on the transpose
+        it, mt, lt = img.transpose(1, 0, 2), mask.T, lbl.T
+        return blend_seams_cols(it, mt, lt, texel, log, band_mm)
+    return blend_seams_cols(img, mask, lbl, texel, log, band_mm)
+
+
+def _running_median(v, ok, half):
+    """Median of v[ok] within +-half of each index (NaN where none)."""
+    n = len(v)
+    out = np.full(v.shape, np.nan, np.float32)
+    idx = np.flatnonzero(ok)
+    if not len(idx):
+        return out
+    for i in range(n):
+        a, b = np.searchsorted(idx, i - half), np.searchsorted(idx, i + half, "right")
+        if b - a >= 3:
+            out[i] = np.median(v[idx[a:b]], axis=0)
+    return out
+
+
+def blend_seams_cols(img, mask, lbl, texel, log=print, band_mm=None):
+    H, W = lbl.shape
+    rows = np.unique(lbl[mask])
+    band_mm = SEAM_BLEND_MM if band_mm is None else band_mm
+    band = max(2, int(round(band_mm / texel)))
+    s0, s1 = SEAM_SAMPLE_PX
+    half = max(3, int(round(SEAM_SMOOTH_MM / texel / 2)))
+    done = []
+    for a, b in zip(rows[:-1], rows[1:]):
+        A, B = (lbl == a) & mask, (lbl == b) & mask
+        # where the seam is on each line: the split that best separates the
+        # two rows (a few of a neighbour's points are kept anywhere in a row,
+        # sweep.rescue_from_neighbours, so "where the label changes" is not it)
+        ca = np.cumsum(A, 1, dtype=np.int32)
+        cb = np.cumsum(B, 1, dtype=np.int32)
+        na, nb = ca[:, -1:], cb[:, -1:]
+        ab = ca + (nb - cb)                     # a left of the split, b right
+        ba = cb + (na - ca)
+        la_all = ab.max(1) >= ba.max(1)
+        sx = np.where(la_all, ab.argmax(1), ba.argmax(1))
+        okline = (na[:, 0] >= s1) & (nb[:, 0] >= s1)
+        pos = np.where(okline, sx + 0.5, np.nan)
+        hy = np.flatnonzero(okline)
+        if len(hy) >= 3:                        # one seam: no line-to-line jumps
+            pos[hy] = _running_median(pos[:, None], okline, half)[hy, 0]
+        # which row is on the left: the same for the whole seam
+        left_is_a = np.full(H, la_all[hy].mean() >= 0.5 if len(hy) else True)
+        diff = np.full((H, 3), np.nan, np.float32)
+        for y in hy:
+            x = int(pos[y])
+            la = left_is_a[y]
+            L0, L1 = max(0, x - s1 + 1), max(0, x - s0 + 2)
+            R0, R1 = min(W, x + s0), min(W, x + s1 + 1)
+            Lm = (A if la else B)[y, L0:L1]
+            Rm = (B if la else A)[y, R0:R1]
+            if Lm.sum() >= 2 and Rm.sum() >= 2:
+                diff[y] = img[y, R0:R1][Rm].mean(0) - img[y, L0:L1][Lm].mean(0)
+        have = np.isfinite(pos)
+        if have.sum() < 3:
+            continue
+        ok = np.isfinite(diff[:, 0])
+        d = _running_median(diff, ok, half)
+        # lines with no measurement nearby: the nearest one's
+        yy = np.arange(H)
+        good = np.isfinite(d[:, 0])
+        if not good.any():
+            continue
+        for k in range(3):
+            d[:, k] = np.interp(yy, yy[good], d[good, k])
+        hy = np.flatnonzero(have)
+        p = np.interp(yy, hy, pos[hy])
+        la = left_is_a[np.clip(np.searchsorted(hy, yy), 0, len(hy) - 1)]
+        # the seam's extent along its length: only lines it crosses, plus the band
+        y0, y1 = max(0, hy[0] - band), min(H, hy[-1] + band + 1)
+        xs = np.arange(W)
+        for y in range(y0, y1):
+            dist = xs - p[y]
+            w = np.where(np.abs(dist) < band, 0.5 * (1 + np.cos(np.pi * np.abs(dist) / band)), 0.0)
+            left = dist < 0
+            own_left = A[y] if la[y] else B[y]
+            own_right = B[y] if la[y] else A[y]
+            sel_l = left & own_left & (w > 0)
+            sel_r = ~left & own_right & (w > 0)
+            img[y, sel_l] += (0.5 * d[y])[None, :] * w[sel_l, None]
+            img[y, sel_r] -= (0.5 * d[y])[None, :] * w[sel_r, None]
+        np.clip(img, 0, 255, out=img)
+        done.append("%d|%d %s" % (a, b, "/".join("%+.0f" % v for v in np.median(d[have], 0)[::-1])))
+    if done:
+        log("texture: seams between photo rows blended over %.0f mm (RGB step %s)"
+            % (band_mm, ", ".join(done)))
 
 
 def save_jpg(path, bgr, quality=95):
