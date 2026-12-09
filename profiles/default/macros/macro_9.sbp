@@ -23,6 +23,7 @@ IF $sb_standard_variables_PRESENT == 0 THEN GOSUB no_variables
 &Tool := -1                                                       ' Only overwrites if we did not get tool number from file
 &current_tool := 0                                                ' Only overwrites if there is not a know tool in spindle 
 
+$sb_hasZProx := 1                                                 ' Same default as Macro 3
 $ATC.Manual := 0                                                  ' 1 = change tools by hand on an ATC machine (Console Tools card); $ATC.Type stays the hardware type
 
 IF $ATC.Manual == 1 THEN GOTO select_manual_change                ' ATC machine switched to manual tool change
@@ -104,12 +105,13 @@ MTC_run:
 
 
 ' --- Checks & Errors ---
-goto_max_z: ' check to make sure not a bad offset
-    IF $sb_current_cutter_ZoffsetUU[%(25)] > $sb_safe_Z THEN GOTO pullup_to_offset
-    JZ, $sb_safe_Z
-    RETURN
-    pullup_to_offset:
-    JZ, $sb_current_cutter_ZoffsetUU[%(25)]
+goto_max_z:                                                       ' MAX: the top of Z travel if there is a Z prox switch, otherwise Safe Z
+    ' Table Base Z zero is the Home position just below the Z prox switch, so in current coordinates the top is -1 * the Z table base offset.
+    ' Stop a little short of it; never less than Safe Z.
+    &top_z = $sb_safe_Z
+    IF $sb_hasZProx == 1 THEN &top_z = (-1 * %(9)) - $sb_oochUU[%(25)]
+    IF &top_z < $sb_safe_Z THEN &top_z = $sb_safe_Z
+    JZ, &top_z
     RETURN
     
 goto_fixed_z:
@@ -126,8 +128,16 @@ z_zero_with_macro:
     ' The Keypad has closed and the tool is about to move down on its own: last check before Z-Zeroing
     DIALOG "Z-Zeroing is about to start. Make sure the clip is on the bit and the Z-Zero plate is underneath it.", OKTEXT="Start Z-Zeroing ..."
     CN,2
-    DIALOG "Turn Spindle Power back ON ... <br> Then press Resume to continue with this tool."
+    GOSUB raise_after_z_zero
+    DIALOG "Put the dust foot back on if you use one. <br> Turn Spindle Power back ON ... <br> Then press Resume to continue with this tool."
     DIALOG "Clear to Start Spindle ?", OKTEXT="Yes, continue ...", CANCELTEXT="Quit"
+    RETURN
+
+raise_after_z_zero:
+    ' With a Z prox switch, Macro 2 finishes at the top of Z travel: room to get a dust foot back under the bit.
+    ' Without one it finishes just above the Z-Zero plate, so give the operator the Keypad to raise Z.
+    IF $sb_hasZProx == 1 THEN RETURN
+    SK, "Z-Zeroing is done. Raise Z to make room, remove the Z-Zero plate and put the dust foot back on. Close to continue file."
     RETURN
 
 z_zero_with_manual:
