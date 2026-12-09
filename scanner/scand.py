@@ -26,6 +26,10 @@ API (all JSON; CORS open so the dashboard app can call cross-port):
   GET  /artifact/<path>   files under data/ (reference/, locate/, scans/)
   GET  /export/stl?session=<name>[&crop=part|all][&base=2]
                           closed STL solid of a sweep's height surface (mm)
+  POST /section           {session, plane: {kind: z|x|y, value} | {kind: points, points}
+                          | {kind: parallel, axis, point}, units: mm|in}
+                          -> section.dxf beside the scan (artifact), lines for the
+                          viewer ("overlay"); the saved edits apply (section.py)
   POST /edit              {session, rotate_deg?, pitch_deg?, below_mm?} (null removes)
                           -> the operator's edits of the model, edits.json:
                           reorientation and the "discard below" plane; the
@@ -931,7 +935,7 @@ def start_job(op, body):
 MIME = {".png": "image/png", ".jpg": "image/jpeg", ".json": "application/json",
         ".ply": "application/octet-stream", ".bin": "application/octet-stream",
         ".html": "text/html; charset=utf-8", ".js": "application/javascript",
-        ".css": "text/css", ".svg": "image/svg+xml"}
+        ".css": "text/css", ".svg": "image/svg+xml", ".dxf": "application/dxf"}
 APP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scanner.fma")
 
 
@@ -1199,6 +1203,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": str(e)})
             finally:
                 COPY_LOCK.release()
+        if path == "/section":
+            # cross-section vectors where a plane cuts the scan (section.py):
+            # writes section.dxf beside the scan, returns the lines for the viewer
+            import section
+            session = re.sub(r"[^A-Za-z0-9_.-]", "_", str(body.get("session", "")))
+            capdir = os.path.join(orbit.SCANS_DIR, session)
+            if not session or not os.path.isfile(os.path.join(capdir, "surface.bin")):
+                return self._send(404, {"error": "no processed scan %r" % session})
+            units = "in" if body.get("units") == "in" else "mm"
+            try:
+                info = section.make_section(capdir, body.get("plane") or {}, read_edits(capdir),
+                                            units=units)
+                info["file"] = "scans/%s/section.dxf" % session
+                return self._send(200, info)
+            except (ValueError, KeyError, TypeError, RuntimeError) as e:
+                return self._send(400, {"error": str(e)})
+            except Exception as e:
+                traceback.print_exc()
+                return self._send(500, {"error": str(e)})
         if path == "/edit":
             # {session, below_mm?, rotate_deg?, pitch_deg?}: each key given is
             # set, or removed when null; keys not given are left as they are

@@ -715,12 +715,13 @@ function showLegend() {
 
 function showPicks(picks) {
     var el = $("v-pick");
+    if (editTool === "section") { secPicked(picks); }
     if (!picks.length) { el.style.display = "none"; return; }
     var f = function (p) {
         return "X " + p.x.toFixed(1) + "  Y " + p.y.toFixed(1) + "  <b>Z " + p.z.toFixed(2) + "</b>";
     };
     var html = "A: " + f(picks[0]);
-    if (picks.length === 2) {
+    if (picks.length >= 2) {
         var a = picks[0], b = picks[1];
         var d = a.distanceTo(b), dz = b.z - a.z;
         var dxy = Math.hypot(b.x - a.x, b.y - a.y);
@@ -728,6 +729,7 @@ function showPicks(picks) {
             (d / 25.4).toFixed(3) + " in)<br>ΔXY " + dxy.toFixed(2) + " mm · ΔZ " +
             dz.toFixed(2) + " mm";
     }
+    if (picks.length === 3) { html += "<br>C: " + f(picks[2]); }
     html += '<br><button class="small" id="v-pick-clear">clear</button>';
     el.innerHTML = html;
     el.style.display = "block";
@@ -845,6 +847,8 @@ function editClose() {         // leave the open tool: back to what is saved for
     editTool = null;
     $("v-trim-panel").style.display = "none";
     $("v-orient-panel").style.display = "none";
+    $("v-section-panel").style.display = "none";
+    $("v-section").className = "";
     var z = trimSaved(), o = orientSaved(), turned = !!(o.rot || o.pitch);
     $("v-trim").className = z !== null ? "on" : "";
     var word = editSide() ? "behind" : "below";
@@ -861,6 +865,8 @@ function editClose() {         // leave the open tool: back to what is saved for
         "Rotated " + o.rot + "°, pitched " + o.pitch + "°. Click to change." :
         "Turn and tilt the model, for a part that was scanned lying at an angle";
     if (viewer) {
+        viewer.maxPicks = 2;
+        viewer.setSection(null, null);
         viewer.showRefGrid(false);
         viewer.setOrient(o.rot, o.pitch);
         viewer.setTrim(z, false);
@@ -957,6 +963,119 @@ $("v-trim-save").onclick = function () {
     if (!isNaN(z)) { editStore({ below_mm: z }, "v-trim-note"); }
 };
 $("v-trim-clear").onclick = function () { editStore({ below_mm: null }, "v-trim-note"); };
+
+// ---- cross-section vectors (scand /section, section.py)
+// The plane is shown in the viewer while it is set; Make section asks the
+// daemon for the lines where it cuts the surface (with the saved edits: the
+// model as shown), draws them, and offers section.dxf.
+
+function secPlane() {          // the plane as set in the tool -> spec for /section, or null
+    var kind = $("v-sec-kind").value, v = parseFloat($("v-sec-val").value);
+    var P = viewer ? viewer.picks : [];
+    if (kind === "x" || kind === "y" || kind === "z") {
+        return isNaN(v) ? null : { kind: kind, value: v };
+    }
+    if (kind === "points") {
+        return P.length === 3 ? { kind: "points", points: P.map(function (q) { return [q.x, q.y, q.z]; }) } : null;
+    }
+    return P.length ? { kind: "parallel", axis: $("v-sec-axis").value, point: [P[0].x, P[0].y, P[0].z] } : null;
+}
+
+function secShowPlane() {      // draw where the plane is (no lines until Make section)
+    var sp = secPlane(), n = null, p = null;
+    if (sp && sp.kind !== "points") {
+        var ax = sp.kind === "parallel" ? sp.axis : sp.kind;
+        n = [ax === "x" ? 1 : 0, ax === "y" ? 1 : 0, ax === "z" ? 1 : 0];
+        p = sp.kind === "parallel" ? sp.point : [ax === "x" ? sp.value : 0, ax === "y" ? sp.value : 0,
+            ax === "z" ? sp.value : 0];
+    } else if (sp) {
+        var a = sp.points[0], b = sp.points[1], c = sp.points[2];
+        var u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+        p = a;
+        if (!Math.hypot(n[0], n[1], n[2])) { n = null; }
+    }
+    viewer.setSection(null, n ? { n: n, p: p } : null);
+    $("v-sec-dxf").style.display = "none";
+}
+
+function secKind() {           // the plane kind changed: set up the inputs for it
+    var kind = $("v-sec-kind").value, b = viewer.shownBounds();
+    var picked = kind === "points" || kind === "parallel";
+    $("v-sec-valwrap").style.display = picked ? "none" : "";
+    $("v-sec-axiswrap").style.display = kind === "parallel" ? "" : "none";
+    viewer.maxPicks = kind === "points" ? 3 : 2;
+    if (!picked) {
+        var i = { x: 0, y: 1, z: 2 }[kind];
+        var lo = Math.floor(b.min[i] * 10) / 10, hi = Math.ceil(b.max[i] * 10) / 10;
+        if (kind === "z") { lo = Math.max(lo, 0); }
+        $("v-sec-slider").min = $("v-sec-val").min = lo;
+        $("v-sec-slider").max = $("v-sec-val").max = hi;
+        $("v-sec-vallabel").textContent = kind === "z" ? "Height" : kind.toUpperCase() + " at";
+        // an outline starts just above the discard plane (or the table); a profile mid-scan
+        var start = kind === "z" ? Math.min(hi, (trimSaved() !== null ? trimSaved() : 0) + 1.0) :
+            Math.round((lo + hi) / 2 * 10) / 10;
+        secValue(start);
+    }
+    $("v-sec-note").textContent = kind === "points" ? "Click three points on the model." :
+        kind === "parallel" ? "Click a point on the model." : "";
+    secShowPlane();
+}
+
+function secValue(v) {
+    $("v-sec-val").value = v.toFixed(1);
+    $("v-sec-slider").value = v;
+    $("v-sec-in").textContent = "(" + (v / 25.4).toFixed(3) + " in)";
+    secShowPlane();
+}
+
+function secPicked(picks) {   // a point was picked (or the picks cleared) with the tool open
+    var kind = $("v-sec-kind").value;
+    if (kind === "points") {
+        $("v-sec-note").textContent = picks.length === 3 ? "Plane through A, B and C." :
+            "Click " + (3 - picks.length) + " more point" + (picks.length === 2 ? "" : "s") + " on the model.";
+    } else if (kind === "parallel") {
+        $("v-sec-note").textContent = picks.length ? "Plane through A." : "Click a point on the model.";
+    }
+    secShowPlane();
+}
+
+$("v-section").onclick = function () {
+    if (!editOpen("section")) { return; }
+    $("v-section").className = "on";
+    secKind();
+};
+$("v-sec-kind").onchange = secKind;
+$("v-sec-axis").onchange = secShowPlane;
+$("v-sec-slider").oninput = function () { secValue(parseFloat($("v-sec-slider").value)); };
+$("v-sec-val").onchange = function () {
+    var v = parseFloat($("v-sec-val").value);
+    if (!isNaN(v)) { secValue(v); }
+};
+$("v-sec-cancel").onclick = editClose;
+$("v-sec-go").onclick = function () {
+    var sp = secPlane(), s = editScan;
+    if (!sp) { $("v-sec-note").textContent = "Set the plane first."; return; }
+    $("v-sec-go").disabled = true;
+    $("v-sec-note").textContent = "Cutting…";
+    api("POST", "/section", { session: s.session, plane: sp, units: $("v-sec-units").value })
+        .then(function (r) {
+            if (editScan !== s || editTool !== "section") { return; }
+            secShowPlane();
+            viewer.setSection(r.overlay, null);
+            var u = r.units === "in" ? " in" : " mm", d = r.units === "in" ? 3 : 1;
+            $("v-sec-note").textContent = r.lines + (r.lines === 1 ? " line" : " lines") +
+                (r.closed ? " (" + r.closed + " closed)" : "") + ", " +
+                r.size[0].toFixed(d) + " × " + r.size[1].toFixed(d) + u +
+                ". The DXF's lower-left corner is 0,0.";
+            var a = $("v-sec-dxf");
+            a.href = BASE + "/artifact/" + r.file + "?t=" + Date.now();
+            a.setAttribute("download", s.session + "_section.dxf");
+            a.style.display = "";
+        }).catch(function (e) {
+            $("v-sec-note").textContent = "Could not make the section: " + e.message;
+        }).then(function () { $("v-sec-go").disabled = false; });
+};
 
 // ---------------------------------------------------------------- calibration
 

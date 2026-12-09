@@ -79,6 +79,9 @@ var ScanViewer = (function () {
         this.scene.add(this.pathGroup);
         this.trimGroup = new THREE.Group();      // the "discard below" plane while it is being placed
         this.scene.add(this.trimGroup);
+        this.sectionGroup = new THREE.Group();   // cross-section lines and plane (setSection)
+        this.scene.add(this.sectionGroup);
+        this.maxPicks = 2;                       // the section tool's 3-point plane takes 3
         this.clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);   // keeps z >= -constant
 
         this.raycaster = new THREE.Raycaster();
@@ -126,6 +129,7 @@ var ScanViewer = (function () {
         this._loadPhoto(data.texture);
         this.picks = [];
         this._clear(this.pathGroup);
+        this._clear(this.sectionGroup);
         this.zRange = zRangeOf(data.surface || data.points, data.surface ? 1 : 3);
         this._build();
         this.setOrient(0, 0);                    // a new scan starts as it was scanned
@@ -557,7 +561,7 @@ var ScanViewer = (function () {
             // the point itself, where it is shown (the scan may be reoriented)
             p.set(a[3 * k], a[3 * k + 1], a[3 * k + 2]).applyMatrix4(hits[0].object.matrixWorld);
         }
-        if (this.picks.length >= 2) { this.picks = []; }
+        if (this.picks.length >= this.maxPicks) { this.picks = []; }
         this.picks.push(p);
         this._clear(this.helpers);
         this._grid();
@@ -700,6 +704,53 @@ var ScanViewer = (function () {
         var g = new THREE.BufferGeometry();
         g.setAttribute("position", new THREE.BufferAttribute(p, 3));
         this.pathGroup.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xffffff })));
+    };
+
+    /* Cross-section (section tool): lines = [[[x, y, z], ...], ...] in the
+       model as it is shown (turned), drawn over everything; plane = {n, p}
+       or null, a see-through square showing where the plane is. */
+    ScanViewer.prototype.setSection = function (lines, plane) {
+        this._clear(this.sectionGroup);
+        var self = this;
+        (lines || []).forEach(function (l) {
+            var g = new THREE.BufferGeometry();
+            g.setAttribute("position", new THREE.Float32BufferAttribute([].concat.apply([], l), 3));
+            var m = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0x00e5ff, depthTest: false }));
+            m.renderOrder = 11;
+            self.sectionGroup.add(m);
+        });
+        if (plane && this.data) {
+            var e = this._extent(), size = 2.2 * e.r;
+            var n = new THREE.Vector3(plane.n[0], plane.n[1], plane.n[2]).normalize();
+            var p = new THREE.Vector3(plane.p[0], plane.p[1], plane.p[2]);
+            // centre the square over the scan: the point of the plane nearest its middle
+            var c = new THREE.Vector3(e.cx, e.cy, Math.max(0, p.z));
+            c.sub(n.clone().multiplyScalar(n.dot(c.clone().sub(p))));
+            var q = new THREE.Mesh(new THREE.PlaneBufferGeometry(size, size),
+                new THREE.MeshBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.18,
+                    side: THREE.DoubleSide, depthWrite: false }));
+            q.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+            q.position.copy(c);
+            this.sectionGroup.add(q);
+        }
+    };
+
+    /* The scan's extent as shown: {min: [x, y, z], max: [...]} (for the
+       section tool's sliders). */
+    ScanViewer.prototype.shownBounds = function () {
+        var b = this._bounds(), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+        var p = new THREE.Vector3();
+        this.orientGroup.updateMatrixWorld(true);
+        [b.min.x, b.max.x].forEach(function (x) {
+            [b.min.y, b.max.y].forEach(function (y) {
+                [b.min.z, b.max.z].forEach(function (z) {
+                    p.set(x, y, z).applyMatrix4(this.group.matrixWorld);
+                    lo = [Math.min(lo[0], p.x), Math.min(lo[1], p.y), Math.min(lo[2], p.z)];
+                    hi = [Math.max(hi[0], p.x), Math.max(hi[1], p.y), Math.max(hi[2], p.z)];
+                }, this);
+            }, this);
+        }, this);
+        return { min: lo, max: hi };
     };
 
     ScanViewer.prototype.showToolpath = function (on) {

@@ -439,6 +439,7 @@
         <span class="seg" id="v-tools" style="display:none">
           <button id="v-orient" title="Turn and tilt the model, for a part that was scanned lying at an angle">Reorient…</button>
           <button id="v-trim" title="Discard everything below a horizontal plane: trims away the table, or a support the part was standing on">Discard below…</button>
+          <button id="v-section" title="Vectors where a plane cuts the scan: the part's outline at a height, or a profile; saved as a DXF">Section…</button>
         </span>
         <label id="v-psize-wrap" style="display:none">size
           <input type="range" id="v-psize" min="1" max="5" step="0.5" value="1.5" style="width:70px"></label>
@@ -473,6 +474,42 @@
             <button class="small primary" id="v-orient-save">Save</button>
             <button class="small" id="v-orient-zero" title="Back to the model as it was scanned (not saved until you press Save)">Zero</button>
             <button class="small" id="v-orient-cancel">Cancel</button>
+          </div>
+        </div>
+        <div class="vtool" id="v-section-panel" style="display:none">
+          <div class="vtool-title">Cross-section vectors</div>
+          <div class="vtool-row">
+            <label for="v-sec-kind">Plane</label>
+            <select id="v-sec-kind">
+              <option value="z">Horizontal, at a height (outline)</option>
+              <option value="x">Upright, square to X</option>
+              <option value="y">Upright, square to Y</option>
+              <option value="points">Through 3 picked points</option>
+              <option value="parallel">Square to an axis, through a picked point</option>
+            </select>
+          </div>
+          <div id="v-sec-valwrap">
+            <div class="vtool-row">
+              <label for="v-sec-val" id="v-sec-vallabel">Height</label>
+              <input type="number" id="v-sec-val" step="0.1"> <span>mm</span>
+              <span class="vtool-dim" id="v-sec-in"></span>
+            </div>
+            <input type="range" id="v-sec-slider" step="0.1">
+          </div>
+          <div class="vtool-row" id="v-sec-axiswrap" style="display:none">
+            <label for="v-sec-axis">Square to</label>
+            <select id="v-sec-axis"><option value="z">Z (horizontal)</option>
+              <option value="x">X</option><option value="y">Y</option></select>
+          </div>
+          <div class="vtool-row">
+            <label for="v-sec-units">DXF units</label>
+            <select id="v-sec-units"><option value="mm">mm</option><option value="in">inches</option></select>
+          </div>
+          <div class="vtool-note" id="v-sec-note"></div>
+          <div class="vtool-row">
+            <button class="small primary" id="v-sec-go">Make section</button>
+            <a class="small" id="v-sec-dxf" style="display:none" download>Download DXF</a>
+            <button class="small" id="v-sec-cancel">Close</button>
           </div>
         </div>
         <div class="vtool" id="v-trim-panel" style="display:none">
