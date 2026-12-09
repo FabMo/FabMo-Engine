@@ -106,14 +106,10 @@ MTC_run:
 
 ' --- Checks & Errors ---
 goto_max_z:                                                       ' MAX: the top of Z travel if there is a Z prox switch, otherwise Safe Z
-    IF $sb_hasZProx == 1 THEN GOTO pull_up_to_top
-    JZ, $sb_safe_Z
-    RETURN
-
-pull_up_to_top:
     ' Table Base Z zero is the Home position just below the Z prox switch, so in current coordinates the top is -1 * the Z table base offset.
     ' Stop a little short of it; never less than Safe Z.
-    &top_z = (-1 * %(9)) - $sb_oochUU[%(25)]
+    &top_z = $sb_safe_Z
+    IF $sb_hasZProx == 1 THEN &top_z = (-1 * %(9)) - $sb_oochUU[%(25)]
     IF &top_z < $sb_safe_Z THEN &top_z = $sb_safe_Z
     JZ, &top_z
     RETURN
@@ -138,10 +134,9 @@ z_zero_with_macro:
     RETURN
 
 raise_after_z_zero:
-    ' Macro 2 leaves the bit only the plate pull-off distance above the Z-Zero plate: not enough room to get a dust foot back under it.
-    ' With a Z prox switch, pull up to the top of Z travel.
-    ' Without one the top is not known: give the operator the Keypad to raise Z.
-    IF $sb_hasZProx == 1 THEN GOTO pull_up_to_top
+    ' With a Z prox switch, Macro 2 finishes at the top of Z travel: room to get a dust foot back under the bit.
+    ' Without one it finishes just above the Z-Zero plate, so give the operator the Keypad to raise Z.
+    IF $sb_hasZProx == 1 THEN RETURN
     SK, "Z-Zeroing is done. Raise Z to make room, remove the Z-Zero plate and put the dust foot back on. Close to continue file."
     RETURN
 
