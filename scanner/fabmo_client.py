@@ -35,10 +35,20 @@ def pose():
 
     Rotary axes are only in the status report when the machine has them
     enabled (e.g. no posa on a PRS without an A axis) — missing ones are None.
+
+    On a hand-turned head (settings use_pan false) B is not the head's
+    angle, so b is reported as 0 (heading 0; turned passes set their own).
+    Shot poses carry b into processing, where a non-zero b means "head
+    turned by b degrees": a G2 reflash moved this unit's unused B reading
+    from 0 to 1028 and a plain scan came out rotated (2026-12-09).
     """
+    import scan_settings
     s = status()
+    b = s.get("posb")
+    if b is not None and not scan_settings.load().get("use_pan"):
+        b = 0.0
     return {"x": s["posx"], "y": s["posy"], "z": s["posz"],
-            "a": s.get("posa"), "b": s.get("posb")}
+            "a": s.get("posa"), "b": b}
 
 
 def run_gcode(cmd):
