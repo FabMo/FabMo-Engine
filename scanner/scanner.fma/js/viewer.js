@@ -82,6 +82,9 @@ var ScanViewer = (function () {
         this.sectionGroup = new THREE.Group();   // cross-section lines and plane (setSection)
         this.scene.add(this.sectionGroup);
         this.maxPicks = 2;                       // the section tool's 3-point plane takes 3
+        this.brush = null;                       // retouch brush (setBrush)
+        this.brushGroup = new THREE.Group();     // its cursor, source mark and stroke trail
+        this.orientGroup.add(this.brushGroup);   // (scan coordinates, turned with the model)
         this.clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);   // keeps z >= -constant
 
         this.raycaster = new THREE.Raycaster();
@@ -89,9 +92,18 @@ var ScanViewer = (function () {
         var self = this, down = null;
         this.renderer.domElement.addEventListener("pointerdown", function (e) {
             down = [e.clientX, e.clientY];
+            if (self.brush && e.button === 0) { self._brushDown(e); }
+        });
+        this.renderer.domElement.addEventListener("pointermove", function (e) {
+            if (self.brush) { self._brushMove(e); }
+        });
+        this.renderer.domElement.addEventListener("pointerleave", function () {
+            if (self.brush && !self.brush.stroke) { self._brushDraw(null); }
         });
         this.renderer.domElement.addEventListener("pointerup", function (e) {
-            if (down && Math.abs(e.clientX - down[0]) + Math.abs(e.clientY - down[1]) < 5) {
+            if (self.brush) {
+                if (e.button === 0) { self._brushUp(e); }
+            } else if (down && Math.abs(e.clientX - down[0]) + Math.abs(e.clientY - down[1]) < 5) {
                 self._pick(e);
             }
             down = null;
@@ -751,6 +763,233 @@ var ScanViewer = (function () {
             }, this);
         }, this);
         return { min: lo, max: hi };
+    };
+
+    /* ---- retouch brush (scanner.js retouch tool)
+       setBrush({radius: mm, source: {x, y} | null, needsSource: bool,
+                 onStroke(pts [[x, y], ...]), onSource({x, y})}) or null.
+       While it is on, the left button paints (Alt-click sets the source),
+       the right button turns the view, left + right together (or Shift +
+       right) pan, the wheel zooms. Positions are the
+       scan's own (before reorientation): where the mouse ray meets the
+       height surface. */
+    ScanViewer.prototype.setBrush = function (b) {
+        var c = this.controls;
+        if (b && !this.brush) {
+            this._mouseButtons = c.mouseButtons;
+            c.mouseButtons = { LEFT: -1, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
+        } else if (!b && this.brush) {
+            c.mouseButtons = this._mouseButtons;
+        }
+        this.brush = b ? Object.assign(this.brush || {}, b) : null;
+        if (!b) { this._clear(this.brushGroup); return; }
+        this._brushDraw(this.brush.hover || null);
+    };
+
+    /* Where the mouse ray meets the height surface, in scan coordinates
+       (Vector3), or null: marched along the ray in half-cell steps, then
+       narrowed down. No-data cells count as the table (0). */
+    ScanViewer.prototype._surfaceHit = function (e) {
+        if (!this.data || !this.data.surface) { return null; }
+        var rect = this.renderer.domElement.getBoundingClientRect();
+        this.mouse.set(((e.clientX - rect.left) / rect.width) * 2 - 1,
+            -((e.clientY - rect.top) / rect.height) * 2 + 1);
+        this.raycaster.setFromCamera(this.mouse, this.camera);
+        this.orientGroup.updateMatrixWorld(true);
+        var inv = new THREE.Matrix4().getInverse(this.group.matrixWorld);
+        var ray = this.raycaster.ray.clone().applyMatrix4(inv);
+        var m = this.data.meta.surface, g = this.data.surface, W = m.width, H = m.height, cell = m.cell_mm;
+        var ox = m.origin_mm[0] + cell / 2, oy = m.origin_mm[1] + cell / 2;
+        var hAt = function (x, y) {
+            var c = Math.round((x - ox) / cell), r = Math.round((y - oy) / cell);
+            if (c < 0 || r < 0 || c >= W || r >= H) { return null; }
+            var z = g[r * W + c];
+            return z === z ? z : 0;
+        };
+        var zr = this.zRange, box = new THREE.Box3(
+            new THREE.Vector3(ox, oy, Math.min(0, zr[0]) - 5),
+            new THREE.Vector3(ox + W * cell, oy + H * cell, zr[1] * 1.3 + 10));
+        // where the ray is inside the box (slab test): from the camera itself
+        // when it is in the box - THREE's intersectBox then gives the EXIT
+        // point, and the brush landed on far faces when looking low and close
+        var t0 = 0, t1 = Infinity, o = ray.origin, dv = ray.direction;
+        var axes = [["x", box.min.x, box.max.x], ["y", box.min.y, box.max.y], ["z", box.min.z, box.max.z]];
+        for (var ai = 0; ai < 3; ai++) {
+            var k = axes[ai][0], lo_ = axes[ai][1], hi_ = axes[ai][2];
+            if (Math.abs(dv[k]) < 1e-12) {
+                if (o[k] < lo_ || o[k] > hi_) { return null; }
+                continue;
+            }
+            var ta = (lo_ - o[k]) / dv[k], tb = (hi_ - o[k]) / dv[k];
+            t0 = Math.max(t0, Math.min(ta, tb));
+            t1 = Math.min(t1, Math.max(ta, tb));
+        }
+        if (!(t1 > t0)) { return null; }
+        var step = cell * 0.5, p = new THREE.Vector3(), prev = t0;
+        for (var t = t0; t <= t1; t += step) {
+            ray.at(t, p);
+            var h = hAt(p.x, p.y);
+            if (h !== null && p.z <= h) {
+                var a = prev, b = t;                       // narrow down
+                for (var i = 0; i < 8; i++) {
+                    var mid = (a + b) / 2;
+                    ray.at(mid, p);
+                    var hm = hAt(p.x, p.y);
+                    if (hm !== null && p.z <= hm) { b = mid; } else { a = mid; }
+                }
+                ray.at(b, p);
+                var hz = hAt(p.x, p.y);
+                return new THREE.Vector3(p.x, p.y, hz === null ? p.z : hz);
+            }
+            prev = t;
+        }
+        return null;
+    };
+
+    ScanViewer.prototype._brushDown = function (e) {
+        if (e.buttons & 2) { return; }                     // with the right button: panning
+        var b = this.brush, p = this._surfaceHit(e);
+        if (!p) { return; }
+        if (e.altKey || b.pickSource) {
+            b.pickSource = false;
+            b.source = { x: p.x, y: p.y };
+            b.offset = null;                                   // fixed again by the next dab
+            if (b.onSource) { b.onSource(b.source); }
+            b.stroke = null;
+        } else {
+            if (b.needsSource && !b.source) {
+                if (b.onSource) { b.onSource(null); }          // "set the source first"
+                return;
+            }
+            if (b.needsSource && !b.offset) {                  // aligned: the first dab fixes it
+                b.offset = [b.source.x - p.x, b.source.y - p.y];
+            }
+            b.stroke = [[p.x, p.y]];
+        }
+        this._brushDraw(p);
+    };
+
+    ScanViewer.prototype._brushMove = function (e) {
+        var b = this.brush;
+        if (b.stroke && (e.buttons & 2)) {                 // right button joined in: a pan, not paint
+            b.stroke = null;
+            this._brushDraw(null);
+            return;
+        }
+        if (e.buttons & 2) { return; }                     // turning or panning the view
+        var p = this._surfaceHit(e);
+        b.hover = p;
+        if (b.stroke && p) {
+            var last = b.stroke[b.stroke.length - 1];
+            if (Math.hypot(p.x - last[0], p.y - last[1]) >= Math.max(0.1, b.radius * 0.15)) {
+                b.stroke.push([p.x, p.y]);
+            }
+        }
+        this._brushDraw(p);
+    };
+
+    ScanViewer.prototype._brushUp = function () {
+        var b = this.brush;
+        if (!b || !b.stroke) { return; }
+        var pts = b.stroke;
+        b.stroke = null;
+        if (b.onStroke) { b.onStroke(pts, b.offset); }
+    };
+
+    /* The brush cursor at p (and where it samples, for heal / clone), the
+       source mark, and the stroke so far. */
+    ScanViewer.prototype._brushDraw = function (p) {
+        var b = this.brush;
+        this._clear(this.brushGroup);
+        if (!b) { return; }
+        this.brushGroup.position.copy(this.group.position);
+        var grp = this.brushGroup, zr = this.zRange;
+        var lift = 0.3;
+        var self = this;
+        function ring(x, y, z, r, col) {
+            var pts = [];
+            for (var i = 0; i <= 48; i++) {
+                var a = i / 48 * 2 * Math.PI;
+                pts.push(new THREE.Vector3(x + r * Math.cos(a), y + r * Math.sin(a), z + lift));
+            }
+            var l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
+                new THREE.LineBasicMaterial({ color: col, depthTest: false }));
+            l.renderOrder = 12;
+            grp.add(l);
+        }
+        function hAt(x, y) {
+            var m = self.data.meta.surface, g = self.data.surface, cell = m.cell_mm;
+            var c = Math.round((x - m.origin_mm[0] - cell / 2) / cell);
+            var r = Math.round((y - m.origin_mm[1] - cell / 2) / cell);
+            if (c < 0 || r < 0 || c >= m.width || r >= m.height) { return 0; }
+            var z = g[r * m.width + c];
+            return z === z ? z : 0;
+        }
+        if (p) {
+            ring(p.x, p.y, p.z, b.radius, 0xffffff);
+            if (b.softness > 0.02) { ring(p.x, p.y, p.z, b.radius * (1 - b.softness), 0x888888); }
+            if (b.needsSource && (b.offset || b.source)) {
+                var ofs = b.offset || null;
+                if (ofs) {
+                    var sx = p.x + ofs[0], sy = p.y + ofs[1];
+                    ring(sx, sy, hAt(sx, sy), b.radius, 0x00e5ff);
+                }
+            }
+        }
+        if (b.needsSource && b.source && !b.offset) {          // the source, before the first dab
+            var sz = hAt(b.source.x, b.source.y), d = b.radius * 0.6;
+            [[[-d, 0], [d, 0]], [[0, -d], [0, d]]].forEach(function (seg) {
+                var l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+                    new THREE.Vector3(b.source.x + seg[0][0], b.source.y + seg[0][1], sz + lift),
+                    new THREE.Vector3(b.source.x + seg[1][0], b.source.y + seg[1][1], sz + lift)]),
+                    new THREE.LineBasicMaterial({ color: 0x00e5ff, depthTest: false }));
+                l.renderOrder = 12;
+                grp.add(l);
+            });
+            ring(b.source.x, b.source.y, sz, b.radius, 0x00e5ff);
+        }
+        if (b.stroke && b.stroke.length > 1) {
+            var tp = b.stroke.map(function (q) { return new THREE.Vector3(q[0], q[1], hAt(q[0], q[1]) + lift); });
+            var tl = new THREE.Line(new THREE.BufferGeometry().setFromPoints(tp),
+                new THREE.LineBasicMaterial({ color: 0xffd400, depthTest: false }));
+            tl.renderOrder = 12;
+            grp.add(tl);
+        }
+        void zr;
+    };
+
+    /* A stroke's result from the daemon: heights for the cells [r0:r1, c0:c1]
+       of the surface grid, and a piece of the photo at (top, left). */
+    ScanViewer.prototype.patchSurface = function (r0, r1, c0, c1, vals) {
+        var g = this.data && this.data.surface, W = this.data.meta.surface.width, k = 0;
+        if (!g) { return; }
+        for (var r = r0; r < r1; r++) {
+            for (var c = c0; c < c1; c++) { g[r * W + c] = vals[k++]; }
+        }
+    };
+
+    ScanViewer.prototype.patchPhoto = function (top, left, img) {
+        var ph = this.photo;
+        if (!ph || !ph.image) { return; }
+        if (!ph.canvas) {                               // draw on a copy of the photo from now on
+            var cv = document.createElement("canvas");
+            cv.width = ph.image.width;
+            cv.height = ph.image.height;
+            cv.getContext("2d").drawImage(ph.image, 0, 0);
+            ph.canvas = cv;
+            ph.texture.image = cv;
+        }
+        var ctx = ph.canvas.getContext("2d");
+        ctx.drawImage(img, left, top);
+        ph.texture.needsUpdate = true;
+        try {
+            ph.pixels = ctx.getImageData(0, 0, ph.canvas.width, ph.canvas.height);
+        } catch (e) { /* height colours then */ }
+    };
+
+    ScanViewer.prototype.rebuild = function () {
+        if (this.data && !this.live) { this._build(); }
+        if (this.brush) { this._brushDraw(this.brush.hover || null); }
     };
 
     ScanViewer.prototype.showToolpath = function (on) {

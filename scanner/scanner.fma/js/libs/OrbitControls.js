@@ -759,7 +759,9 @@ THREE.OrbitControls = function ( object, domElement ) {
 		// Manually set the focus since calling preventDefault above
 		// prevents the browser from setting it automatically.
 
-		scope.domElement.focus ? scope.domElement.focus() : window.focus();
+		// (scanner app: without preventScroll the browser scrolled the page to
+		// bring the canvas into view on the first click, hiding the toolbar)
+		if ( scope.domElement.focus ) { scope.domElement.focus( { preventScroll: true } ); } else { window.focus(); }
 
 		switch ( event.button ) {
 
@@ -813,7 +815,19 @@ THREE.OrbitControls = function ( object, domElement ) {
 
 					default:
 
-						state = STATE.NONE;
+						// (scanner app, brush mode: the left button does not orbit;
+						// pressed while the right button is down, the two pan)
+						if ( ( event.buttons & 2 ) && scope.enablePan !== false ) {
+
+							handleMouseDownPan( event );
+
+							state = STATE.PAN;
+
+						} else {
+
+							state = STATE.NONE;
+
+						}
 
 				}
 
@@ -849,11 +863,25 @@ THREE.OrbitControls = function ( object, domElement ) {
 
 					case THREE.MOUSE.ROTATE:
 
-						if ( scope.enableRotate === false ) return;
+						// (scanner app, brush mode: left + right together, or a
+						// modifier, pans - the right button alone turns the view)
+						if ( event.ctrlKey || event.metaKey || event.shiftKey || ( event.buttons & 1 ) ) {
 
-						handleMouseDownRotate( event );
+							if ( scope.enablePan === false ) return;
 
-						state = STATE.ROTATE;
+							handleMouseDownPan( event );
+
+							state = STATE.PAN;
+
+						} else {
+
+							if ( scope.enableRotate === false ) return;
+
+							handleMouseDownRotate( event );
+
+							state = STATE.ROTATE;
+
+						}
 
 						break;
 

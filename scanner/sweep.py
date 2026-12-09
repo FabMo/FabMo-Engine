@@ -2383,7 +2383,8 @@ def surface_stl(capdir, crop="part", base_mm=2.0, margin_mm=5.0, part_min_mm=3.0
         scan = json.load(fh)
     meta = dict(scan["surface"])
     H, W, cell = meta["height"], meta["width"], meta["cell_mm"]
-    g = np.fromfile(os.path.join(capdir, "surface.bin"), "<f4").reshape(H, W)
+    import retouch                      # the operator's brush strokes, if any
+    g = retouch.surface(capdir)[0].astype(np.float32)
     if orient and (orient.get("rotate_deg") or orient.get("pitch_deg")):
         g0x, g0y = meta["origin_mm"][0] + cell / 2, meta["origin_mm"][1] + cell / 2
         bounds = scan.get("bounds_mm") or {

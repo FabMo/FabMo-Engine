@@ -26,6 +26,11 @@ API (all JSON; CORS open so the dashboard app can call cross-port):
   GET  /artifact/<path>   files under data/ (reference/, locate/, scans/)
   GET  /export/stl?session=<name>[&crop=part|all][&base=2]
                           closed STL solid of a sweep's height surface (mm)
+  POST /retouch           {session, op: stroke, stroke: {tool: heal|clone|smooth|fill,
+                          size_mm, softness, strength, pts, off}} | {session, op: undo|clear}
+                          -> brush strokes kept in retouch.json; surface.bin and
+                          texture.jpg are then served retouched, and the STL, OBJ,
+                          section and cut-a-copy use them (retouch.py)
   POST /section           {session, plane: {kind: z|x|y, value} | {kind: points, points}
                           | {kind: parallel, axis, point}, units: mm|in}
                           -> section.dxf beside the scan (artifact), lines for the
@@ -771,7 +776,7 @@ def read_edits(capdir):
 
 # ---- the scan list ----
 
-_ENTRY_FILES = ("manifest.json", "scan.json", "edits.json", "copy.json")
+_ENTRY_FILES = ("manifest.json", "scan.json", "edits.json", "copy.json", "retouch.json")
 _ENTRY_CACHE = {}           # session -> (stamp of its files, entry)
 _ENTRY_LOCK = threading.Lock()
 
@@ -811,6 +816,11 @@ def session_entry(name):
     edits = read_edits(capdir)
     if edits:
         entry["edits"] = edits
+    try:
+        with open(os.path.join(capdir, "retouch.json")) as fh:
+            entry["retouch"] = len(json.load(fh).get("strokes", []))
+    except (IOError, ValueError, AttributeError):
+        pass
     try:
         with open(os.path.join(capdir, "copy.json")) as fh:
             entry["copy"] = json.load(fh)
@@ -1051,11 +1061,18 @@ class Handler(BaseHTTPRequestHandler):
             names = ("model.obj", "model.mtl", "texture.jpg")
             if not session or not all(os.path.isfile(os.path.join(capdir, n)) for n in names):
                 return self._send(404, {"error": "no textured model for %r" % session})
+            src = capdir
+            extra_names = ("model_walls.jpg",)              # the walls' own texture, if made
+            import retouch
+            if retouch.load(capdir):
+                # retouched: the mesh and photo with the strokes applied (walls
+                # then take the colour of their top edge)
+                src, extra_names = retouch.obj_files(capdir), ()
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as z:
-                for n in names + ("model_walls.jpg",):       # the walls' own texture, if made
-                    if os.path.isfile(os.path.join(capdir, n)):
-                        z.write(os.path.join(capdir, n), n)
+                for n in names + extra_names:
+                    if os.path.isfile(os.path.join(src, n)):
+                        z.write(os.path.join(src, n), n)
             return self._send(200, buf.getvalue(), "application/zip", extra={
                 "Content-Disposition": 'attachment; filename="%s_textured.zip"' % session})
         if path == "/copy/file":
@@ -1134,6 +1151,19 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("If-None-Match") == etag:
                 return self._not_modified(cache)
             name = os.path.basename(full)
+            if name in ("surface.bin", "texture.jpg") and rel.startswith("scans" + os.sep) \
+                    and rel.count(os.sep) == 2:
+                # a retouched scan: its brush strokes applied (retouch.py)
+                import retouch
+                rt = retouch.current(os.path.dirname(full), name)
+                if rt != full:
+                    full = rt
+                    st = os.stat(full)
+                    etag = '"%x-%x-%s%s%s"' % (st.st_mtime_ns, st.st_size, "rt", "q" if q16 else "",
+                                               "z" if gz else "")
+                    cache["ETag"] = etag
+                    if self.headers.get("If-None-Match") == etag:
+                        return self._not_modified(cache)
             if m and name == "points.bin":
                 # the viewer's copy of the cloud: every k-th point, so that a
                 # 15 M point scan is not a 186 MB download (it took minutes
@@ -1218,6 +1248,26 @@ class Handler(BaseHTTPRequestHandler):
                 info["file"] = "scans/%s/section.dxf" % session
                 return self._send(200, info)
             except (ValueError, KeyError, TypeError, RuntimeError) as e:
+                return self._send(400, {"error": str(e)})
+            except Exception as e:
+                traceback.print_exc()
+                return self._send(500, {"error": str(e)})
+        if path == "/retouch":
+            # brush strokes on the scan's surface and photo (retouch.py):
+            # {session, op: "stroke", stroke} | {session, op: "undo" | "clear"}
+            import retouch
+            session = re.sub(r"[^A-Za-z0-9_.-]", "_", str(body.get("session", "")))
+            capdir = os.path.join(orbit.SCANS_DIR, session)
+            if not session or not os.path.isfile(os.path.join(capdir, "surface.bin")):
+                return self._send(404, {"error": "no processed scan %r" % session})
+            try:
+                op = body.get("op")
+                if op == "stroke":
+                    return self._send(200, retouch.add_stroke(capdir, body.get("stroke") or {}))
+                if op in ("undo", "clear"):
+                    return self._send(200, retouch.undo(capdir, clear=op == "clear"))
+                return self._send(400, {"error": "op must be stroke, undo or clear"})
+            except ValueError as e:
                 return self._send(400, {"error": str(e)})
             except Exception as e:
                 traceback.print_exc()

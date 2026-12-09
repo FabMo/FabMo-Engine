@@ -118,6 +118,11 @@ def scan_surface(capdir, cell_mm=0.25, crop="part", margin_mm=6.0, part_min_mm=3
         pass
     g, lo = sweep.height_grid(P, cell_mm, axis, max_gap_mm=4.0)
     g, n_spikes = _despike(g, cell_mm)
+    import retouch                      # the operator's brush strokes, replayed on this grid
+    strokes = retouch.load(capdir)
+    if strokes:
+        g = retouch.apply_all(g.astype(np.float64), lo[0] + cell_mm / 2, lo[1] + cell_mm / 2,
+                              cell_mm, strokes).astype(np.float32)
     H, W = g.shape
     r0, r1, c0, c1 = 0, H, 0, W
     if crop == "part":

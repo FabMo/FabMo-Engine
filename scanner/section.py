@@ -51,7 +51,8 @@ def model_grid(capdir, edits=None):
         scan = json.load(fh)
     meta = scan["surface"]
     H, W, cell = meta["height"], meta["width"], meta["cell_mm"]
-    g = np.fromfile(os.path.join(capdir, "surface.bin"), "<f4").reshape(H, W).astype(np.float64)
+    import retouch                      # the operator's brush strokes, if any
+    g = retouch.surface(capdir)[0]
     ox, oy = meta["origin_mm"][0] + cell / 2, meta["origin_mm"][1] + cell / 2
     edits = edits or {}
     if edits.get("rotate_deg") or edits.get("pitch_deg"):

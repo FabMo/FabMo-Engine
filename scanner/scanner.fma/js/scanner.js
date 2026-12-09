@@ -849,6 +849,8 @@ function editClose() {         // leave the open tool: back to what is saved for
     $("v-orient-panel").style.display = "none";
     $("v-section-panel").style.display = "none";
     $("v-section").className = "";
+    $("v-retouch-panel").style.display = "none";
+    $("v-retouch").className = editScan && editScan.retouch ? "on" : "";
     var z = trimSaved(), o = orientSaved(), turned = !!(o.rot || o.pitch);
     $("v-trim").className = z !== null ? "on" : "";
     var word = editSide() ? "behind" : "below";
@@ -865,6 +867,7 @@ function editClose() {         // leave the open tool: back to what is saved for
         "Rotated " + o.rot + "°, pitched " + o.pitch + "°. Click to change." :
         "Turn and tilt the model, for a part that was scanned lying at an angle";
     if (viewer) {
+        viewer.setBrush(null);
         viewer.maxPicks = 2;
         viewer.setSection(null, null);
         viewer.showRefGrid(false);
@@ -1076,6 +1079,142 @@ $("v-sec-go").onclick = function () {
             $("v-sec-note").textContent = "Could not make the section: " + e.message;
         }).then(function () { $("v-sec-go").disabled = false; });
 };
+
+// ---- retouch brushes (scand /retouch, retouch.py)
+// Heal / Clone copy from a source spot (Alt-click) with a fixed offset, as a
+// photo editor's clone brush; Smooth and Fill need no source. Each stroke
+// goes to the daemon when the button is let go; it sends back the changed
+// heights and photo, which are patched into the view. Strokes are kept
+// beside the scan (never changing it): Undo, Remove all.
+
+var rt = { tool: "heal", busy: false, source: null };
+
+function rtOpts() {
+    var size = parseFloat($("v-rt-size").value), soft = parseFloat($("v-rt-soft").value) / 100,
+        str = parseFloat($("v-rt-str").value) / 100;
+    $("v-rt-size-v").textContent = size.toFixed(1) + " mm";
+    $("v-rt-soft-v").textContent = Math.round(soft * 100) + "%";
+    $("v-rt-str-v").textContent = Math.round(str * 100) + "%";
+    return { size: size, softness: soft, strength: str };
+}
+
+function rtNote(text) {
+    var n = editScan && editScan.retouch ? editScan.retouch : 0;
+    $("v-rt-note").textContent = (text ? text + " " : "") +
+        (n ? n + (n === 1 ? " stroke" : " strokes") + " on this scan." : "");
+    $("v-rt-undo").disabled = $("v-rt-clear").disabled = !n || rt.busy;
+}
+
+function rtBrush() {           // tell the viewer about the brush as set now
+    var o = rtOpts(), needs = rt.tool === "heal" || rt.tool === "clone";
+    viewer.setBrush({ radius: o.size / 2, softness: o.softness, needsSource: needs,
+        onStroke: rtStroke, onSource: rtSource });
+    $("v-rt-src").style.display = needs ? "" : "none";
+    if (needs && !viewer.brush.source) {
+        rtNote("Alt-click (or Pick source) the spot to copy from, then paint.");
+    } else {
+        rtNote(rt.tool === "smooth" ? "Paint over noise or lumps." :
+            rt.tool === "fill" ? "Paint over spikes, specks or small holes." : "Paint where it should go.");
+    }
+}
+
+$("v-rt-src").onclick = function () {
+    if (!viewer || !viewer.brush) { return; }
+    viewer.brush.pickSource = true;
+    rtNote("Click the spot to copy from.");
+};
+
+function rtSource(p) {
+    rtNote(p ? "Source set. Paint where it should go: the source follows the brush." :
+        "Alt-click the spot to copy from first.");
+}
+
+function b64floats(s) {
+    var bin = atob(s), buf = new ArrayBuffer(bin.length), u8 = new Uint8Array(buf);
+    for (var i = 0; i < bin.length; i++) { u8[i] = bin.charCodeAt(i); }
+    return new Float32Array(buf);
+}
+
+function rtStroke(pts, offset) {
+    var s = editScan, o = rtOpts();
+    if (!s || rt.busy) { return; }
+    var st = { tool: rt.tool, size_mm: o.size, softness: o.softness, strength: o.strength, pts: pts };
+    if (offset) { st.off = offset; }
+    rt.busy = true;
+    rtNote("Applying…");
+    var err = "";
+    api("POST", "/retouch", { session: s.session, op: "stroke", stroke: st }).then(function (r) {
+        s.retouch = r.strokes;
+        if (editScan !== s || !viewer) { return; }
+        if (r.surface) {
+            var p = r.surface;
+            viewer.patchSurface(p.r0, p.r1, p.c0, p.c1, b64floats(p.data));
+        }
+        if (r.texture) {
+            var img = new Image();
+            img.onload = function () { viewer.patchPhoto(r.texture.top, r.texture.left, img); viewer.rebuild(); };
+            img.src = "data:image/png;base64," + r.texture.png;
+        }
+        viewer.rebuild();
+    }).catch(function (e) {
+        err = "Could not apply: " + e.message + ".";
+    }).then(function () { rt.busy = false; rtNote(err); });
+}
+
+function rtReload(s) {         // after undo / remove all: the surface and photo again, same view
+    var art = BASE + "/artifact/scans/" + encodeURIComponent(s.session) + "/";
+    var bust = "?t=" + encodeURIComponent(s.stats.processed || "") + "&r=" + Date.now();
+    return getBin(art + "surface.bin" + bust).then(function (g) {
+        if (editScan !== s || !viewer || !viewer.data) { return; }
+        viewer.data.surface = g;
+        var tx = viewer.data.texture;
+        if (tx) { viewer._loadPhoto(Object.assign({}, tx, { url: art + "texture.jpg" + bust })); }
+        viewer.rebuild();
+    });
+}
+
+function rtUndo(clear) {
+    var s = editScan;
+    if (!s || rt.busy) { return; }
+    rt.busy = true;
+    rtNote(clear ? "Removing…" : "Undoing…");
+    api("POST", "/retouch", { session: s.session, op: clear ? "clear" : "undo" }).then(function (r) {
+        s.retouch = r.strokes;
+        return rtReload(s);
+    }).catch(function (e) {
+        rtNote("Could not " + (clear ? "remove" : "undo") + ": " + e.message + ".");
+    }).then(function () { rt.busy = false; rtNote(""); });
+}
+
+$("v-retouch").onclick = function () {
+    if (!editOpen("retouch")) { return; }
+    $("v-retouch").className = "on";
+    viewer.refGridOn && viewer.showRefGrid(false);
+    rtBrush();
+};
+Array.prototype.forEach.call($("v-rt-tools").querySelectorAll("button"), function (b) {
+    b.onclick = function () {
+        rt.tool = b.getAttribute("data-tool");
+        Array.prototype.forEach.call($("v-rt-tools").querySelectorAll("button"), function (x) {
+            x.className = x === b ? "on" : "";
+        });
+        rtBrush();
+    };
+});
+["v-rt-size", "v-rt-soft", "v-rt-str"].forEach(function (id) {
+    $(id).oninput = function () {
+        var o = rtOpts();
+        if (viewer && viewer.brush) {
+            viewer.brush.radius = o.size / 2;
+            viewer.brush.softness = o.softness;
+            viewer._brushDraw(viewer.brush.hover || null);
+        }
+    };
+});
+rtOpts();
+$("v-rt-undo").onclick = function () { rtUndo(false); };
+$("v-rt-clear").onclick = function () { rtUndo(true); };
+$("v-rt-close").onclick = editClose;
 
 // ---------------------------------------------------------------- calibration
 

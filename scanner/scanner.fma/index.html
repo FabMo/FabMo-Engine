@@ -439,6 +439,7 @@
         <span class="seg" id="v-tools" style="display:none">
           <button id="v-orient" title="Turn and tilt the model, for a part that was scanned lying at an angle">Reorient…</button>
           <button id="v-trim" title="Discard everything below a horizontal plane: trims away the table, or a support the part was standing on">Discard below…</button>
+          <button id="v-retouch" title="Brushes to heal, clone, smooth or fill the scanned surface (and its photo)">Retouch…</button>
           <button id="v-section" title="Vectors where a plane cuts the scan: the part's outline at a height, or a profile; saved as a DXF">Section…</button>
         </span>
         <label id="v-psize-wrap" style="display:none">size
@@ -474,6 +475,38 @@
             <button class="small primary" id="v-orient-save">Save</button>
             <button class="small" id="v-orient-zero" title="Back to the model as it was scanned (not saved until you press Save)">Zero</button>
             <button class="small" id="v-orient-cancel">Cancel</button>
+          </div>
+        </div>
+        <div class="vtool" id="v-retouch-panel" style="display:none">
+          <div class="vtool-title">Retouch the surface</div>
+          <div class="vtool-dim">Left: paint · Right: turn · Left+Right or Shift+Right: pan · Wheel: zoom</div>
+          <div class="vtool-row seg" id="v-rt-tools">
+            <button data-tool="heal" class="on" title="Copy the source's detail, set on the surroundings here (Alt-click the source first)">Heal</button>
+            <button data-tool="clone" title="Copy the source's heights and colours as they are (Alt-click the source first)">Clone</button>
+            <button data-tool="smooth" title="Soften noise and lumps under the brush">Smooth</button>
+            <button data-tool="fill" title="Flatten what is under the brush into what is round it: spikes, specks, small holes">Fill</button>
+          </div>
+          <div class="vtool-row">
+            <label for="v-rt-size">Size</label>
+            <input type="range" id="v-rt-size" min="1" max="60" step="0.5" value="8" style="width:110px">
+            <span id="v-rt-size-v"></span>
+          </div>
+          <div class="vtool-row">
+            <label for="v-rt-soft">Softness</label>
+            <input type="range" id="v-rt-soft" min="0" max="100" step="5" value="50" style="width:110px">
+            <span id="v-rt-soft-v"></span>
+          </div>
+          <div class="vtool-row">
+            <label for="v-rt-str">Strength</label>
+            <input type="range" id="v-rt-str" min="5" max="100" step="5" value="100" style="width:110px">
+            <span id="v-rt-str-v"></span>
+          </div>
+          <div class="vtool-note" id="v-rt-note"></div>
+          <div class="vtool-row">
+            <button class="small" id="v-rt-src" title="The next click on the model sets the spot to copy from (same as Alt-click)">Pick source</button>
+            <button class="small" id="v-rt-undo">Undo</button>
+            <button class="small" id="v-rt-clear" title="Remove every stroke: back to the scan as processed">Remove all</button>
+            <button class="small" id="v-rt-close">Close</button>
           </div>
         </div>
         <div class="vtool" id="v-section-panel" style="display:none">
