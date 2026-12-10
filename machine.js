@@ -2093,12 +2093,72 @@ Machine.prototype.setState = function (source, newstate, stateinfo) {
 };
 
 
+// Watch for pause requests that are not taking effect, and keep them from burying the log.
+//
+// A client that sees the machine still running after a pause asks again. If the pause never takes
+// (the controller is not acting on the feedhold), the requests keep coming: an older dashboard sent
+// about 150 a second, and the two log lines per request pushed everything else out of the log
+// buffer in under 20 seconds -- including whatever went wrong in the first place.
+//
+// An "episode" is a run of pause requests that arrive while the machine is still running. In one:
+//   - the first PAUSE_LOG_FIRST requests are logged as usual; later ones are only counted;
+//   - once the first request is PAUSE_NOT_TAKEN_MS old, log ONCE what the engine sees from the
+//     controller, so the reason is on record.
+// The episode ends when a request finds the machine no longer running, or after PAUSE_EPISODE_GAP_MS
+// with no request.
+//
+// Returns true if this request should be logged in the normal way.
+var PAUSE_LOG_FIRST = 5;
+var PAUSE_NOT_TAKEN_MS = 3000;
+var PAUSE_EPISODE_GAP_MS = 10000;
+Machine.prototype._notePauseRequest = function (stillRunning) {
+    var now = Date.now();
+    var ep = this._pauseEpisode;
+    if (ep && (!stillRunning || now - ep.last > PAUSE_EPISODE_GAP_MS)) {
+        if (ep.count > PAUSE_LOG_FIRST) {
+            log.info(
+                "pause requests: " + ep.count + " in " + ((ep.last - ep.first) / 1000).toFixed(1) +
+                    "s while the machine stayed running" + (ep.reported ? " (reported above)" : "")
+            );
+        }
+        ep = this._pauseEpisode = null;
+    }
+    if (!stillRunning) {
+        return true;
+    }
+    if (!ep) {
+        ep = this._pauseEpisode = { first: now, last: now, count: 0, reported: false };
+    }
+    ep.count += 1;
+    ep.last = now;
+    if (!ep.reported && now - ep.first >= PAUSE_NOT_TAKEN_MS) {
+        ep.reported = true;
+        var d = this.driver || {};
+        var ds = d.status || {};
+        log.warn(
+            "PAUSE NOT TAKING EFFECT: " + ep.count + " requests over " + ((now - ep.first) / 1000).toFixed(1) +
+                "s and the machine is still '" + this.status.state + "'. Controller as the engine sees it: stat=" +
+                ds.stat + " hold=" + ds.hold + " pause_flag=" + !!d.pause_flag + " inFeedHold=" + !!ds.inFeedHold +
+                " connected=" + !!d.connected + " in_cycle=" + !!d.context +
+                " ms_since_last_data=" + (d._lastDataReceived ? now - d._lastDataReceived : "n/a") +
+                " runtime=" + (this.current_runtime ? String(this.current_runtime) : "none")
+        );
+    }
+    return ep.count <= PAUSE_LOG_FIRST;
+};
+
 // Pause the machine
 Machine.prototype.pause = function (callback) {
-    log.info("pause requested (state=" + this.status.state + ")");
-    if (this.status.state === "running" || this.status.state === "probing") {
+    var stillRunning = this.status.state === "running" || this.status.state === "probing";
+    var logIt = this._notePauseRequest(stillRunning);
+    if (logIt) {
+        log.info("pause requested (state=" + this.status.state + ")");
+    }
+    if (stillRunning) {
         if (this.current_runtime) {
-            log.info("====> Handling .pause in Machine, to cur_runtime.pause()");
+            if (logIt) {
+                log.info("====> Handling .pause in Machine, to cur_runtime.pause()");
+            }
             this.current_runtime.pause();
             callback(null, "paused");
         } else {
