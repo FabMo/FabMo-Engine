@@ -795,6 +795,18 @@ const { last } = require("underscore");
                     $(that.pause_button_selector).show().addClass("active").removeClass("inactive");
                     $(that.resume_button_selector).show().addClass("inactive").removeClass("active");
                 }
+                else {
+                    // Paused with no controller hold: the pause landed while the controller was
+                    // stopped between two lines of the program (nothing was moving, so there was
+                    // nothing to hold), or the program is at its own PAUSE. The machine is fully
+                    // stopped, so this is the same picture as "fully stopped" above.
+                    // Without this case the buttons were left as they were: the Pause spinner
+                    // kept turning, and after a page reload Resume and Quit showed with no colour.
+                    $(that.stop_button_selector).show().addClass("active").removeClass("inactive");
+                    $(that.pause_button_selector).show().addClass("inactive").removeClass("active");
+                    $(that.resume_button_selector).show().addClass("active").removeClass("inactive");
+                    that.clearSpinners();
+                }
             }
 
         } else if (status.state === "passthrough") {
