@@ -59,6 +59,13 @@ SURFACE_CELL_MM = 1.0
 DETAIL = {
     "standard": {"line_step_in": None, "cell_mm": SURFACE_CELL_MM, "agg": None,
                  "max_gap_mm": 4.0},
+    # standard, and the frames between the lines are averaged into them
+    # instead of being skipped: the wobble the surface's texture puts into
+    # the line (0.2-0.3 mm of height on the plywood table, unrelated from
+    # 0.25 mm of travel on) drops about 2.5-fold, for no more points or
+    # memory. Every frame is decoded, so the time is that of best detail.
+    "averaged": {"line_step_in": None, "cell_mm": SURFACE_CELL_MM, "agg": None,
+                 "max_gap_mm": 4.0, "average": True, "enrich_averaged": True},
     "fine": {"line_step_in": 0.01, "cell_mm": 0.25, "agg": "median", "max_gap_mm": 0.75},
     # fine, and the frames between the lines are averaged into them instead
     # of being skipped (continuous.average_stripes): lower noise the slower
@@ -1477,7 +1484,8 @@ def _gather_points(capdir, man, signal=None, log=print, progress=None, precomput
         import scan_settings
         st_ = scan_settings.load()
         enrich = {"step_mm": st_["edge_enrich_step_mm"], "run_mm": st_["edge_enrich_run_mm"]} \
-            if st_["edge_enrich"] and man.get("mount") != "side" else None
+            if st_["edge_enrich"] and man.get("mount") != "side" and \
+            (not man.get("_average") or man.get("_enrich_averaged")) else None
         Ps, used = continuous.triangulate_frames(capdir, shots, every, progress,
                                                  colour=colour, head=head_turn,
                                                  pix=texture.has_texture(capdir),
@@ -2175,7 +2183,8 @@ def _process_dir(capdir, signal=None, log=print, progress=None, precomputed=None
     if dcfg["line_step_in"]:                 # in memory only: the manifest keeps its own
         man = dict(man, line_step_in=min(float(man.get("line_step_in") or 1.0),
                                          dcfg["line_step_in"]))
-    man = dict(man, _average=bool(dcfg.get("average")))
+    man = dict(man, _average=bool(dcfg.get("average")),
+               _enrich_averaged=bool(dcfg.get("enrich_averaged")))
     if man.get("kind") == "cross":
         P, registration, n_shots, signal, colour = _cross_points(capdir, man, signal, log,
                                                                  progress)

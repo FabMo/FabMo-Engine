@@ -233,6 +233,9 @@
   .overlay.show { display: flex; }
   .dialog { width: 640px; max-width: 100%; max-height: 100%; overflow-y: auto; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4); }
   .framedlg { width: 1100px; }
+  .linedlg { width: 1040px; }
+  .linedlg img { display: block; width: 100%; background: #000; border-radius: var(--t-radius); min-height: 120px; }
+  .lineread { font-size: 20px; font-weight: 600; margin: 10px 0 4px; }
   .framebox { background: #000; overflow: auto; height: 52vh; border-radius: var(--t-radius); }
   .framebox img { display: block; }
   .calsummary { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
@@ -318,6 +321,7 @@
       <div class="topbar">
         <h1>3D Scanner</h1>
         <button id="btn-calibrate" title="Calibrate the camera and laser, or check the calibration">Calibrate</button>
+        <button id="btn-linecheck" title="Switch the laser on and show how bright and how sharp its line is in the camera, for setting the laser's brightness and focus. The machine does not move.">Laser line</button>
         <span class="pill err" id="top-alert" style="display:none"></span>
       </div>
     <div class="side">
@@ -352,9 +356,10 @@
         <details class="advanced">
           <summary>Advanced</summary>
           <div class="params">
-          <span class="param" title="How much of the scan is kept. Standard: a laser line about every millimetre and a 1 mm surface. Fine: a line every 0.25 mm and a 0.25 mm surface, from the same camera frames: small holes and edges survive, at about four times the processing time and much larger files. Best: as Fine, and the camera frames between the lines are averaged in instead of skipped (less noise, more so at slow speeds) and the surface is smoothed with edges kept; about twice the processing time of Fine. Any continuous scan can be switched later from the scan list."><label>Detail</label>
+          <span class="param" title="How much of the scan is kept. Standard: a laser line about every millimetre and a 1 mm surface. Averaged: as Standard, with the camera frames between the lines averaged in instead of skipped: less noise from the surface's texture, same file size, several times the processing time. Fine: a line every 0.25 mm and a 0.25 mm surface, from the same camera frames: small holes and edges survive, at about four times the processing time and much larger files. Best: as Fine, and the camera frames between the lines are averaged in instead of skipped (less noise, more so at slow speeds) and the surface is smoothed with edges kept; about twice the processing time of Fine. Any continuous scan can be switched later from the scan list."><label>Detail</label>
             <select id="sw-detail" style="width:110px">
               <option value="standard">Standard</option>
+              <option value="averaged">Averaged</option>
               <option value="fine">Fine</option>
               <option value="best" selected>Best</option>
             </select></span>
@@ -581,6 +586,19 @@
         <button class="danger" id="sw-confirm-go">Move the machine</button>
         <button id="sw-confirm-cancel">Cancel</button>
       </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="lc-overlay">
+    <div class="dialog panel linedlg">
+      <div class="phead"><h2>Laser line check</h2><button class="small" id="lc-close">Stop and close</button></div>
+      <img id="lc-img" alt="">
+      <div class="lineread" id="lc-read">Switching the laser on…</div>
+      <div class="meta" id="lc-detail"></div>
+      <div class="meta" style="margin-top:8px">Top: the line as the camera has it at the scan exposure. Below: its
+        brightness along its length; the shaded band is the range to aim for and the red line is where the camera
+        clips. Adjust the laser's brightness until the reading is Good; focus the laser for the highest brightness
+        and smallest width. The laser is on while this is open and goes off by itself after 3 minutes.</div>
     </div>
   </div>
 

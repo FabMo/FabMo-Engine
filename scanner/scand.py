@@ -18,6 +18,9 @@ API (all JSON; CORS open so the dashboard app can call cross-port):
                           then triangulated (sweep.process_dir)
   POST /process           {session} -> re-triangulate a sweep session
   GET  /plan              last generated orbit plan
+  POST /linecheck         laser on and the line measured on every frame until /abort or
+                          3 minutes (brightness, clipping, width: linecheck.py);
+                          GET /linecheck -> {running, reading, limits}, GET /linecheck.jpg
   POST /abort             stop the running operation
   POST /confirm           acknowledge a manual-pan prompt ("turn the head to N deg");
                           on a hand-indexed head (use_pan false) line sweeps ask
@@ -920,6 +923,30 @@ def _move(session, to):
         raise orbit.Aborted()
 
 
+LINECHECK_S = 180.0        # the laser goes off again by itself after this long
+
+
+def job_linecheck(_body):
+    """Laser on, and every frame measured (linecheck.update) until Stop or
+    LINECHECK_S: for setting the laser's brightness and focus. No motion."""
+    import laser_align
+    import linecheck
+    out = laser_align.laser_output()
+    colour = sweep.laser_colour()
+    t0 = time.time()
+    fabmo.set_output(out, 1)
+    try:
+        while not ABORT.is_set() and time.time() - t0 < LINECHECK_S:
+            m = linecheck.update(camgrab(flush=2), colour)
+            set_state(phase="laser line check: %s" % m["text"],
+                      progress={"done": int(time.time() - t0), "total": int(LINECHECK_S)})
+    finally:
+        fabmo.set_output(out, 0)
+    last = linecheck.LAST["m"] or {}
+    return {"message": "laser line check ended, laser off%s"
+                       % ("; last reading: %s" % last["text"] if last.get("text") else "")}
+
+
 def job_move(body):
     """{session | all: true, to: "usb" | "pi"}: move scans between the
     scanner's own storage and the USB stick (storage.move)."""
@@ -1002,7 +1029,7 @@ def bring_back(op, body):
 
 JOBS = {"reference": job_reference, "locate": job_locate, "scan": job_scan,
         "sweep": job_sweep, "process": job_process, "fillgaps": job_fillgaps,
-        "darkpass": job_darkpass, "move": job_move,
+        "darkpass": job_darkpass, "move": job_move, "linecheck": job_linecheck,
         "texture": job_texture, "cal_lens": job_cal_lens, "cal_mount": job_cal_mount,
         "cal_laser": job_cal_laser}
 # jobs that never move the machine may start while it is busy elsewhere
@@ -1016,7 +1043,8 @@ def run_job(op, body):
         bring_back(op, body)
         if op not in ("process", "move"):
             camera_services.acquire()       # stop the dashboard's camera servers
-            camera.set_exposure("scan" if op in ("sweep", "fillgaps", "darkpass") else "calib")
+            camera.set_exposure("scan" if op in ("sweep", "fillgaps", "darkpass", "linecheck")
+                                else "calib")
         result = JOBS[op](body)
         if op != "move":
             auto_move(result)
@@ -1138,6 +1166,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, calibrate.jpeg(frame, corners), "image/jpeg")
             except Exception as e:
                 return self._send(503, {"error": "no picture from the camera: %s" % e})
+        if path == "/linecheck":
+            import linecheck
+            fresh = time.time() - linecheck.LAST["t"] < 5
+            return self._send(200, {"running": get_state()["op"] == "linecheck",
+                                    "reading": linecheck.LAST["m"] if fresh else None,
+                                    "limits": {"dim_below": linecheck.DIM_BELOW,
+                                               "good_from": linecheck.GOOD_FROM,
+                                               "clip": linecheck.CLIP}})
+        if path == "/linecheck.jpg":
+            import linecheck
+            if linecheck.LAST["jpg"] and time.time() - linecheck.LAST["t"] < 5:
+                return self._send(200, linecheck.LAST["jpg"], "image/jpeg")
+            return self._send(404, {"error": "no line check picture right now"})
         if path == "/settings":
             return self._send(200, scan_settings.load())
         if path == "/export/stl":
@@ -1478,7 +1519,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(409, {"error": "scanning an object beside the machine (a sweep "
                                              "along Z) is not available yet"})
         if path in ("/reference", "/locate", "/scan", "/sweep", "/process", "/fillgaps", "/darkpass",
-                    "/texture"):
+                    "/texture", "/linecheck"):
             ok, err = start_job(path[1:], body)
             if ok:
                 return self._send(202, {"started": path[1:]})

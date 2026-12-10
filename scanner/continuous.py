@@ -1663,8 +1663,10 @@ def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour=
     used ones are brought in where the two lines show an edge passing
     between them nearly along the line (enrich_ranges), and only the points
     there: the edge is then placed to a frame's travel (~0.1 mm) instead of
-    a line step, for a few per cent more points. Not with average (those
-    frames are in the lines already). ENRICHED[0] says what was added."""
+    a line step, for a few per cent more points. With average too: across
+    a step the frames disagree and are not averaged in, so the edge would
+    stay a line step wide (the caller leaves it out at best detail, whose
+    lines are close already). ENRICHED[0] says what was added."""
     from multiprocessing import Pool
     p0 = np.array([shots[0]["pose"][a] for a in AXES])
     turned = {}
@@ -1720,7 +1722,7 @@ def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour=
             if progress:
                 progress(n + 1, len(jobs))
         ENRICHED[0] = None
-        if enrich and every > 1 and not average and not turned:
+        if enrich and every > 1 and not turned:
             ENRICHED[0] = _enrich(capdir, shots, every, out, pool, band, colour, pix, p0,
                                   step_guess, enrich, progress, log)
     idx = sorted(out)

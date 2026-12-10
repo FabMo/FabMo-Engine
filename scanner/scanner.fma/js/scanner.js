@@ -191,8 +191,8 @@ function sweepDescribe() {
             (p.rows > 1 ? p.rows + " rows, " + sp + " in apart" : "1 row") + ". ";
     }
     sweepPlace = place;
-    var lstep = p.detail === "standard" ? 0.04 : 0.01;  // processed lines: 0.04 in default
-    var perFrame = (p.detail === "best" ? Math.max(1, 0.01 * 62 / p.speed) : 1) * (p.two_pass ? 0.12 : 0.06);
+    var lstep = (p.detail === "standard" || p.detail === "averaged") ? 0.04 : 0.01;  // processed lines: 0.04 in default
+    var perFrame = ((p.detail === "best" || p.detail === "averaged") ? Math.max(1, lstep * 62 / p.speed) : 1) * (p.two_pass ? 0.12 : 0.06);
     if (p.cross) {
         // every direction covers the same area (continuous.cross_layout)
         var nd = p.cross_headings.length + 1;
@@ -351,10 +351,11 @@ function renderSessions() {
             group("Process again", (canReproc ? '<button class="small" data-act="process">Re-process</button>' : "") +
                 (isCont && s.stats ? '<select class="small" data-act="detail" title="Process this scan again from its ' +
                 'stored frames at another detail. Standard: a line about every millimetre, 1 mm ' +
-                'surface. Fine: a line every 0.25 mm, 0.25 mm surface. Best: as Fine, with the ' +
+                'surface. Averaged: as Standard, with the frames in between averaged in (less noise, ' +
+                'same size, several times the time). Fine: a line every 0.25 mm, 0.25 mm surface. Best: as Fine, with the ' +
                 'frames in between averaged in and the surface smoothed (edges kept). No machine ' +
                 'motion; Fine and Best take several minutes and make large files.">' +
-                ["standard", "fine", "best"].map(function (dv) {
+                ["standard", "averaged", "fine", "best"].map(function (dv) {
                     return '<option value="' + dv + '"' +
                         ((s.stats.detail || "standard") === dv ? " selected" : "") + '>' +
                         dv.charAt(0).toUpperCase() + dv.slice(1) + '</option>';
@@ -1532,6 +1533,48 @@ function closeCalibration() {
     $("cal-overlay").className = "overlay";
     calOpen = false;
 }
+
+// ---- laser line check: laser on, the line's brightness / clipping / width live
+var lcOpen = false;
+function lcPoll() {
+    if (!lcOpen) { return; }
+    api("GET", "/linecheck").then(function (r) {
+        if (!lcOpen) { return; }
+        var m = r.reading;
+        if (m) {
+            $("lc-read").textContent = m.text;
+            $("lc-read").style.color = m.verdict === "good" ? "var(--t-ok, #2e9e5b)" :
+                (m.verdict === "low" ? "" : "var(--t-err, #d9534f)");
+            $("lc-detail").textContent = m.verdict === "none" ? "" :
+                "Brightness " + m.peak + " of 255 (most of the line between " + m.peak_lo + " and " + m.peak_hi +
+                "); " + Math.round(100 * m.clipped) + "% clipped; line " + m.width_px + " px wide; found across " +
+                Math.round(100 * m.found) + "% of the picture.";
+            var img = new Image();
+            img.onload = function () { $("lc-img").src = img.src; };
+            img.src = BASE + "/linecheck.jpg?t=" + Date.now();
+        } else if (!r.running) {
+            $("lc-read").textContent = "The laser is off (the check ended).";
+            $("lc-read").style.color = "";
+        }
+        setTimeout(lcPoll, 500);
+    }).catch(function () { setTimeout(lcPoll, 1500); });
+}
+function lcStart() {
+    $("lc-overlay").className = "overlay show";
+    $("lc-read").textContent = "Switching the laser on…";
+    $("lc-read").style.color = "";
+    $("lc-detail").textContent = "";
+    api("POST", "/linecheck", {}).then(function () {
+        if (!lcOpen) { lcOpen = true; lcPoll(); }
+    }).catch(function (e) { $("lc-read").textContent = "Cannot start: " + e.message; });
+}
+function lcStop() {
+    $("lc-overlay").className = "overlay";
+    if (lcOpen) { lcOpen = false; api("POST", "/abort", {}).catch(function () {}); }
+}
+$("btn-linecheck").onclick = lcStart;
+$("lc-close").onclick = lcStop;
+$("lc-overlay").onclick = function (e) { if (e.target === $("lc-overlay")) { lcStop(); } };
 
 $("btn-calibrate").onclick = openCalibration;
 $("btn-sweep-cal").onclick = openCalibration;
