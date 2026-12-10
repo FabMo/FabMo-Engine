@@ -1777,8 +1777,18 @@ SBPRuntime.prototype._lineReadsInputs = function (line) {
 //     than hang the file.
 //   - the run ends or is quit meanwhile: _cancelStatusRefresh() drops the request; a late reply does
 //     nothing.
+//   - the line is the first thing in a run (G2 still at stat:4): not refreshed at all; see below.
 SBPRuntime.prototype._refreshStatusBeforeInputLine = function (line) {
     if (!this.driver || typeof this.driver.refreshStatus !== "function" || this.simulation_mode) {
+        return false;
+    }
+    // Only ask while G2 is at program stop (stat:3) inside this run. At the very start of a run G2
+    // is still at stat:4 (END) from the run before: the start-up g-codes that take it to stat:3
+    // have been written but not yet run. A full report requested then comes back saying stat:4,
+    // and the driver takes a stat:4 as the end of the cycle -- it ended the run that had just
+    // started, while the line itself (a probe typed in the Console, say) was still sent to G2 and
+    // ran with no program watching it. So a line that is the first thing in a run is not refreshed.
+    if (!this.driver.status || this.driver.status.stat !== this.driver.STAT_STOP) {
         return false;
     }
     if (this._statusFreshForLine) {
