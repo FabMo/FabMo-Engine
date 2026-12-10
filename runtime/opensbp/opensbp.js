@@ -4215,6 +4215,21 @@ SBPRuntime.prototype.resume = function (input = false) {
                 // the onStat handler will consume that STAT_STOP instead of letting
                 // _executeNext process it — causing a deadlock.
                 this.driver.resumePending = false;
+                // A hold can land while the program is waiting at its own PAUSE or DIALOG: an
+                // input set to Stop or Limit that changes while G2 sits at stat:3 puts G2 in a
+                // hold with nothing moving, and the STAT_HOLDING handler sets this.feedhold.
+                // driver.resume() above has just released that hold, so the flag must go too.
+                // Left set, _executeNext() returns at once ("Program is in feedhold") and no
+                // later resume restarts the program: the run stays paused until it is quit.
+                // (Seen on a tool, Dec 2026: Z-zero stuck at its last dialog.)
+                if (this.feedhold) {
+                    log.warn("Resuming from a pause with a feedhold also set - clearing the feedhold");
+                    this.feedhold = false;
+                    this.pendingFeedhold = false;
+                    if (this.machine && this.machine.status) {
+                        this.machine.status.inFeedHold = false;
+                    }
+                }
                 this._executeNext();
             } catch (err) {
                 log.error("Error during resume assignment: " + err);
