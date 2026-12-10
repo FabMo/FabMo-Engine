@@ -314,19 +314,10 @@ function Machine(control_path, callback) {
                 canResume = false;
             }
 
-            // Handle okay and cancel buttons.
-            // Auth = OK
-            // Quit = Cancel
-            // If okay/cancel
-            if (auth_input === quit_input) {
-                this.handleOkayCancelDual(stat, auth_input);
-            } else {
-                this.handleOkayButton(stat, auth_input);
-                this.handleCancelButton(stat, quit_input);
-            }
+            // Handle okay, cancel and fire buttons.
+            this._handleButtonInputs(stat, auth_input, quit_input);
 
             // Other functions
-            this.handleFireButton(stat, auth_input);
             this.handleAPCollapseButton(stat, ap_input);
             this.status.clientDisconnected = global.CLIENT_DISCONNECTED;
             
@@ -531,6 +522,29 @@ Machine.prototype.handleAPCollapseButton = function (stat, ap_input) {
             this.APCollapseTimer = null;
         }
     }
+};
+
+// Act on the physical button inputs: Auth = OK / fire, Quit = Cancel.
+//
+// The Auth input is a button only while authorization is turned on (machine.auth_required). With it
+// off there is no physical authorize step, and the input number left in the config (5 by default)
+// is usually wired to something else -- on the PRS profiles it is the Z limit switch. Treated as a
+// button there, the switch going ON while a program waited at a PAUSE or DIALOG was taken as the
+// operator pressing OK and resumed the program.
+//
+// The Cancel input is its own setting (quit_input, 0 = none) and works either way.
+Machine.prototype._handleButtonInputs = function (stat, auth_input, quit_input) {
+    if (!config.machine.get("auth_required")) {
+        this.handleCancelButton(stat, quit_input);
+        return;
+    }
+    if (auth_input === quit_input) {
+        this.handleOkayCancelDual(stat, auth_input);
+    } else {
+        this.handleOkayButton(stat, auth_input);
+        this.handleCancelButton(stat, quit_input);
+    }
+    this.handleFireButton(stat, auth_input);
 };
 
 // Given the status report and specified input, process the okay/cancel behavior
