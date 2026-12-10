@@ -115,6 +115,7 @@ describe("the runtime holds an input-dependent line until the status is whole", 
         config.opensbp._cache = config.opensbp._cache || { tempVariables: {}, variables: {} };
         const rt = new SBPRuntime();
         rt.driver = {
+            STAT_STOP: 3,
             status: { stat: 3, in5: 1 },
             pending: [],
             refreshStatus: function (cb) {
@@ -168,6 +169,25 @@ describe("the runtime holds an input-dependent line until the status is whole", 
         rt._cancelStopConfirm(); // what the end of a run calls
         rt.driver.pending.shift()(null);
         expect(rt.reentered).toBe(0);
+    });
+
+    // Regression (Dec 2026): a probe typed as the first line of a run. G2 was still at stat:4 from
+    // the run before, the full report said so, and the driver took that stat:4 as the end of the
+    // cycle: the run was torn down at once while the probe still went out and ran unwatched.
+    test("a line that is the first thing in a run (G2 still at stat:4) is not refreshed", () => {
+        const rt = makeRuntime();
+        rt.driver.status.stat = 4;
+        expect(rt._refreshStatusBeforeInputLine(probeLine)).toBe(false);
+        expect(rt.driver.pending.length).toBe(0);
+    });
+
+    test("no refresh while G2 is moving or holding either", () => {
+        const rt = makeRuntime();
+        rt.driver.status.stat = 5;
+        expect(rt._refreshStatusBeforeInputLine(probeLine)).toBe(false);
+        rt.driver.status.stat = 6;
+        expect(rt._refreshStatusBeforeInputLine(probeLine)).toBe(false);
+        expect(rt.driver.pending.length).toBe(0);
     });
 
     test("with no driver (simulation, preview) nothing waits", () => {
