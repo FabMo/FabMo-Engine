@@ -64,6 +64,28 @@ ManualRuntime.prototype.disconnect = function () {
     }
 };
 
+// Hand the machine back to idle after a keypad command arrived with the keypad not open.
+//
+// THE PROBLEM: the machine sends every command to its current runtime, whatever runtime the command
+// was addressed to. A stray keypad command at idle (a second "exit" from the dashboard, a late
+// "stop") makes this runtime current just to refuse it. Nothing then makes it not current: only the
+// end of a keypad session does that, and there is no session. Every command after it -- a C2 typed
+// in the Console, say -- is delivered here and refused ("not entered") until the keypad is opened
+// and closed again. (Seen on a tool, Dec 2026: C2 ignored four times after a keyboard jog.)
+//
+// Only when nothing is in progress: no cycle stream, no enter waiting its turn, machine idle.
+ManualRuntime.prototype._releaseIfNotEntered = function () {
+    var machine = this.machine;
+    if (!machine || this.stream || this._pendingEnter) {
+        return;
+    }
+    if (machine.current_runtime !== this || !machine.status || machine.status.state !== "idle") {
+        return;
+    }
+    log.warn("Keypad runtime is current but the keypad is not open - handing the machine back to idle");
+    machine.setRuntime(null, function () {});
+};
+
 // Enter the manual drive state (and thus, the machining cycle)
 ManualRuntime.prototype.enter = function (mode, hideKeypad) {
     // Guard against re-entry before previous cycle context is cleaned up
@@ -229,6 +251,7 @@ ManualRuntime.prototype.executeCode = function (code) {
         default:
             if (!this.helper) {
                 log.warn("Can't accept command '" + code.cmd + "' - not entered.");
+                this._releaseIfNotEntered();
                 return;
             }
             // Once an exit is underway (or the cycle stream is already gone),
