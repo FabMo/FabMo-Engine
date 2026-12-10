@@ -57,7 +57,7 @@ LOG_LEVELS = {
 
 /*
  * The flight recorder records the timestamp and content of every message sent to 
- * or recieved from G2.  It is memory intensive and degrades system performance.
+ * or received from G2.  It is memory intensive and degrades system performance.
  * The advantage of using is that you can take the JSON file it produces and
  * "replay" a session into a G2 instance later.  This is invaluable for catching bugs
  * that depend on timing to reproduce.  The replayer honors the timestamp values stored in
