@@ -254,6 +254,8 @@ const { last } = require("underscore");
     };
 
     FabMoUI.prototype.updateStatusContent = function (status) {
+        // Kept so a spinner clear that came too soon can redraw from the latest status (clearSpinners)
+        this._lastStatusDrawn = status;
         var that = this;
         var prev_state = that.tool.state;
         that.tool.state = status.state;
@@ -1022,8 +1024,23 @@ const { last } = require("underscore");
     // Add centralized spinner clear method
     FabMoUI.prototype.clearSpinners = function () {
         // Debounce - don't clear within 500ms of adding
-        if (this._spinnerAddedTime && (Date.now() - this._spinnerAddedTime < 500)) {
-            //console.log("Debounced clearSpinners at", Date.now());
+        // The Pause spinner stays up for at least 500 ms so it does not just flicker. A clear that
+        // arrives sooner used to be dropped, and nothing asked again: a machine with the spindle
+        // off is fully stopped about 60 ms after the click, no further status follows, and the
+        // spinner and "...pausing" stayed up until some unrelated status update came along.
+        // Now the clear is put off, not dropped: redraw from the latest status once the 500 ms is
+        // up, so whatever state the machine is in by then is what gets shown.
+        var sinceAdded = Date.now() - this._spinnerAddedTime;
+        if (this._spinnerAddedTime && sinceAdded < 500) {
+            if (!this._spinnerClearTimer) {
+                var that = this;
+                this._spinnerClearTimer = setTimeout(function () {
+                    that._spinnerClearTimer = null;
+                    if (that._lastStatusDrawn) {
+                        that.updateStatusContent(that._lastStatusDrawn);
+                    }
+                }, 500 - sinceAdded + 10);
+            }
             return;
         }
         
