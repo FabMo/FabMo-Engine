@@ -1359,6 +1359,56 @@ G2.prototype.requestStatusReport = function (callback) {
     this.command({ sr: null });
 };
 
+// Ask G2 for a FULL status report and call back once it has been applied to this.status.
+//
+// WHY: G2's automatic status reports carry only the values that changed. Each change (an input going
+// off, say) is sent once. If that one report never reaches this.status, our copy stays wrong until
+// the value changes again. Anything that is about to act on an input -- start a probe, test an input
+// in an IF, decide a stop was a limit hit -- should ask here first.
+//
+// Unlike requestStatusReport(), whose callback fires on the NEXT report of any kind (usually a partial
+// one that was already on its way), this waits for the reply to a {sr:null} request, which lists
+// every field. The reply to another {sr:null} sent a moment earlier (heartbeat, pending-gcode nudge)
+// also satisfies it: that is a full report too.
+//
+// callback(err): err is set if no full report arrived within timeout_ms. The caller decides whether
+// to go on with what it has. Called exactly once.
+var STATUS_REFRESH_TIMEOUT_MS = 500;
+G2.prototype.refreshStatus = function (callback, timeout_ms) {
+    var self = this;
+    var done = false;
+    var timer = null;
+    this._statusRefreshWaiters = this._statusRefreshWaiters || [];
+    var waiter = function (err) {
+        if (done) {
+            return;
+        }
+        done = true;
+        clearTimeout(timer);
+        var i = self._statusRefreshWaiters.indexOf(waiter);
+        if (i !== -1) {
+            self._statusRefreshWaiters.splice(i, 1);
+        }
+        callback(err || null);
+    };
+    this._statusRefreshWaiters.push(waiter);
+    timer = setTimeout(function () {
+        waiter(new Error("No full status report from G2 within " + (timeout_ms || STATUS_REFRESH_TIMEOUT_MS) + "ms"));
+    }, timeout_ms || STATUS_REFRESH_TIMEOUT_MS);
+    this.command({ sr: null });
+};
+
+// A full status report (the reply to {sr:null}) has just been applied: release refreshStatus() callers.
+G2.prototype._releaseStatusRefreshWaiters = function () {
+    var waiters = this._statusRefreshWaiters;
+    if (!waiters || waiters.length === 0) {
+        return;
+    }
+    waiters.slice().forEach(function (waiter) {
+        waiter();
+    });
+};
+
 // Called for every chunk of data returned from G2
 G2.prototype.onData = function (data) {
     // Track data reception for status poll
@@ -1689,6 +1739,12 @@ G2.prototype.onMessage = function (response) {
 
     // Deal with G2 status (top priority)
     this.handleStatusReport(r);
+
+    // A status report inside a response is the reply to a {sr:null} request: every field, not only
+    // the changed ones. this.status is now complete, so anyone waiting in refreshStatus() can go on.
+    if (response.r && response.r.sr) {
+        this._releaseStatusRefreshWaiters();
+    }
 
     // Deal with exceptions
     this.handleExceptionReport(r);

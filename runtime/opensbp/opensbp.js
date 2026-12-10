@@ -1653,7 +1653,12 @@ SBPRuntime.prototype._executeNext = function () {
             this._armPendingGcodeNudge();
             return; // We can return knowing that we'll be called again when the system enters STAT_STOP
         } else {
-            // G2 is stopped, execute stack breaking command now
+            // G2 is stopped. If this line is about to act on an input, get a full status report first
+            // (see _refreshStatusBeforeInputLine); we come back here when it has arrived.
+            if (this._refreshStatusBeforeInputLine(line)) {
+                return;
+            }
+            // Execute stack breaking command now
             try {
                 this._execute(line, this._executeNext.bind(this));
                 return;
@@ -1677,6 +1682,141 @@ SBPRuntime.prototype._executeNext = function () {
             return this._abort(e);
         }
     }
+};
+
+// The probe commands (commands/probe.js). Each starts a move that ends on an input.
+var PROBE_COMMANDS = /^P[XYZABC2345]$/;
+
+// True if this expression might read an input: %(51)..%(70), or a system variable whose number is
+// itself computed (e.g. %($sb_proxCk.z)) and so cannot be ruled out here.
+function exprMayReadInput(expr) {
+    if (expr === null || expr === undefined) {
+        return false;
+    }
+    if (typeof expr === "string") {
+        return expr[0] === "%";
+    }
+    if (typeof expr !== "object") {
+        return false;
+    }
+    if (expr.type === "system_variable") {
+        if (expr.configPath) {
+            return false; // %machine.envelope.zmax and the like: config, not an input
+        }
+        if (typeof expr.expr === "number") {
+            return expr.expr >= 51 && expr.expr <= 70;
+        }
+        return true;
+    }
+    if (expr.op !== undefined) {
+        return exprMayReadInput(expr.left) || exprMayReadInput(expr.right);
+    }
+    return false;
+}
+
+// True if running this program line depends on the current state of an input: a probe, an ON INPUT,
+// or any line that reads an input in an expression (including the statement after an IF ... THEN).
+SBPRuntime.prototype._lineReadsInputs = function (line) {
+    if (!line) {
+        return false;
+    }
+    var i;
+    switch (line.type) {
+        case "event":
+            return true;
+        case "cmd":
+            if (PROBE_COMMANDS.test(line.cmd)) {
+                return true;
+            }
+            break;
+        case "cond":
+            if (exprMayReadInput(line.cmp) || this._lineReadsInputs(line.stmt)) {
+                return true;
+            }
+            break;
+        case "assign":
+        case "weak_assign":
+            if (exprMayReadInput(line.expr)) {
+                return true;
+            }
+            break;
+    }
+    if (line.args) {
+        for (i = 0; i < line.args.length; i++) {
+            if (exprMayReadInput(line.args[i])) {
+                return true;
+            }
+        }
+    }
+    return false;
+};
+
+// Before a line that acts on an input runs, make sure our copy of G2's status is complete.
+//
+// THE PROBLEM: G2 reports an input change once, in a report that carries only what changed. If that
+// report does not reach driver.status, the input reads wrong here until it changes again. A probe
+// then starts (or refuses to start), or an IF takes the wrong branch, on a state the controller is
+// not in. (Suspected on a tool, Dec 2026: Z prox read as still ON after the pull-back from it.)
+//
+// THE RULE: such a line runs only after G2 has answered a {sr:null} sent AFTER the machine stopped
+// for it. That reply lists every field, so driver.status is whole when the line reads it.
+//
+// Returns true if the line must wait: the caller returns, and _executeNext() is called again when
+// the reply is in. Returns false if the line can run now.
+//
+// WHAT FIRES IN WHAT ORDER:
+//   line reads an input -> ask G2, return true. The reply updates driver.status (and emits a stat:3,
+//     which the STAT_STOP handler ignores: nothing is pending) and then calls _executeNext().
+//   _executeNext() reaches this line again -> _statusFreshForLine is set -> return false, line runs.
+// IF THE ORDER FLIPS:
+//   - _executeNext() is called by something else while we wait (a resume): returns true again without
+//     asking twice; the reply in flight continues the program.
+//   - the program is paused or held when the reply arrives: _executeNext() returns early and the
+//     flag is dropped; the line asks again when the program gets back to it.
+//   - no reply within the driver's timeout: log a warning and run the line on what we have, rather
+//     than hang the file.
+//   - the run ends or is quit meanwhile: _cancelStatusRefresh() drops the request; a late reply does
+//     nothing.
+SBPRuntime.prototype._refreshStatusBeforeInputLine = function (line) {
+    if (!this.driver || typeof this.driver.refreshStatus !== "function" || this.simulation_mode) {
+        return false;
+    }
+    if (this._statusFreshForLine) {
+        this._statusFreshForLine = false;
+        return false;
+    }
+    if (!this._lineReadsInputs(line)) {
+        return false;
+    }
+    if (this._statusRefreshRequest) {
+        return true; // Already asked; the reply continues the program
+    }
+    var request = {};
+    this._statusRefreshRequest = request;
+    this.driver.refreshStatus(
+        function (err) {
+            if (this._statusRefreshRequest !== request) {
+                return; // Cancelled
+            }
+            this._statusRefreshRequest = null;
+            if (err) {
+                log.warn("Could not refresh status before an input-dependent line (" + err.message + ") - continuing");
+            }
+            this._statusFreshForLine = true;
+            try {
+                this._executeNext();
+            } finally {
+                this._statusFreshForLine = false;
+            }
+        }.bind(this)
+    );
+    return true;
+};
+
+// Drop a status refresh that is in flight (the run is ending). A late reply is then ignored.
+SBPRuntime.prototype._cancelStatusRefresh = function () {
+    this._statusRefreshRequest = null;
+    this._statusFreshForLine = false;
 };
 
 // Prime the driver associated with this runtime, if it exists.
@@ -1836,6 +1976,7 @@ SBPRuntime.prototype._cancelStopConfirm = function () {
     }
     this._stopQuery = null;
     this._stopAwaitingAcks = false;
+    this._cancelStatusRefresh();
 };
 
 // Pick a feedrate to use when rewriting a G0 rapid as a G38.3 under an armed
