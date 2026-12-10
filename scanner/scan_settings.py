@@ -90,6 +90,15 @@ DEFAULTS = {
     # Best detail: smooth the surface harder (sweep.smooth_surface_strong).
     # Flat areas come out flat; real relief under ~0.5 mm is lost with the noise.
     "surface_smooth_strong": False,
+    # Continuous scans below Best detail use one frame in several (a line
+    # about every millimetre at Standard). Where two neighbouring lines differ
+    # in height by more than edge_enrich_step_mm over more than
+    # edge_enrich_run_mm along the line, an edge runs between them nearly
+    # along the line: the frames in between are then used too, for the points
+    # there (continuous.enrich_ranges). Smaller run: more edges, more time.
+    "edge_enrich": True,
+    "edge_enrich_step_mm": 1.0,
+    "edge_enrich_run_mm": 2.0,
     "camera_exposure_calib": 300,   # chessboard and reference photos
     # second, short laser exposure per stop (0 = off). Surfaces differ ~40x in
     # returned light (black plastic vs white PVC); where the line clips at the
@@ -120,6 +129,9 @@ DEFAULTS = {
     "laser_output": 5,          # M100 ({out<N>:...}); 1=spindle, 4=arm motion here
     "laser_color": "red",       # "red" or "blue" (450 nm): which channel carries the line
     "use_laser": True,          # False: capture laser-off frames only
+    # a finished scan is moved, frames and all, to the USB stick set up for
+    # scans when one is plugged in (storage.py); nothing of it stays here
+    "usb_auto_move": True,
     # Pan head. use_pan True: motorised B axis (1 unit = 1 deg). False: the
     # head is turned BY HAND between detents pan_index_deg apart — line sweeps
     # then stop and ask before each heading, and pan_heading_deg tracks the

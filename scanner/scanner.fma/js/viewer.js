@@ -572,6 +572,10 @@ var ScanViewer = (function () {
             var a = this.live ? this.live.pos : this.data.points, k = hits[0].index;
             // the point itself, where it is shown (the scan may be reoriented)
             p.set(a[3 * k], a[3 * k + 1], a[3 * k + 2]).applyMatrix4(hits[0].object.matrixWorld);
+            // ...and where it is in the scan's own cloud (the camera-frame lookup)
+            if (!this.live) { p.cloud = [a[3 * k], a[3 * k + 1], a[3 * k + 2]]; }
+        } else if (!this.live && hits[0].object.matrixWorld.equals(new THREE.Matrix4())) {
+            p.cloud = [p.x, p.y, p.z];             // on the surface of a scan that is not reoriented
         }
         if (this.picks.length >= this.maxPicks) { this.picks = []; }
         this.picks.push(p);

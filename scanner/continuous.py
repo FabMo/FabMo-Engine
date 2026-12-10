@@ -1483,7 +1483,11 @@ def _tri(args):
                             cal["K"], cal["D"]).reshape(-1, 2)
     r = np.c_[u, np.ones(len(u))]
     X = r * (cal["c"] / (r @ cal["m"]))[:, None]
-    P = sweep.line_correct(X @ cal["R_mc"], cal)         # at the reference heading
+    Pc = X @ cal["R_mc"]
+    k = sweep.line_keep(Pc, cal)                         # not the uncalibrated ends of the line
+    if k is not None:
+        Pc, pts = Pc[k], pts[k]
+    P = sweep.line_correct(Pc, cal)                      # at the reference heading
     if R_cm is not None:                                 # head turned: M from sweep.head_turn
         P = P @ R_cm.T
     P = P + dp
@@ -1605,15 +1609,62 @@ def _stripe_band(jobs, pool, n_sample=24, margin=120, min_rows=240, colour="red"
     return (r0, r1)
 
 
+ENRICH_BIN_MM = 0.5       # the line's heights are compared on this grid along it
+
+
+def enrich_ranges(Pa, Pb, cross, step_mm, run_mm, margin_mm=1.5):
+    """Where two neighbouring laser lines of a row (points Pa, Pb) disagree
+    in height by more than step_mm over more than run_mm along the line: an
+    edge passes between them there, and so nearly along the line that the
+    two lines say only that it is somewhere in between (an edge at 45 deg
+    is cut by every line and needs no help). -> list of (lo, hi) along the
+    line, mm, widened by margin_mm; empty for nothing to enrich."""
+    if len(Pa) < 20 or len(Pb) < 20:
+        return []
+    lo = min(Pa[:, cross].min(), Pb[:, cross].min())
+    n = int((max(Pa[:, cross].max(), Pb[:, cross].max()) - lo) / ENRICH_BIN_MM) + 1
+    Z = []
+    for P in (Pa, Pb):
+        z = np.full(n, -np.inf)
+        np.maximum.at(z, ((P[:, cross] - lo) / ENRICH_BIN_MM).astype(int), P[:, 2])
+        Z.append(z)
+    both = np.isfinite(Z[0]) & np.isfinite(Z[1])
+    diff = both & (np.abs(np.where(both, Z[0], 0.0) - np.where(both, Z[1], 0.0)) > step_mm)
+    if not diff.any():
+        return []
+    # bins without a point in one of the lines (a shadow at the edge) do not end a run
+    gap = ~(np.isfinite(Z[0]) & np.isfinite(Z[1]))
+    out, k = [], 0
+    while k < n:
+        if not diff[k]:
+            k += 1
+            continue
+        j, last, hits = k, k, 0
+        while j < n and (diff[j] or (gap[j] and j - last <= 3)):
+            if diff[j]:
+                last, hits = j, hits + 1
+            j += 1
+        if hits * ENRICH_BIN_MM >= run_mm:
+            out.append((lo + k * ENRICH_BIN_MM - margin_mm, lo + (last + 1) * ENRICH_BIN_MM + margin_mm))
+        k = j
+    return out
+
+
 def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour="red",
-                       head=None, pix=False, average=False):
+                       head=None, pix=False, average=False, enrich=None, log=print):
     """-> list of (N, 4) per used frame, list of shot indices used.
     average: the frames between the used ones are not skipped but averaged
     into the nearest used frame's line (average_stripes).
     pix: (N, 6) instead, with each point's image row (sub-pixel) and column
     appended (texture.py samples the photo pass at the same pixels).
     head: function heading_deg -> (M, c) for shots whose pose has a
-    non-zero "b" (hand-turned head, sweep.head_turn)."""
+    non-zero "b" (hand-turned head, sweep.head_turn).
+    enrich: {"step_mm", "run_mm"} - with every > 1, the frames between two
+    used ones are brought in where the two lines show an edge passing
+    between them nearly along the line (enrich_ranges), and only the points
+    there: the edge is then placed to a frame's travel (~0.1 mm) instead of
+    a line step, for a few per cent more points. Not with average (those
+    frames are in the lines already). ENRICHED[0] says what was added."""
     from multiprocessing import Pool
     p0 = np.array([shots[0]["pose"][a] for a in AXES])
     turned = {}
@@ -1668,8 +1719,61 @@ def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour=
             out[i] = P.astype(np.float32)        # 25 M points of a 6-row scan: half the memory
             if progress:
                 progress(n + 1, len(jobs))
+        ENRICHED[0] = None
+        if enrich and every > 1 and not average and not turned:
+            ENRICHED[0] = _enrich(capdir, shots, every, out, pool, band, colour, pix, p0,
+                                  step_guess, enrich, progress, log)
     idx = sorted(out)
     return [out[i] for i in idx], idx
+
+
+ENRICHED = [None]
+
+
+def _enrich(capdir, shots, every, out, pool, band, colour, pix, p0, step_guess, cfg, progress, log):
+    """triangulate_frames: add to `out` the points of skipped frames where an
+    edge runs nearly along the laser line (see there). -> {"frames", "points"}"""
+    ax_i = int(np.argmax([abs(shots[min(every, len(shots) - 1)]["pose"][a] - shots[0]["pose"][a])
+                          for a in AXES[:2]]))                # the sweep axis
+    cross = 1 - ax_i
+    want = {}                                                 # skipped frame -> [(lo, hi)]
+    used = sorted(out)
+    for a, b in zip(used[:-1], used[1:]):
+        if b - a != every or shots[a].get("row") != shots[b].get("row"):
+            continue
+        if abs(shots[b]["pose"][AXES[ax_i]] - shots[a]["pose"][AXES[ax_i]]) > 1.5 * every * step_guess:
+            continue                                          # a seam between sweeps, not neighbours
+        rg = enrich_ranges(out[a], out[b], cross, float(cfg["step_mm"]), float(cfg["run_mm"]))
+        if rg:
+            for k in range(a + 1, b):
+                want[k] = rg
+    if not want:
+        return {"frames": 0, "points": 0}
+    jobs = []
+    for k in sorted(want):
+        s = shots[k]
+        dp = (np.array([s["pose"][a] for a in AXES]) - p0) * IN_TO_MM
+        off = None
+        if s.get("off_a"):
+            off = (os.path.join(capdir, s["off_a"]), os.path.join(capdir, s["off_b"]),
+                   float(s.get("off_w", 0.0)))
+        dark = os.path.join(capdir, s["img_on2"]) if s.get("img_on2") else None
+        jobs.append((k, os.path.join(capdir, s["img_on"]), None, dp, band, colour, off, pix, None, dark))
+    n_pts = n_fr = 0
+    for n, (k, P) in enumerate(pool.imap_unordered(_tri, jobs, chunksize=4)):
+        if len(P):
+            keep = np.zeros(len(P), bool)
+            for lo, hi in want[k]:
+                keep |= (P[:, cross] >= lo) & (P[:, cross] <= hi)
+            if keep.any():
+                out[k] = P[keep].astype(np.float32)
+                n_pts += int(keep.sum())
+                n_fr += 1
+        if progress:
+            progress(n + 1, len(jobs))
+    log("continuous: edges nearly along the laser line: %d frames between the lines brought in, "
+        "%d points" % (n_fr, n_pts))
+    return {"frames": n_fr, "points": n_pts}
 
 
 if __name__ == "__main__":

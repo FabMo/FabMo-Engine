@@ -285,6 +285,7 @@ function sessionMeta(s) {
     var bits = [];
     if (s.created) { bits.push(s.created.replace(/:\d\d$/, "")); }
     if (!s.stats) { bits.push(s.complete === false ? "incomplete" : "not processed"); }
+    if (s.where === "usb") { bits.push("on the USB stick"); }
     return bits.join("\n");
 }
 
@@ -376,6 +377,12 @@ function renderSessions() {
                 " mm² in " + dh.blobs + " holes with the same surface all round." : "") + '">Dark pass</button>' : "")) +
             (darkSuggest ? '<div class="meta">' + Math.round(dh.area_mm2) + ' mm² of the surface returned ' +
                 'no laser light: dark or shiny surfaces. Dark pass sweeps it again at a long exposure (shiny ones may need a matte spray).</div>' : "") +
+            group("Storage", s.where === "usb" ?
+                '<button class="small" data-act="move" data-to="pi" title="Copy this scan back to the ' +
+                'scanner\'s own storage and take it off the USB stick.">Move to the scanner</button>' :
+                (storageInfo && storageInfo.usb ? '<button class="small" data-act="move" data-to="usb" ' +
+                'title="Move this scan, with its camera frames, to the USB stick. It can still be opened, ' +
+                'downloaded and processed again while the stick is in.">Move to the USB stick</button>' : "")) +
             (!s.stats && !canReproc ? '<div class="meta">Nothing to download or process for this scan.</div>' : "") +
             "</div>";
         row.querySelector(".nm").textContent = s.session;
@@ -408,6 +415,12 @@ function renderSessions() {
                 if (e.target.dataset.detail) { pb.detail = e.target.dataset.detail; }
                 startOp("/process", pb, "Re-processing " + s.session +
                     (pb.detail ? " at " + pb.detail + " detail" : ""));
+                return;
+            }
+            if (e.target.dataset && e.target.dataset.act === "move") {
+                e.stopPropagation();
+                startOp("/storage/move", { session: s.session, to: e.target.dataset.to },
+                    "Moving " + s.session);
                 return;
             }
             if (e.target.dataset && e.target.dataset.act === "texture") {
@@ -491,6 +504,72 @@ function refreshSessions(thenSelect) {
     }).catch(function () {
         $("sessions").innerHTML = '<div class="hint">Daemon unreachable.</div>';
     });
+}
+
+// ---------------------------------------------------------------- storage
+
+// Where scans are kept (/status "storage"): the scanner's own storage, or
+// the USB stick set up for scans. Drawn again only when something changed.
+var storageInfo = null, storageKey = "";
+
+function gb(n) { return (n / 1e9).toFixed(n < 10e9 ? 1 : 0) + " GB"; }
+function esc(t) { return String(t).replace(/[&<>"]/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+
+function showStorage(sg, busy) {
+    if (!sg) { return; }
+    var here = sessions.filter(function (s) { return s.where !== "usb"; }).length;
+    var key = JSON.stringify([sg.usb && [sg.usb.mount, gb(sg.usb.free), sg.usb.writable],
+        (sg.other_drives || []).map(function (d) { return d.mount; }), gb(sg.pi.free), here, busy]);
+    var had = storageInfo && storageInfo.usb ? storageInfo.usb.mount : "";
+    storageInfo = sg;
+    if (key === storageKey) { return; }
+    storageKey = key;
+    var now = sg.usb ? sg.usb.mount : "";
+    if (now !== had) { refreshSessions(); }     // the stick's scans come and go with it
+    var box = $("storage"), html, dis = busy ? " disabled" : "";
+    if (sg.usb) {
+        html = "Finished scans go to the USB stick <b>" + esc(sg.usb.label) + "</b> (" + gb(sg.usb.free) +
+            " free)." + (sg.usb.writable ? "" : " <b>It cannot be written to.</b>") +
+            '<div class="btnrow"><button class="small" id="st-eject"' + dis + ' title="Finish writing and ' +
+            'release the stick. Wait for the message before unplugging it.">Eject</button>' +
+            (here ? '<button class="small" id="st-all"' + dis + ' title="Move every scan that is on the ' +
+            'scanner\'s own storage to the stick, camera frames included.">Move all ' + here +
+            " scans here to the stick</button>" : "") + "</div>";
+    } else if ((sg.other_drives || []).length) {
+        html = "Scans are kept on the scanner (" + gb(sg.pi.free) + " free)." +
+            sg.other_drives.map(function (d, i) {
+                return '<div class="btnrow"><button class="small" data-use="' + i + '"' +
+                    (d.writable ? "" : " disabled") + ' title="Makes a FabMo-Scans folder on the stick. ' +
+                    'From then on a finished scan is moved to it whenever it is plugged in.">Keep scans on ' +
+                    "the USB stick " + esc(d.label) + " (" + gb(d.free) + " free)</button></div>";
+            }).join("");
+    } else {
+        html = "Scans are kept on the scanner (" + gb(sg.pi.free) + " free). Plug in a USB stick to keep them on it instead.";
+    }
+    box.innerHTML = html;
+    Array.prototype.forEach.call(box.querySelectorAll("[data-use]"), function (b) {
+        b.onclick = function () {
+            api("POST", "/storage/use", { mount: sg.other_drives[+b.dataset.use].mount })
+                .then(function () { storageKey = ""; })
+                .catch(function (e) { fabmo.notify("error", e.message); });
+        };
+    });
+    if ($("st-eject")) {
+        $("st-eject").onclick = function () {
+            api("POST", "/storage/eject").then(function (r) {
+                fabmo.notify(r.ejected ? "success" : "warning", r.message);
+                $("op-status").textContent = r.message;
+                storageKey = "";
+            }).catch(function (e) { fabmo.notify("error", e.message); });
+        };
+    }
+    if ($("st-all")) {
+        $("st-all").onclick = function () {
+            startOp("/storage/move", { all: true, to: "usb" }, "Moving scans to the USB stick");
+        };
+    }
+    renderSessions();                           // the Move buttons follow the stick
 }
 
 // ---------------------------------------------------------------- viewer
@@ -730,12 +809,104 @@ function showPicks(picks) {
             dz.toFixed(2) + " mm";
     }
     if (picks.length === 3) { html += "<br>C: " + f(picks[2]); }
-    html += '<br><button class="small" id="v-pick-clear">clear</button>';
+    var last = picks[picks.length - 1];
+    html += '<br><button class="small" id="v-pick-clear">clear</button>' +
+        (last.cloud && selected ? ' <button class="small" id="v-pick-frame" title="Show the camera frame ' +
+        'whose laser line measured the last point picked, with the line the processing finds in it, ' +
+        'and step through the frames either side.">Camera frame</button>' : "");
     el.innerHTML = html;
     el.style.display = "block";
     el.style.pointerEvents = "auto";
     $("v-pick-clear").onclick = function () { viewer.clearPicks(); };
+    if ($("v-pick-frame")) { $("v-pick-frame").onclick = function () { frameOpen(selected, last.cloud); }; }
 }
+
+// ---------------------------------------------------------------- camera frame of a point
+
+// The frame a picked point was measured in (daemon: frames.py), in a
+// dialog: the line the processing finds drawn on it, the point marked,
+// and the frames either side one key press away.
+var frameAt = null;         // {session, info (of the frame shown), pick (the located frame's info)}
+
+function frameUrl() {
+    var f = frameAt, u = BASE + "/frame/image?session=" + encodeURIComponent(f.session) + "&i=" + f.info.index +
+        "&overlay=" + ($("fr-overlay").checked ? 1 : 0) + "&gain=" + $("fr-gain").value;
+    // the mark only on the frame the point was found in
+    if (f.pick && f.pick.index === f.info.index && $("fr-mark").checked) {
+        u += "&mx=" + f.pick.pixel[0] + "&my=" + f.pick.pixel[1];
+    }
+    return u;
+}
+
+function frameShow() {
+    var f = frameAt, n = f.info;
+    $("fr-img").src = frameUrl();
+    $("fr-full").href = frameUrl();
+    var isPick = f.pick && f.pick.index === n.index;
+    $("fr-cap").innerHTML = "<b>" + n.file.replace(/[&<>]/g, "") + "</b> · frame " + n.index + " of " + n.frames +
+        " · row " + (n.row + 1) + " of " + n.rows + " · head at X " + n.pose.x.toFixed(3) + " Y " + n.pose.y.toFixed(3) +
+        " in<br>" + (n.used ? "Used by the processing" : "Not used by the processing") + " (" + n.detail +
+        " detail: every " + n.every + (n.every === 1 ? "st" : "th") + " frame)" +
+        (isPick ? " · <b>the picked point is in this frame</b> at pixel " + f.pick.pixel[0].toFixed(0) + ", " +
+            f.pick.pixel[1].toFixed(1) + (f.pick.match_mm > 0.05 ? " (nearest point of its line is " +
+            f.pick.match_mm.toFixed(2) + " mm away)" : "") : "") +
+        (n.exists ? "" : "<br><b>This frame's file is not there.</b>");
+    $("fr-back").disabled = !f.pick || isPick;
+}
+
+function frameGo(i) {
+    if (!frameAt || i === frameAt.info.index) { return; }
+    api("GET", "/frame/info?session=" + encodeURIComponent(frameAt.session) + "&i=" + i).then(function (n) {
+        frameAt.info = n;
+        frameShow();
+    }).catch(function (e) { $("fr-cap").textContent = e.message; });
+}
+
+function frameZoom() {
+    var on = $("fr-zoom").checked, img = $("fr-img"), box = $("fr-box");
+    img.style.width = on ? "auto" : "100%";
+    img.style.maxWidth = on ? "none" : "100%";
+    if (on && frameAt && frameAt.pick) {        // centre the picked point (or the line) in the box
+        var centre = function () {
+            box.scrollLeft = frameAt.pick.pixel[0] - box.clientWidth / 2;
+            box.scrollTop = frameAt.pick.pixel[1] - box.clientHeight / 2;
+        };
+        if (img.complete) { centre(); } else { img.onload = function () { img.onload = null; centre(); }; }
+    }
+}
+
+function frameOpen(session, cloud) {
+    $("fr-overlay-box").className = "overlay show";
+    $("fr-cap").textContent = "Finding the camera frame…";
+    $("fr-img").removeAttribute("src");
+    frameAt = null;
+    api("GET", "/frame/locate?session=" + encodeURIComponent(session) + "&x=" + cloud[0] + "&y=" + cloud[1] +
+        "&z=" + cloud[2]).then(function (r) {
+        frameAt = { session: session, info: r, pick: r };
+        frameShow();
+        frameZoom();
+    }).catch(function (e) { $("fr-cap").textContent = e.message; });
+}
+
+function frameClose() { $("fr-overlay-box").className = "overlay"; frameAt = null; }
+
+$("fr-close").onclick = frameClose;
+$("fr-overlay-box").onclick = function (e) { if (e.target === $("fr-overlay-box")) { frameClose(); } };
+$("fr-prev").onclick = function () { if (frameAt) { frameGo(frameAt.info.prev); } };
+$("fr-next").onclick = function () { if (frameAt) { frameGo(frameAt.info.next); } };
+$("fr-prev-used").onclick = function () { if (frameAt) { frameGo(frameAt.info.prev_used); } };
+$("fr-next-used").onclick = function () { if (frameAt) { frameGo(frameAt.info.next_used); } };
+$("fr-back").onclick = function () { if (frameAt && frameAt.pick) { frameGo(frameAt.pick.index); } };
+["fr-overlay", "fr-mark", "fr-gain"].forEach(function (id) {
+    $(id).onchange = function () { if (frameAt) { frameShow(); } };
+});
+$("fr-zoom").onchange = frameZoom;
+document.addEventListener("keydown", function (e) {
+    if (!frameAt || e.target.tagName === "INPUT" || e.target.tagName === "SELECT") { return; }
+    if (e.key === "Escape") { frameClose(); }
+    if (e.key === "ArrowLeft") { frameGo(e.shiftKey ? frameAt.info.prev_used : frameAt.info.prev); e.preventDefault(); }
+    if (e.key === "ArrowRight") { frameGo(e.shiftKey ? frameAt.info.next_used : frameAt.info.next); e.preventDefault(); }
+});
 
 // ---------------------------------------------------------------- live sweep
 
@@ -1403,7 +1574,7 @@ function poll() {
         }
         if (busy) {
             $("op-status").textContent = st.phase +
-                (pr.total ? "  (" + pr.done + "/" + pr.total + ")" : "");
+                (pr.total ? "  (" + pr.done + "/" + pr.total + (pr.unit ? " " + pr.unit : "") + ")" : "");
             $("op-status").className = "statusline";
         } else if (st.error) {
             $("op-status").textContent = "Error: " + st.error;
@@ -1412,6 +1583,8 @@ function poll() {
             $("op-status").textContent = st.message;
             $("op-status").className = "statusline";
         }
+
+        showStorage(st.storage, busy);
 
         if (st.pan) {
             var changed = st.pan.manual !== panInfo.manual || st.pan.heading !== panInfo.heading;

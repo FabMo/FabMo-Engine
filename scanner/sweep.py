@@ -714,6 +714,21 @@ USE_SELFCAL = [True]        # row_selfcal_* on multi-row scans (off: no row corr
 USE_SEEN_THROUGH = [True]   # drop_seen_through (reflection check) on / off
 
 
+LINE_END_MARGIN_MM = 2.0
+
+
+def line_keep(Pc, cal):
+    """Which of the points Pc (as for line_correct) lie on the part of the
+    laser line the height correction was measured for. Beyond its ends the
+    correction is only its last value, while the error goes on growing: the
+    table read 0.7 mm high over the last 15 mm at the X- end (2026-12-09).
+    -> boolean mask, or None (no correction: nothing to go by)"""
+    corr = cal.get("corr")
+    if corr is None or not len(Pc):
+        return None
+    return (Pc[:, 0] >= corr[0][0] + LINE_END_MARGIN_MM) & (Pc[:, 0] <= corr[0][-1] - LINE_END_MARGIN_MM)
+
+
 def line_correct(Pc, cal):
     """Pc: (N, 3) points in machine axes relative to the camera (reference
     heading). Subtracts the calibrated height error at each point's position
@@ -775,7 +790,11 @@ def triangulate_shot(off, on, cal, dpose_mm, signal=None, R_cm=None, colour=None
     r = np.c_[u, np.ones(len(u))]                       # camera rays
     X = r * (cal["c"] / (r @ cal["m"]))[:, None]        # on the laser sheet, camera frame
     if R_cm is None:
-        P = line_correct(X @ cal["R_mc"], cal) + dpose_mm   # R_mc^T X, machine axes, mm
+        Pc = X @ cal["R_mc"]
+        k = line_keep(Pc, cal)
+        if k is not None:
+            Pc, pts = Pc[k], pts[k]
+        P = line_correct(Pc, cal) + dpose_mm                # R_mc^T X, machine axes, mm
     else:
         P = X @ R_cm.T + dpose_mm
     return np.c_[P, pts[:, 2]]
@@ -1016,14 +1035,29 @@ def row_selfcal_shift(P, prow, other, centres, cell=SELFCAL_SHIFT_CELL_MM,
     sweep (height gradient along it) in the two rows' height maps. A laser
     line turned a little in plan (angle g) puts a point at u along the line
     g * u further along the sweep, so neighbouring rows differ by -g * D.
+    cell: the grid, mm - not finer than the laser lines are apart along the
+    sweep, or most cells are empty and no edge is found at all (a 7-row scan
+    at standard detail, a line a millimetre, went uncorrected on a 0.25 mm
+    grid and showed each row's edge of a thin template 0.8 mm from the last:
+    2026-12-10).
     -> dict {"g": rad, "shifts_mm": [...], "edge_cells": n} or None"""
     sw = 1 - other
-    gs, ws, shifts, ncells = [], [], [], 0
+    # One shift for all the rows (they are the same distance apart and the
+    # line is turned the same in each): the pairs' differences are pooled
+    # before the best shift is looked for. Pair by pair, a pair with no edge
+    # of the part in its overlap answered from the table's noise, and two of
+    # six such answers of opposite sign turned the correction round
+    # (2026-12-10).
+    K = max(3, int(max_shift / cell))
+    pool = [[] for _ in range(2 * K + 1)]
+    Ds, ncells = [], 0
     for r in range(len(centres) - 1):
         D = centres[r + 1] - centres[r]
         if not np.isfinite(D) or abs(D) < 1.0:
             continue
         ma, mb = prow == r, prow == r + 1
+        if ma.sum() < 100 or mb.sum() < 100:
+            continue
         # the overlap across the rows: where both have points
         a0, a1 = np.percentile(P[ma, other], [1, 99])
         b0_, b1_ = np.percentile(P[mb, other], [1, 99])
@@ -1034,6 +1068,8 @@ def row_selfcal_shift(P, prow, other, centres, cell=SELFCAL_SHIFT_CELL_MM,
         y0, y1 = P[sel, sw].min(), P[sel, sw].max()
         Wx = int((x1 - x0) / cell) + 1
         Hy = int((y1 - y0) / cell) + 1
+        if Hy <= 2 * K + 2:
+            continue
         grids = []
         for m in (ma & sel, mb & sel):
             ix = ((P[m, other] - x0) / cell).astype(np.int64)
@@ -1044,42 +1080,43 @@ def row_selfcal_shift(P, prow, other, centres, cell=SELFCAL_SHIFT_CELL_MM,
                          np.nan).reshape(Hy, Wx)
             grids.append(np.gradient(g, axis=0))              # along the sweep
         ga, gb = grids
-        edge = np.abs(ga) > 0.3                                # mm per cell: an edge
-        K = int(max_shift / cell)
-        errs = []
-        for k in range(-K, K + 1):
+        # an edge: a height step well over the table's own roughness
+        fin = np.isfinite(ga)
+        if fin.sum() < 300:
+            continue
+        noise = 1.4826 * float(np.median(np.abs(ga[fin] - np.median(ga[fin]))))
+        edge = np.abs(ga) > max(0.3, 4.0 * noise)             # mm per cell
+        n_e = int(edge.sum())
+        if n_e < 100:
+            continue
+        for j, k in enumerate(range(-K, K + 1)):
             # gb moved k cells along the sweep against ga
             if k >= 0:
                 A_, B_, E_ = ga[k:], gb[:Hy - k], edge[k:]
             else:
                 A_, B_, E_ = ga[:Hy + k], gb[-k:], edge[:Hy + k]
             e = np.abs(A_ - B_)
-            ok = E_ & np.isfinite(e)
-            errs.append(np.median(e[ok]) if ok.sum() >= 300 else np.nan)
-        errs = np.array(errs)
-        if not np.isfinite(errs).any():
-            continue
-        i = int(np.nanargmin(errs))
-        e0 = errs[K]
-        # a clear best, not at the end of the search, and better than none
-        if i == 0 or i == 2 * K or not np.isfinite(errs[i - 1]) or not np.isfinite(errs[i + 1]) \
-                or not (errs[i] < 0.97 * e0):
-            shifts.append(0.0)
-            continue
-        den = errs[i - 1] - 2 * errs[i] + errs[i + 1]
-        frac = 0.5 * (errs[i - 1] - errs[i + 1]) / den if den > 0 else 0.0
-        # gb[j] matched ga[j + k]: row r+1 shows a feature k cells EARLIER
-        # along the sweep than row r -> its content is s_mm further along
-        s_mm = -(i - K + frac) * cell
-        shifts.append(round(float(s_mm), 3))
-        n_e = int(edge.sum())
-        gs.append(s_mm / D)                 # (y_b - y_a) = g * (u_b - u_a) = -g * D -> g = -s / D
-        ws.append(n_e)
+            pool[j].append(e[E_ & np.isfinite(e)])
+        Ds.append(D)
         ncells += n_e
-    if not gs:
+    if not Ds:
         return None
-    g = -float(np.average(gs, weights=ws))
-    return {"g": g, "shifts_mm": shifts, "edge_cells": ncells}
+    errs = np.array([float(np.mean(np.concatenate(q))) if sum(len(v) for v in q) >= 300 else np.nan
+                     for q in pool])
+    if not np.isfinite(errs).all():
+        return None
+    i = int(np.argmin(errs))
+    # a clear best, not at the end of the search
+    if i == 0 or i == 2 * K or not (errs[i] < 0.93 * np.median(errs)):
+        return None
+    den = errs[i - 1] - 2 * errs[i] + errs[i + 1]
+    frac = 0.5 * (errs[i - 1] - errs[i + 1]) / den if den > 0 else 0.0
+    # gb[j] matched ga[j + k]: row r+1 shows a feature k cells EARLIER
+    # along the sweep than row r -> its content is s_mm further along
+    s_mm = -(i - K + frac) * cell
+    # (y_b - y_a) = g * (u_b - u_a) = -g * D  ->  g = -s / D
+    g = -float(s_mm / np.mean(Ds))
+    return {"g": g, "shifts_mm": [round(float(s_mm), 3)], "edge_cells": ncells}
 
 
 def plane_z(Q, iters=4):
@@ -1437,10 +1474,19 @@ def _gather_points(capdir, man, signal=None, log=print, progress=None, precomput
         # out at 0.2515 mm lines on a 0.25 mm grid (empty rows of cells)
         every = max(1, int(want / max(frame_step, 1e-6) + 0.2))
         import texture
+        import scan_settings
+        st_ = scan_settings.load()
+        enrich = {"step_mm": st_["edge_enrich_step_mm"], "run_mm": st_["edge_enrich_run_mm"]} \
+            if st_["edge_enrich"] and man.get("mount") != "side" else None
         Ps, used = continuous.triangulate_frames(capdir, shots, every, progress,
                                                  colour=colour, head=head_turn,
                                                  pix=texture.has_texture(capdir),
-                                                 average=bool(man.get("_average")))
+                                                 average=bool(man.get("_average")),
+                                                 enrich=enrich, log=log)
+        if continuous.ENRICHED[0]:
+            man["edge_enriched"] = continuous.ENRICHED[0]
+        else:
+            man.pop("edge_enriched", None)
         allP = Ps
         shot_ids = [np.full(len(P_), i, np.int32) for P_, i in zip(Ps, used)]
         man["step"] = frame_step * every          # for the neighbour-support filter
@@ -1612,13 +1658,21 @@ def _gather_points(capdir, man, signal=None, log=print, progress=None, precomput
                 log("multi-row: rows disagreed by %.2f mm per row (%.3f deg along the line, "
                     "from %d shared cells) — corrected"
                     % (tilt * Dm, np.degrees(np.arctan(tilt)), n_cells))
-        sh = row_selfcal_shift(P, prow, other, centres) if USE_SELFCAL[0] else None
+        line_mm = abs(float(man.get("step") or 0.0)) * IN_TO_MM      # laser lines along the sweep
+        sh = row_selfcal_shift(P, prow, other, centres,
+                               cell=max(SELFCAL_SHIFT_CELL_MM, 1.1 * line_mm)) \
+            if USE_SELFCAL[0] else None
+        if USE_SELFCAL[0] and (sh is None or not sh["g"]):
+            man.setdefault("row_selfcal", {})["shift_unknown"] = True
+            log("multi-row: the shift of the rows along the sweep could not be measured "
+                "(no edges crossing the sweep in the overlaps) — not corrected")
         if sh is not None and sh["g"]:
             P[:, 1 - other] -= (sh["g"] * u_).astype(np.float32)
             man.setdefault("row_selfcal", {})["g"] = sh["g"]
             man["row_selfcal"]["shifts_mm"] = sh["shifts_mm"]
-            log("multi-row: rows shifted %s mm along the sweep (laser line turned %.2f deg "
-                "in plan, from %d edge cells) — corrected"
+            man["row_selfcal"].pop("shift_unknown", None)
+            log("multi-row: each row shifted %s mm along the sweep against the one before (laser "
+                "line turned %.2f deg in plan, from %d edge cells) — corrected"
                 % ("/".join("%+.2f" % v for v in sh["shifts_mm"]), np.degrees(sh["g"]),
                    sh["edge_cells"]))
         del u_
@@ -2174,6 +2228,7 @@ def _process_dir(capdir, signal=None, log=print, progress=None, precomputed=None
             "turn_deg": round(turn_deg, 3),
             "step_mm": round(sc.get("b0", 0.0) * dm, 2) if dm else None,
             "shifts_mm": sc.get("shifts_mm"),
+            "shift_unknown": bool(sc.get("shift_unknown")),
             "residual_mm": sc.get("residual_mm"),
             "recalibrate": bool(abs(tilt_deg) > SELFCAL_WARN_DEG or abs(turn_deg) > SELFCAL_WARN_DEG)}
         if stats["selfcal"]["recalibrate"]:
@@ -2255,6 +2310,8 @@ def _process_dir(capdir, signal=None, log=print, progress=None, precomputed=None
         grid = (smooth_surface_strong if strong else smooth_surface)(grid, dcfg["cell_mm"])
         stats["smooth"] = "strong" if strong else "standard"
     stats["detail"] = detail
+    if man.get("edge_enriched"):
+        stats["edge_enriched"] = man["edge_enriched"]
     if too_large_for:
         stats["too_large_for"] = too_large_for
     grid.astype("<f4").tofile(os.path.join(capdir, "surface.bin"))

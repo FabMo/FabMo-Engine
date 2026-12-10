@@ -232,6 +232,9 @@
              align-items: center; justify-content: center; padding: 16px; }
   .overlay.show { display: flex; }
   .dialog { width: 640px; max-width: 100%; max-height: 100%; overflow-y: auto; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4); }
+  .framedlg { width: 1100px; }
+  .framebox { background: #000; overflow: auto; height: 52vh; border-radius: var(--t-radius); }
+  .framebox img { display: block; }
   .calsummary { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
   .caltop { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
   .calview { position: relative; width: 320px; max-width: 100%; aspect-ratio: 16 / 9; flex: none; background: #1e1f24;
@@ -377,6 +380,7 @@
 
       <div class="panel">
         <h2>Scans</h2>
+        <div class="hint" id="storage" style="margin:0 0 8px"></div>
         <input type="text" id="scan-filter" class="scanfilter" placeholder="Filter by name" autocomplete="off" spellcheck="false">
         <div class="slist" id="sessions"><div class="hint">Loading…</div></div>
       </div>
@@ -576,6 +580,28 @@
       <div class="btnrow">
         <button class="danger" id="sw-confirm-go">Move the machine</button>
         <button id="sw-confirm-cancel">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="fr-overlay-box">
+    <div class="dialog panel framedlg">
+      <div class="phead"><h2>Camera frame</h2><button class="small" id="fr-close">Close</button></div>
+      <div class="framebox" id="fr-box"><img id="fr-img" alt=""></div>
+      <div class="meta" id="fr-cap" style="margin-top:8px"></div>
+      <div class="btnrow" style="align-items:center">
+        <button class="small" id="fr-prev-used" title="The frame before this that the processing used (Shift + left arrow)">&#9664;&#9664; line</button>
+        <button class="small" id="fr-prev" title="Previous frame of this row (left arrow)">&#9664; frame</button>
+        <button class="small" id="fr-next" title="Next frame of this row (right arrow)">frame &#9654;</button>
+        <button class="small" id="fr-next-used" title="The next frame that the processing used (Shift + right arrow)">line &#9654;&#9654;</button>
+        <button class="small" id="fr-back" title="Back to the frame the picked point is in">Back to the point</button>
+        <a class="small" id="fr-full" target="_blank" title="This picture on its own, full size">Open full size</a>
+      </div>
+      <div class="btnrow" style="align-items:center;font-size:12px">
+        <label><input type="checkbox" id="fr-overlay" checked> Line found by the processing (green)</label>
+        <label><input type="checkbox" id="fr-mark" checked> Mark the point</label>
+        <label><input type="checkbox" id="fr-zoom" checked> Actual size</label>
+        <label>Brighten <select id="fr-gain" class="small"><option value="1">off</option><option value="4">4&times;</option><option value="16">16&times;</option></select></label>
       </div>
     </div>
   </div>

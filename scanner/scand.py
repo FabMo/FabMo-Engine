@@ -23,7 +23,20 @@ API (all JSON; CORS open so the dashboard app can call cross-port):
                           on a hand-indexed head (use_pan false) line sweeps ask
                           before each heading, /status has pan.heading
   GET  /sessions          list captured scan sessions (+ sweep stats)
-  GET  /artifact/<path>   files under data/ (reference/, locate/, scans/)
+  GET  /artifact/<path>   files under data/ (reference/, locate/, scans/); a scan
+                          kept on the USB stick is served from there
+  GET  /frame/locate?session=&x=&y=[&z=]   the camera frame that measured that point
+                          of the cloud (mm): index, file, pixel, ... (frames.py)
+  GET  /frame/info?session=&i=              the same for frame number i (prev / next)
+  GET  /frame/image?session=&i=[&overlay=0][&mx=&my=][&gain=]   the frame as a JPEG,
+                          the laser line the processing finds drawn in green
+  POST /storage/use       {mount} -> make that USB stick the one scans go to
+  POST /storage/move      {session | all: true, to: usb|pi} -> move scans to the
+                          stick or back (a job: progress in MB, can be aborted)
+  POST /storage/eject     flush and unmount the scans stick
+                          (storage.py: a finished scan is moved to the stick by
+                          itself, usb_auto_move; /status has "storage",
+                          /sessions has "where": pi|usb)
   GET  /export/stl?session=<name>[&crop=part|all][&base=2]
                           closed STL solid of a sweep's height surface (mm)
   POST /retouch           {session, op: stroke, stroke: {tool: heal|clone|smooth|fill,
@@ -68,6 +81,7 @@ import camera_services
 import fabmo_client as fabmo
 import orbit
 import scan_settings
+import storage
 import sweep
 import table_map
 import viewcache
@@ -225,7 +239,7 @@ def job_sweep(body):
     except (KeyError, TypeError, ValueError):
         raise RuntimeError("sweep needs numeric start, end, step (rows, row_spacing optional)")
     session = _session_name(body, "sweep")
-    outdir = os.path.join(orbit.SCANS_DIR, session)
+    outdir = storage.find(session)
     if os.path.exists(outdir):
         raise RuntimeError("session %s already exists" % session)
     mode = str(body.get("mode", "stops"))
@@ -536,7 +550,7 @@ def job_fillgaps(body):
     import gaps
     s = scan_settings.load()
     session = re.sub(r"[^A-Za-z0-9_.-]", "_", str(body.get("session", "")))
-    capdir = os.path.join(orbit.SCANS_DIR, session)
+    capdir = storage.find(session)
     if not session or not os.path.isfile(os.path.join(capdir, "scan.json")):
         raise RuntimeError("no processed scan %r" % session)
     with open(os.path.join(capdir, "manifest.json")) as fh:
@@ -614,7 +628,7 @@ def job_darkpass(body):
     import continuous
     s = scan_settings.load()
     session = re.sub(r"[^A-Za-z0-9_.-]", "_", str(body.get("session", "")))
-    capdir = os.path.join(orbit.SCANS_DIR, session)
+    capdir = storage.find(session)
     if not session or not os.path.isfile(os.path.join(capdir, "manifest.json")):
         raise RuntimeError("no such scan %r" % session)
     with open(os.path.join(capdir, "manifest.json")) as fh:
@@ -688,7 +702,7 @@ def job_texture(body):
     import continuous
     import texture
     session = re.sub(r"[^A-Za-z0-9_.-]", "_", str(body.get("session", "")))
-    capdir = os.path.join(orbit.SCANS_DIR, session)
+    capdir = storage.find(session)
     if not session or not os.path.isfile(os.path.join(capdir, "scan.json")):
         raise RuntimeError("no processed scan %r" % session)
     with open(os.path.join(capdir, "manifest.json")) as fh:
@@ -727,7 +741,7 @@ def job_texture(body):
 
 def job_process(body):
     session = re.sub(r"[^A-Za-z0-9_.-]", "_", str(body.get("session", "")))
-    outdir = os.path.join(orbit.SCANS_DIR, session)
+    outdir = storage.find(session)
     if not session or not os.path.isfile(os.path.join(outdir, "manifest.json")):
         raise RuntimeError("no such session %r" % session)
     detail = body.get("detail")
@@ -796,14 +810,15 @@ def session_entry(name):
     """One scan's line in /sessions. Remembered until one of its files
     changes: a manifest can be close to 1 MB (one record a frame), and
     reading every scan's on each refresh of the list took about a second."""
-    capdir = os.path.join(orbit.SCANS_DIR, name)
+    capdir = storage.find(name)
     stamp = _entry_stamp(capdir)
+    stamp = (capdir,) + tuple(stamp)        # moved to or from the stick: read again
     with _ENTRY_LOCK:
         hit = _ENTRY_CACHE.get(name)
     if hit and hit[0] == stamp:
         return dict(hit[1])
     man = os.path.join(capdir, "manifest.json")
-    entry = {"session": name}
+    entry = {"session": name, "where": storage.where(name)}
     try:
         with open(man) as fh:
             m = json.load(fh)
@@ -894,23 +909,117 @@ def job_cal_laser(_body):
         else ""))
 
 
+def _mb_progress(done, total):
+    set_state(progress={"done": done, "total": total, "unit": "MB"})
+
+
+def _move(session, to):
+    try:
+        return storage.move(session, to, progress=_mb_progress, abort=ABORT)
+    except storage.Aborted:
+        raise orbit.Aborted()
+
+
+def job_move(body):
+    """{session | all: true, to: "usb" | "pi"}: move scans between the
+    scanner's own storage and the USB stick (storage.move)."""
+    to = "pi" if body.get("to") == "pi" else "usb"
+    place = "the USB stick" if to == "usb" else "the scanner"
+    if body.get("all"):
+        todo = sorted(n for n, w in storage.names().items() if w != to)
+    else:
+        todo = [re.sub(r"[^A-Za-z0-9_.-]", "_", str(body.get("session", "")))]
+    moved, nbytes, failed = 0, 0, []
+    for i, name in enumerate(todo):
+        set_state(phase="moving %s to %s%s" % (
+            name, place, " (%d of %d)" % (i + 1, len(todo)) if len(todo) > 1 else ""),
+            progress={"done": 0, "total": 0})
+        try:
+            r = _move(name, to)
+        except (RuntimeError, OSError) as e:
+            if len(todo) == 1:
+                raise RuntimeError(str(e))
+            failed.append("%s (%s)" % (name, e))
+            if isinstance(e, OSError):
+                break                       # the stick went away, or is full
+            continue
+        moved += 1 if r["moved"] else 0
+        nbytes += r["bytes"]
+    msg = "%d scan%s moved to %s (%.1f GB)" % (moved, "" if moved == 1 else "s", place,
+                                              nbytes / 1e9)
+    if failed:
+        msg += ". NOT moved: " + "; ".join(failed)
+    return {"message": msg, "moved": moved}
+
+
+def _missing_frames(capdir):
+    try:
+        with open(os.path.join(capdir, "manifest.json")) as fh:
+            return bool(json.load(fh).get("missing"))
+    except (IOError, ValueError):
+        return False
+
+
+def auto_move(result):
+    """A job has finished a scan: move it to the scans stick, if one is in.
+    Only whole, processed scans go - one that still wants Fill gaps stays
+    here, where the frames for it are captured. Never fails the job."""
+    session = result.get("session")
+    if not session or not result.get("stats") or not scan_settings.load()["usb_auto_move"]:
+        return
+    if storage.where(session) != "pi" or not storage.usb_dir():
+        return
+    if _missing_frames(storage.find(session)):
+        result["message"] = result.get("message", "") + \
+            ". Kept on the scanner (not moved to the USB stick) until its gaps are filled"
+        return
+    set_state(phase="moving the scan to the USB stick", progress={"done": 0, "total": 0})
+    try:
+        r = _move(session, "usb")
+        result["message"] = result.get("message", "") + \
+            ". Moved to the USB stick (%.1f GB)" % (r["bytes"] / 1e9)
+    except orbit.Aborted:
+        result["message"] = result.get("message", "") + \
+            ". Move to the USB stick stopped: the scan is on the scanner"
+    except (RuntimeError, OSError) as e:
+        result["message"] = result.get("message", "") + \
+            ". NOT moved to the USB stick (%s): the scan is on the scanner" % e
+
+
+# jobs that capture more frames into a finished scan: never onto the stick
+CAPTURE_INTO = {"fillgaps", "darkpass", "texture"}
+
+
+def bring_back(op, body):
+    if op not in CAPTURE_INTO:
+        return
+    session = re.sub(r"[^A-Za-z0-9_.-]", "_", str(body.get("session", "")))
+    if session and os.path.isdir(storage.find(session)) and storage.where(session) == "usb":
+        set_state(phase="bringing %s back from the USB stick" % session,
+                  progress={"done": 0, "total": 0})
+        _move(session, "pi")
+
+
 JOBS = {"reference": job_reference, "locate": job_locate, "scan": job_scan,
         "sweep": job_sweep, "process": job_process, "fillgaps": job_fillgaps,
-        "darkpass": job_darkpass,
+        "darkpass": job_darkpass, "move": job_move,
         "texture": job_texture, "cal_lens": job_cal_lens, "cal_mount": job_cal_mount,
         "cal_laser": job_cal_laser}
 # jobs that never move the machine may start while it is busy elsewhere
-NO_MOTION = {"process", "cal_lens"}
+NO_MOTION = {"process", "cal_lens", "move"}
 COPY_LOCK = threading.Lock()
 
 
 def run_job(op, body):
     try:
         # laser jobs run at the scan exposure, chessboard/photo jobs at the long one
-        if op != "process":
+        bring_back(op, body)
+        if op not in ("process", "move"):
             camera_services.acquire()       # stop the dashboard's camera servers
             camera.set_exposure("scan" if op in ("sweep", "fillgaps", "darkpass") else "calib")
         result = JOBS[op](body)
+        if op != "move":
+            auto_move(result)
         set_state(state="idle", op=None, phase="", message=result.get("message", "done"),
                   error=None)
     except (orbit.Aborted, table_map.Aborted, sweep.Aborted):
@@ -1012,6 +1121,7 @@ class Handler(BaseHTTPRequestHandler):
             st["calibration"] = calibrate.status()
             # what this daemon can do, for the app to offer or hold back
             st["capabilities"] = {"side_scan": SIDE_SCAN_READY}
+            st["storage"] = storage.summary(ss["usb_auto_move"])
             return self._send(200, st)
         if path == "/calibrate/preview.jpg":
             st = get_state()
@@ -1039,7 +1149,7 @@ class Handler(BaseHTTPRequestHandler):
                 base = min(50.0, max(0.5, float(q.get("base", 2.0))))
             except ValueError:
                 base = 2.0
-            capdir = os.path.join(orbit.SCANS_DIR, session)
+            capdir = storage.find(session)
             if not session or not os.path.isfile(os.path.join(capdir, "surface.bin")):
                 return self._send(404, {"error": "no processed scan %r" % session})
             try:
@@ -1057,7 +1167,7 @@ class Handler(BaseHTTPRequestHandler):
             q = dict(kv.split("=", 1) for kv in self.path.split("?", 1)[-1].split("&")
                      if "=" in kv) if "?" in self.path else {}
             session = re.sub(r"[^A-Za-z0-9_.-]", "_", q.get("session", ""))
-            capdir = os.path.join(orbit.SCANS_DIR, session)
+            capdir = storage.find(session)
             names = ("model.obj", "model.mtl", "texture.jpg")
             if not session or not all(os.path.isfile(os.path.join(capdir, n)) for n in names):
                 return self._send(404, {"error": "no textured model for %r" % session})
@@ -1079,13 +1189,41 @@ class Handler(BaseHTTPRequestHandler):
             q = dict(kv.split("=", 1) for kv in self.path.split("?", 1)[-1].split("&")
                      if "=" in kv) if "?" in self.path else {}
             session = re.sub(r"[^A-Za-z0-9_.-]", "_", q.get("session", ""))
-            full = os.path.join(orbit.SCANS_DIR, session, "copy.sbp")
+            full = os.path.join(storage.find(session), "copy.sbp")
             if not session or not os.path.isfile(full):
                 return self._send(404, {"error": "no cut file for %r — generate it first" % session})
             with open(full, "rb") as fh:
                 data = fh.read()
             return self._send(200, data, "text/plain; charset=utf-8", extra={
                 "Content-Disposition": 'attachment; filename="%s_copy.sbp"' % session})
+        if path.startswith("/frame/"):
+            # from a point of the cloud to the camera frame it was measured in (frames.py)
+            import frames
+            q = dict(kv.split("=", 1) for kv in self.path.split("?", 1)[-1].split("&")
+                     if "=" in kv) if "?" in self.path else {}
+            session = re.sub(r"[^A-Za-z0-9_.-]", "_", q.get("session", ""))
+            capdir = storage.find(session)
+            if not session or not os.path.isfile(os.path.join(capdir, "manifest.json")):
+                return self._send(404, {"error": "no such scan %r" % session})
+            try:
+                if path == "/frame/locate":
+                    return self._send(200, frames.locate(capdir, float(q["x"]), float(q["y"]),
+                                                         float(q["z"]) if "z" in q else None))
+                if path == "/frame/info":
+                    return self._send(200, frames.info(capdir, int(q["i"])))
+                if path == "/frame/image":
+                    mark = (float(q["mx"]), float(q["my"])) if "mx" in q and "my" in q else None
+                    data, n = frames.image(capdir, int(q["i"]), q.get("overlay", "1") != "0", mark,
+                                           float(q.get("gain", 1) or 1))
+                    return self._send(200, data, "image/jpeg",
+                                      extra={"X-Line-Points": str(n), "Cache-Control": "no-store"})
+                return self._send(404, {"error": "unknown endpoint"})
+            except (KeyError, ValueError) as e:
+                return self._send(400, {"error": str(e) if isinstance(e, ValueError)
+                                        else "missing %s" % e})
+            except Exception as e:
+                traceback.print_exc()
+                return self._send(500, {"error": str(e)})
         if path == "/live/points":
             # binary float32 x,y,z (mm, provisional heights) for shots >= from;
             # X-Shots-Done tells the client where to continue
@@ -1115,9 +1253,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, LAST_PLAN["plan"] or {})
         if path == "/sessions":
             out = []
-            if os.path.isdir(orbit.SCANS_DIR):
-                for name in sorted(os.listdir(orbit.SCANS_DIR), reverse=True):
-                    out.append(session_entry(name))
+            for name in sorted(storage.names(), reverse=True):
+                out.append(session_entry(name))
             return self._send(200, out)
         if path in ("/app", "/app/"):
             path = "/app/index.html"
@@ -1135,6 +1272,10 @@ class Handler(BaseHTTPRequestHandler):
             if rel.startswith("..") or os.path.isabs(rel):
                 return self._send(400, {"error": "bad path"})
             full = os.path.join(DATA_DIR, rel)
+            parts = rel.split(os.sep)
+            if parts[0] == "scans" and len(parts) > 2 and not os.path.isfile(full):
+                # a scan kept on the USB stick (storage.py)
+                full = os.path.join(storage.find(parts[1]), *parts[2:])
             if not os.path.isfile(full):
                 return self._send(404, {"error": "not found"})
             ext = os.path.splitext(full)[1].lower()
@@ -1202,6 +1343,24 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/confirm":
             CONFIRM.set()
             return self._send(200, {})
+        if path == "/storage/use":
+            try:
+                return self._send(200, storage.use_drive(str(body.get("mount", ""))))
+            except (RuntimeError, OSError) as e:
+                return self._send(400, {"error": str(e)})
+        if path == "/storage/eject":
+            if get_state()["state"] == "busy":
+                return self._send(409, {"error": "busy with %s — wait for it to finish"
+                                                 % get_state()["op"]})
+            try:
+                return self._send(200, storage.eject())
+            except (RuntimeError, OSError) as e:
+                return self._send(400, {"error": str(e)})
+        if path == "/storage/move":
+            ok, err = start_job("move", body)
+            if ok:
+                return self._send(202, {"started": "move"})
+            return self._send(409, {"error": err})
         if path == "/scan" and body.get("dry_run"):
             try:
                 s = scan_settings.load()
@@ -1221,7 +1380,7 @@ class Handler(BaseHTTPRequestHandler):
             # file next to the scan: nothing is sent to the machine.
             import carve
             session = re.sub(r"[^A-Za-z0-9_.-]", "_", str(body.get("session", "")))
-            capdir = os.path.join(orbit.SCANS_DIR, session)
+            capdir = storage.find(session)
             if not session or not os.path.isfile(os.path.join(capdir, "points.npy")):
                 return self._send(404, {"error": "no processed scan %r" % session})
             if not COPY_LOCK.acquire(blocking=False):
@@ -1238,7 +1397,7 @@ class Handler(BaseHTTPRequestHandler):
             # writes section.dxf beside the scan, returns the lines for the viewer
             import section
             session = re.sub(r"[^A-Za-z0-9_.-]", "_", str(body.get("session", "")))
-            capdir = os.path.join(orbit.SCANS_DIR, session)
+            capdir = storage.find(session)
             if not session or not os.path.isfile(os.path.join(capdir, "surface.bin")):
                 return self._send(404, {"error": "no processed scan %r" % session})
             units = "in" if body.get("units") == "in" else "mm"
@@ -1257,7 +1416,7 @@ class Handler(BaseHTTPRequestHandler):
             # {session, op: "stroke", stroke} | {session, op: "undo" | "clear"}
             import retouch
             session = re.sub(r"[^A-Za-z0-9_.-]", "_", str(body.get("session", "")))
-            capdir = os.path.join(orbit.SCANS_DIR, session)
+            capdir = storage.find(session)
             if not session or not os.path.isfile(os.path.join(capdir, "surface.bin")):
                 return self._send(404, {"error": "no processed scan %r" % session})
             try:
@@ -1276,7 +1435,7 @@ class Handler(BaseHTTPRequestHandler):
             # {session, below_mm?, rotate_deg?, pitch_deg?}: each key given is
             # set, or removed when null; keys not given are left as they are
             session = re.sub(r"[^A-Za-z0-9_.-]", "_", str(body.get("session", "")))
-            capdir = os.path.join(orbit.SCANS_DIR, session)
+            capdir = storage.find(session)
             if not session or not os.path.isfile(os.path.join(capdir, "scan.json")):
                 return self._send(404, {"error": "no processed scan %r" % session})
             edits = read_edits(capdir)
