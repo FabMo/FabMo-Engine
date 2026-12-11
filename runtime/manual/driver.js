@@ -843,6 +843,18 @@ ManualDriver.prototype._unreportedJGVTravel = function (axisLower, direction) {
     return travel;
 };
 
+// Is software limit checking on right now? The OpenSBP SF override while a file has one in
+// effect (machine.softLimitsOverride, e.g. SF,0 ahead of an SK in a file), otherwise the stored
+// softlimits_on setting.
+function softLimitsEnabled() {
+    var machine = config.machine.machine;
+    var override = machine ? machine.softLimitsOverride : null;
+    if (override !== null && override !== undefined) {
+        return override ? true : false;
+    }
+    return config.machine._cache.softlimits_on ? true : false;
+}
+
 // Returns a copy of a jgv vector ({x: units/min, ...}) with each axis capped
 // so it can stop at its soft limit. Per-axis (not toolpath) capping lets the
 // user slide along a wall: push hard into +X and Y keeps moving. A no-op when
@@ -850,7 +862,7 @@ ManualDriver.prototype._unreportedJGVTravel = function (axisLower, direction) {
 ManualDriver.prototype._capJGVVec = function (vec) {
     var out = {};
     for (var k0 in vec) out[k0] = vec[k0];
-    if (!config.machine._cache.softlimits_on) return out;
+    if (!softLimitsEnabled()) return out;
 
     var manualCfg = config.machine._cache.manual || {};
     // softlimit_cushion (config) parks the tool that much short of the limit.
@@ -1486,7 +1498,7 @@ ManualDriver.prototype._handleNudges = function () {
             // _renewMoves; a mixed-override two-axis nudge is a rare case.)
             if ("XYZ".indexOf(axis) >= 0
                 && config.machine._cache.envelope
-                && config.machine._cache.softlimits_on
+                && softLimitsEnabled()
                 && !this.axisOverrides[axis.toLowerCase()]) {
                 var dir = move.distance < 0 ? -1 : 1;
                 var distAbs = Math.abs(move.distance);
@@ -1851,7 +1863,7 @@ ManualDriver.prototype._renewMoves = function (reason) {
             // Skip the whole block if the primary axis has an override granted —
             // multi-axis jogs with mixed override are rare enough that letting
             // the secondary axis through unclipped is acceptable.
-            if (config.machine._cache.envelope && config.machine._cache.softlimits_on
+            if (config.machine._cache.envelope && softLimitsEnabled()
                 && !this.axisOverrides[axisLower]) {
                 var batchDistance = Math.abs(segment) * segmentCount;
                 var margin = this._getMargin(this.currentAxis, this.currentDirection, this.plannedPos[axisLower]);
