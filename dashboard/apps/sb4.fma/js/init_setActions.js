@@ -264,39 +264,26 @@ $(document).ready(function () {
         
     $('.opensbp_input_formattedspeeds').change(function (event) {  // Handle and Bind updates from formatted SPEED textboxes
         event.preventDefault();  // Prevent the default action
-        event.stopPropagation(); // Stop the event from propagating       VS,xy,z,a,b,c ,xy,z,a,b,c
-        switch (this.id) {                                                  //  moves  //  jogs 
-            case 'formatted_movexy_speed':
-                var thisSpeedCmd = 'VS,' + this.value; 
-                break;
-            case 'formatted_movez_speed':
-                var thisSpeedCmd = 'VS,,' + this.value;
-                break;
-            case 'formatted_movea_speed':
-                var thisSpeedCmd = 'VS,,,' + this.value;
-                break;
-            case 'formatted_moveb_speed':
-                var thisSpeedCmd = 'VS,,,,' + this.value;
-                break;
-            case 'formatted_movec_speed':
-                var thisSpeedCmd = 'VS,,,,,' + this.value;
-                break;
-            case 'formatted_jogxy_speed':
-                var thisSpeedCmd = 'VS,,,,,,' + this.value;
-                break;    
-            case 'formatted_jogz_speed':
-                var thisSpeedCmd = 'VS,,,,,,,' + this.value;
-                break;    
-            case 'formatted_joga_speed':
-                var thisSpeedCmd = 'VS,,,,,,,,' + this.value;
-                break;
-            case 'formatted_jogb_speed':
-                var thisSpeedCmd = 'VS,,,,,,,,,' + this.value;
-                break;
-            case 'formatted_jogc_speed':
-                var thisSpeedCmd = 'VS,,,,,,,,,,' + this.value;
-                break;
+        event.stopPropagation(); // Stop the event from propagating
+        // VS has twelve places: move XY, Y, Z, A, B, C then jog XY, Y, Z, A, B, C.
+        // The two Y places are place holders (XY sets Y); nothing is sent to them here.
+        var vsPlace = {
+            formatted_movexy_speed: 1,
+            formatted_movez_speed: 3,
+            formatted_movea_speed: 4,
+            formatted_moveb_speed: 5,
+            formatted_movec_speed: 6,
+            formatted_jogxy_speed: 7,
+            formatted_jogz_speed: 9,
+            formatted_joga_speed: 10,
+            formatted_jogb_speed: 11,
+            formatted_jogc_speed: 12
+        };
+        var place = vsPlace[this.id];
+        if (!place) {
+            return;
         }
+        var thisSpeedCmd = 'VS' + new Array(place + 1).join(',') + this.value;
         var mult_cmds = [thisSpeedCmd, 'SV'].join("\n");
         fabmo.runSBP(mult_cmds);
         console.log("changed speeds ...");

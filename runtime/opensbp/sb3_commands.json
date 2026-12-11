@@ -59,7 +59,7 @@
    },
    "MX": {
       "cmd": "MX",
-      "name": "move X axis",
+      "name": "Move X axis",
       "params": [
          {
             "name": "New X location",
@@ -72,13 +72,13 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          }
       ]
    },
    "MY": {
       "cmd": "MY",
-      "name": "move Y axis",
+      "name": "Move Y axis",
       "params": [
          {
             "name": "New Y location",
@@ -91,13 +91,13 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          }
       ]
    },
    "MZ": {
       "cmd": "MZ",
-      "name": "move Z axis",
+      "name": "Move Z axis",
       "params": [
          {
             "name": "New Z location",
@@ -116,7 +116,7 @@
    },
    "MA": {
       "cmd": "MA",
-      "name": "move A axis",
+      "name": "Move A axis",
       "params": [
          {
             "name": "New A location",
@@ -129,13 +129,13 @@
                null,
                "Table limits A"
             ],
-            "type": "dist"
+            "type": "distma"
          }
       ]
    },
    "MB": {
       "cmd": "MB",
-      "name": "move B axis",
+      "name": "Move B axis",
       "params": [
          {
             "name": "New B location",
@@ -148,13 +148,13 @@
                null,
                "Table limits B"
             ],
-            "type": "dist"
+            "type": "distmb"
          }
       ]
    },
    "MC": {
       "cmd": "MC",
-      "name": "move C axis",
+      "name": "Move C axis",
       "params": [
          {
             "name": "New C location",
@@ -167,13 +167,13 @@
                null,
                "Table limits C"
             ],
-            "type": "dist"
+            "type": "distmc"
          }
       ]
    },
    "M2": {
       "cmd": "M2",
-      "name": "move in 2 axes (X and Y)",
+      "name": "Move in 2 axes (X and Y)",
       "params": [
          {
             "name": "New X location",
@@ -186,7 +186,7 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -199,13 +199,13 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          }
       ]
    },
    "M3": {
       "cmd": "M3",
-      "name": "move in 3 axes",
+      "name": "Move in 3 axes",
       "params": [
          {
             "name": "New X location",
@@ -216,9 +216,9 @@
             "sysvar": 0,
             "range": [
                null,
-               "Table limits Z"
+               "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -231,7 +231,7 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Z location",
@@ -244,13 +244,13 @@
                null,
                "Table limits Z"
             ],
-            "type": "dist"
+            "type": "distm"
          }
       ]
    },
    "M4": {
       "cmd": "M4",
-      "name": "move in 4 axes",
+      "name": "Move in 4 axes",
       "params": [
          {
             "name": "New X location",
@@ -263,7 +263,7 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -276,7 +276,7 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Z location",
@@ -289,7 +289,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New A location",
@@ -302,13 +302,13 @@
                null,
                "Table limits A"
             ],
-            "type": "dist"
+            "type": "distma"
          }
       ]
    },
    "M5": {
       "cmd": "M5",
-      "name": "move in 5 axes",
+      "name": "Move in 5 axes",
       "params": [
          {
             "name": "New X location",
@@ -321,7 +321,7 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -334,7 +334,7 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Z location",
@@ -347,7 +347,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New A location",
@@ -360,7 +360,7 @@
                null,
                "Table limits A"
             ],
-            "type": "dist"
+            "type": "distma"
          },
          {
             "name": "New B location",
@@ -373,13 +373,13 @@
                null,
                "Table limits B"
             ],
-            "type": "ops"
+            "type": "distmb"
          }
       ]
    },
    "M6": {
       "cmd": "M6",
-      "name": "move in 6 axes",
+      "name": "Move in 6 axes",
       "params": [
          {
             "name": "New X location",
@@ -392,7 +392,7 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -405,7 +405,7 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Z location",
@@ -418,7 +418,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New A location",
@@ -431,7 +431,7 @@
                null,
                "Table limits A"
             ],
-            "type": "dist"
+            "type": "distma"
          },
          {
             "name": "New B location",
@@ -444,7 +444,7 @@
                null,
                "Table limits B"
             ],
-            "type": "ops"
+            "type": "distmb"
          },
          {
             "name": "New C location",
@@ -457,17 +457,17 @@
                null,
                "Table limits C"
             ],
-            "type": "ops"
+            "type": "distmc"
          }
       ]
    },
    "MH": {
       "cmd": "MH",
-      "name": "move Home (X and Y; Z Safe Height)"
+      "name": "Move Home (X and Y; Z Safe Height)"
    },
    "MS": {
       "cmd": "MS",
-      "name": "move Speeds",
+      "name": "Move Speeds",
       "params": [
          {
             "name": "Move XY Speed",
@@ -493,7 +493,7 @@
                ".05",
                "10"
             ],
-            "type": "distma"
+            "type": "distm"
          },
          {
             "name": "A Move Speed",
@@ -506,7 +506,7 @@
                null,
                null
             ],
-            "type": "distmb"
+            "type": "distma"
          },
          {
             "name": "B Move Speed",
@@ -519,7 +519,7 @@
                null,
                null
             ],
-            "type": "dist"
+            "type": "distmb"
          },
          {
             "name": "C Move Speed",
@@ -532,13 +532,13 @@
                null,
                null
             ],
-            "type": "dist"
+            "type": "distmc"
          }
       ]
    },
    "JX": {
       "cmd": "JX",
-      "name": "jog X axis",
+      "name": "Jog X axis",
       "params": [
          {
             "name": "New X location",
@@ -551,13 +551,13 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          }
       ]
    },
    "JY": {
       "cmd": "JY",
-      "name": "jog Y axis",
+      "name": "Jog Y axis",
       "params": [
          {
             "name": "New Y location",
@@ -570,13 +570,13 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          }
       ]
    },
    "JZ": {
       "cmd": "JZ",
-      "name": "jog Z axis",
+      "name": "Jog Z axis",
       "params": [
          {
             "name": "New Z location",
@@ -589,13 +589,13 @@
                null,
                "Table limits Z"
             ],
-            "type": "dist"
+            "type": "distm"
          }
       ]
    },
    "JA": {
       "cmd": "JA",
-      "name": "jog A axis",
+      "name": "Jog A axis",
       "params": [
          {
             "name": "New A location",
@@ -608,13 +608,13 @@
                null,
                "Table limits A"
             ],
-            "type": "dist"
+            "type": "distma"
          }
       ]
    },
    "JB": {
       "cmd": "JB",
-      "name": "jog B axis",
+      "name": "Jog B axis",
       "params": [
          {
             "name": "New B location",
@@ -627,13 +627,13 @@
                null,
                "Table limits B"
             ],
-            "type": "dist"
+            "type": "distmb"
          }
       ]
    },
    "JC": {
       "cmd": "JC",
-      "name": "jog C axis",
+      "name": "Jog C axis",
       "params": [
          {
             "name": "New C location",
@@ -646,13 +646,13 @@
                null,
                "Table limits C"
             ],
-            "type": "dist"
+            "type": "distmc"
          }
       ]
    },
    "J2": {
       "cmd": "J2",
-      "name": "jog in 2 axes(X and Y)",
+      "name": "Jog in 2 axes(X and Y)",
       "params": [
          {
             "name": "New X location",
@@ -665,7 +665,7 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -678,13 +678,13 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          }
       ]
    },
    "J3": {
       "cmd": "J3",
-      "name": "jog in 3 axes",
+      "name": "Jog in 3 axes",
       "params": [
          {
             "name": "New X location",
@@ -697,7 +697,7 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -710,7 +710,7 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Z location",
@@ -723,17 +723,17 @@
                null,
                "Table limits Z"
             ],
-            "type": "dist"
+            "type": "distm"
          }
       ]
    },
    "JH": {
       "cmd": "JH",
-      "name": "jog Home (X and Y; Z Safe Height)"
+      "name": "Jog Home (X and Y; Z Safe Height)"
    },
    "J4": {
       "cmd": "J4",
-      "name": "jog in 4 axes",
+      "name": "Jog in 4 axes",
       "params": [
          {
             "name": "New X location",
@@ -746,7 +746,7 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -759,7 +759,7 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Z location",
@@ -772,7 +772,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New A location",
@@ -785,13 +785,13 @@
                null,
                "Table limits A"
             ],
-            "type": "dist"
+            "type": "distma"
          }
       ]
    },
    "J5": {
       "cmd": "J5",
-      "name": "jog in 5 axes",
+      "name": "Jog in 5 axes",
       "params": [
          {
             "name": "New X location",
@@ -804,7 +804,7 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -817,7 +817,7 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Z location",
@@ -830,7 +830,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New A location",
@@ -843,7 +843,7 @@
                null,
                "Table limits A"
             ],
-            "type": "dist"
+            "type": "distma"
          },
          {
             "name": "New B location",
@@ -856,13 +856,13 @@
                null,
                "Table limits B"
             ],
-            "type": "distm"
+            "type": "distmb"
          }
       ]
    },
    "J6": {
       "cmd": "J6",
-      "name": "jog in 6 axes",
+      "name": "Jog in 6 axes",
       "params": [
          {
             "name": "New X location",
@@ -875,7 +875,7 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -888,7 +888,7 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Z location",
@@ -901,7 +901,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New A location",
@@ -914,7 +914,7 @@
                null,
                "Table limits A"
             ],
-            "type": "dist"
+            "type": "distma"
          },
          {
             "name": "New B location",
@@ -927,7 +927,7 @@
                null,
                "Table limits B"
             ],
-            "type": "distm"
+            "type": "distmb"
          },
          {
             "name": "New C location",
@@ -940,13 +940,13 @@
                null,
                "Table limits C"
             ],
-            "type": "distm"
+            "type": "distmc"
          }
       ]
    },
    "JS": {
       "cmd": "JS",
-      "name": "jog Speeds",
+      "name": "Jog Speeds",
       "params": [
          {
             "name": "XY Jog Speed",
@@ -985,7 +985,7 @@
                null,
                null
             ],
-            "type": "distm"
+            "type": "distma"
          },
          {
             "name": "B Jog Speed",
@@ -998,7 +998,7 @@
                null,
                null
             ],
-            "type": "dist"
+            "type": "distmb"
          },
          {
             "name": "C Jog Speed",
@@ -1011,13 +1011,13 @@
                null,
                null
             ],
-            "type": "dist"
+            "type": "distmc"
          }
       ]
    },
    "CC": {
       "cmd": "CC",
-      "name": "cut Circle",
+      "name": "Cut Circle",
       "params": [
          {
             "name": "Diameter",
@@ -1031,7 +1031,7 @@
                null,
                "Table limits"
             ],
-            "type": "ops"
+            "type": "dist"
          },
          {
             "name": "Outside-Inside-True",
@@ -1097,7 +1097,7 @@
                null,
                null
             ],
-            "type": "dist"
+            "type": "sng"
          },
          {
             "name": "Plunge (per repetition)",
@@ -1111,7 +1111,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "int"
+            "type": "dist"
          },
          {
             "name": "Repetitions",
@@ -1125,7 +1125,7 @@
                null,
                null
             ],
-            "type": "sng"
+            "type": "int"
          },
          {
             "name": "Proportion X",
@@ -1153,21 +1153,17 @@
                null,
                null
             ],
-            "type": "opt"
+            "type": "sng"
          },
          {
-            "name": "Tab, Pocket, Spiral",
-            "desc": "Activate a special feature: automatic tabbing, pocketing out, plunging with a spiral each rep, optionally with a bottom pass; select only1",
+            "name": "Pocket, Spiral",
+            "desc": "Activate a special feature: pocketing out, plunging with a spiral each rep, optionally with a bottom pass; select only1",
             "abrev": "tf",
             "typeext": 0,
             "disptype": "1",
             "default": "0",
             "default_desc": "No feature",
             "opts": [
-               {
-                  "value": "1",
-                  "desc": "Tabbing On"
-               },
                {
                   "value": "2",
                   "desc": "Pocketing"
@@ -1206,13 +1202,13 @@
             "default_desc": "Off",
             "opts": [],
             "sysvar": "0",
-            "type": "dist"
+            "type": "ck"
          }
       ]
    },
    "CP": {
       "cmd": "CP",
-      "name": "cut center Point circle",
+      "name": "Cut Center Point circle",
       "params": [
          {
             "name": "Diameter",
@@ -1220,7 +1216,7 @@
             "abrev": "Dia",
             "typeext": 1,
             "disptype": "2",
-            "default": "0",
+            "default": "",
             "sysvar": 0,
             "range": [
                null,
@@ -1233,7 +1229,7 @@
             "desc": "Center point X value",
             "abrev": "cX",
             "typeext": 1,
-            "disptype": "1",
+            "disptype": "2",
             "default": "",
             "sysvar": 0,
             "range": [
@@ -1247,14 +1243,14 @@
             "desc": "Center point Y value",
             "abrev": "cY",
             "typeext": 1,
-            "disptype": "1",
+            "disptype": "2",
             "default": "",
             "sysvar": 0,
             "range": [
                null,
                "Table limits "
             ],
-            "type": "ops"
+            "type": "dist"
          },
          {
             "name": "Outside-Inside-True",
@@ -1320,7 +1316,7 @@
                null,
                null
             ],
-            "type": "dist"
+            "type": "sng"
          },
          {
             "name": "Plunge (per repetition)",
@@ -1334,7 +1330,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "int"
+            "type": "dist"
          },
          {
             "name": "Repetitions",
@@ -1348,7 +1344,7 @@
                null,
                null
             ],
-            "type": "sng"
+            "type": "int"
          },
          {
             "name": "Proportion X",
@@ -1376,21 +1372,17 @@
                null,
                null
             ],
-            "type": "opt"
+            "type": "sng"
          },
          {
-            "name": "Tab, Pocket, Spiral",
-            "desc": "Activate a special feature: automatic tabbing, pocketing out, plunging with a spiral each rep, optionally with a bottom pass; select only 1",
+            "name": "Pocket, Spiral",
+            "desc": "Activate a special feature: pocketing out, plunging with a spiral each rep, optionally with a bottom pass; select only 1",
             "abrev": "tf",
             "typeext": 0,
             "disptype": "1",
             "default": "0",
             "default_desc": "No feature",
             "opts": [
-               {
-                  "value": "1",
-                  "desc": "Tabbing On"
-               },
                {
                   "value": "2",
                   "desc": "Pocketing"
@@ -1429,13 +1421,13 @@
             "default_desc": "Off",
             "opts": [],
             "sysvar": "0",
-            "type": "dist"
+            "type": "ck"
          }
       ]
    },
    "CA": {
       "cmd": "CA",
-      "name": "cut Arch",
+      "name": "Cut Arch",
       "params": [
          {
             "name": "Arch Length",
@@ -1443,7 +1435,7 @@
             "abrev": "Len",
             "typeext": 1,
             "disptype": "2",
-            "default": "0",
+            "default": "",
             "sysvar": 0,
             "range": [
                null,
@@ -1457,13 +1449,13 @@
             "abrev": "Ht",
             "typeext": 1,
             "disptype": "2",
-            "default": "0",
+            "default": "",
             "sysvar": 0,
             "range": [
                null,
                "Table limits"
             ],
-            "type": "ops"
+            "type": "dist"
          },
          {
             "name": "Outside-Inside-True",
@@ -1515,7 +1507,7 @@
                "0",
                "360"
             ],
-            "type": "dist"
+            "type": "sng"
          },
          {
             "name": "Plunge (per repetition)",
@@ -1529,7 +1521,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "int"
+            "type": "dist"
          },
          {
             "name": "Repetitions",
@@ -1543,7 +1535,7 @@
                null,
                null
             ],
-            "type": "sng"
+            "type": "int"
          },
          {
             "name": "Proportion X",
@@ -1571,14 +1563,14 @@
                null,
                null
             ],
-            "type": "opt"
+            "type": "sng"
          },
          {
             "name": "Tab",
             "desc": "Activate automatic tabbing",
             "abrev": "tf",
             "typeext": 0,
-            "disptype": "1",
+            "disptype": "0",
             "default": "0",
             "default_desc": "No feature",
             "opts": [
@@ -1588,7 +1580,7 @@
                }
             ],
             "sysvar": "0",
-            "type": "ck"
+            "type": "obs"
          },
          {
             "name": "No Pull-Up",
@@ -1612,20 +1604,20 @@
             "default_desc": "Off",
             "opts": [],
             "sysvar": "0",
-            "type": "dist"
+            "type": "ck"
          }
       ]
    },
    "CG": {
       "cmd": "CG",
-      "name": "cut G-code circle",
+      "name": "Cut G-code circle",
       "params": [
          {
             "name": "Diameter",
             "desc": "Circle or Arc diameter [use diameter OR XY-centerpoints, not both]",
             "abrev": "Dia",
             "typeext": 1,
-            "disptype": "1",
+            "disptype": "2",
             "default": "",
             "sysvar": 0,
             "range": [
@@ -1640,7 +1632,7 @@
             "abrev": "eX",
             "typeext": 1,
             "disptype": "2",
-            "default": "0",
+            "default": "",
             "sysvar": 0,
             "range": [
                null,
@@ -1654,7 +1646,7 @@
             "abrev": "eY",
             "typeext": 1,
             "disptype": "2",
-            "default": "0",
+            "default": "",
             "sysvar": 0,
             "range": [
                null,
@@ -1688,7 +1680,7 @@
                null,
                "Table limits"
             ],
-            "type": "ops"
+            "type": "dist"
          },
          {
             "name": "Outside-Inside-True",
@@ -1726,7 +1718,7 @@
                }
             ],
             "sysvar": "0",
-            "type": "dist"
+            "type": "int"
          },
          {
             "name": "Plunge (per repetition)",
@@ -1740,7 +1732,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "int"
+            "type": "dist"
          },
          {
             "name": "Repetitions",
@@ -1754,7 +1746,7 @@
                null,
                null
             ],
-            "type": "sng"
+            "type": "int"
          },
          {
             "name": "Proportion X",
@@ -1782,21 +1774,17 @@
                null,
                null
             ],
-            "type": "opt"
+            "type": "sng"
          },
          {
-            "name": "Tab, Pocket, Spiral",
-            "desc": "Activate a special feature: automatic tabbing, pocketing out, plunging with a spiral each rep, optionally with a bottom pass; select only 1",
+            "name": "Pocket, Spiral",
+            "desc": "Activate a special feature: pocketing out, plunging with a spiral each rep, optionally with a bottom pass; select only 1",
             "abrev": "tf",
             "typeext": 0,
             "disptype": "1",
             "default": "0",
             "default_desc": "No feature",
             "opts": [
-               {
-                  "value": "1",
-                  "desc": "Tabbing On"
-               },
                {
                   "value": "2",
                   "desc": "Pocketing"
@@ -1835,13 +1823,13 @@
             "default_desc": "Off",
             "opts": [],
             "sysvar": "0",
-            "type": "dist"
+            "type": "ck"
          }
       ]
    },
    "CR": {
       "cmd": "CR",
-      "name": "cut Rectangle",
+      "name": "Cut Rectangle",
       "params": [
          {
             "name": "Length in X",
@@ -1849,7 +1837,7 @@
             "abrev": "lenX",
             "typeext": 1,
             "disptype": "2",
-            "default": "0",
+            "default": "",
             "sysvar": 0,
             "range": [
                null,
@@ -1862,14 +1850,14 @@
             "desc": "Length of the Y side of the rectangle",
             "abrev": "lenY",
             "typeext": 1,
-            "disptype": "2",
-            "default": "0",
+            "disptype": "1",
+            "default": "",
             "sysvar": 0,
             "range": [
                null,
                "Table limits Y"
             ],
-            "type": "ops"
+            "type": "dist"
          },
          {
             "name": "Outside-Inside-True",
@@ -1921,7 +1909,7 @@
                "1",
                "4"
             ],
-            "type": "dist"
+            "type": "int"
          },
          {
             "name": "Plunge (per repetition)",
@@ -1935,7 +1923,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "int"
+            "type": "dist"
          },
          {
             "name": "Repetitions",
@@ -1949,7 +1937,7 @@
                null,
                null
             ],
-            "type": "opt"
+            "type": "int"
          },
          {
             "name": "Pocket",
@@ -1982,25 +1970,25 @@
             "default_desc": "Off",
             "opts": [],
             "sysvar": "0",
-            "type": "sng"
+            "type": "ck"
          }
       ]
    },
    "CN": {
       "cmd": "CN",
-      "name": "Custom Macro Number",
+      "name": "Custom macro Number",
       "params": [
          {
-            "name": "Custom Macro Number (Cn if n < 10)",
+            "name": "Custom Macro Number",
             "desc": "Number of this Custom Macro; In PartFile use [CN, number] or [C#, number], if n < 10 can be just [Cn]",
             "abrev": "num",
             "typeext": 0,
             "disptype": "1",
-            "default": "1",
+            "default": "",
             "sysvar": 0,
             "range": [
                "1",
-               "99"
+               "1000"
             ],
             "type": "int"
          }
@@ -2008,79 +1996,79 @@
    },
    "C#": {
       "cmd": "C#",
-      "name": "Custom Macro # (Number)",
+      "name": "Custom macro # (Number)",
       "params": [
          {
             "name": "Custom Macro Number",
             "desc": "Number of this Custom Macro; In PartFile use [CN, number] or [C#, number], if n < 10 can be just [Cn]",
             "abrev": "num",
             "typeext": 0,
-            "disptype": "0",
-            "default": "1",
+            "disptype": "1",
+            "default": "",
             "sysvar": 0,
             "range": [
                "1",
-               "99"
+               "1000"
             ],
-            "type": "opt"
+            "type": "int"
          }
       ]
    },
    "ZX": {
       "cmd": "ZX",
-      "name": "zero X axis"
+      "name": "Zero X axis"
    },
    "ZY": {
       "cmd": "ZY",
-      "name": "zero Y axis"
+      "name": "Zero Y axis"
    },
    "ZZ": {
       "cmd": "ZZ",
-      "name": "zero Z axis"
+      "name": "Zero Z axis"
    },
    "ZA": {
       "cmd": "ZA",
-      "name": "zero A axis"
+      "name": "Zero A axis"
    },
    "ZB": {
       "cmd": "ZB",
-      "name": "zero B axis"
+      "name": "Zero B axis"
    },
    "ZC": {
       "cmd": "ZC",
-      "name": "zero C axis"
+      "name": "Zero C axis"
    },
    "Z2": {
       "cmd": "Z2",
-      "name": "zero 2 axes (X and Y)"
+      "name": "Zero 2 axes (X and Y)"
    },
    "Z3": {
       "cmd": "Z3",
-      "name": "zero 3 axes (X, Y and Z)"
+      "name": "Zero 3 axes (X, Y and Z)"
    },
    "Z4": {
       "cmd": "Z4",
-      "name": "zero 4 axes"
+      "name": "Zero 4 axes"
    },
    "Z5": {
       "cmd": "Z5",
-      "name": "zero 5 axes"
+      "name": "Zero 5 axes"
    },
    "Z6": {
       "cmd": "Z6",
-      "name": "zero 6 axes"
+      "name": "Zero 6 axes"
    },
    "ZT": {
       "cmd": "ZT",
-      "name": "zero Table base coordinates"
+      "name": "Zero Table base coordinates"
    },
    "SA": {
       "cmd": "SA",
-      "name": "set to Absolute mode"
+      "name": "Set to Absolute mode"
    },
    "SF": {
       "cmd": "SF",
-      "name": "set File limit checking",
+      "name": "Set File limit checking",
       "params": [
          {
             "name": "File Limit Checking",
@@ -2088,17 +2076,17 @@
             "abrev": "lim",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "Off",
+            "default": "1",
+            "default_desc": "On",
             "opts": [],
-            "sysvar": "0",
-            "type": "str"
+            "sysvar": "48",
+            "type": "int"
          }
       ]
    },
    "SK": {
       "cmd": "SK",
-      "name": "set to KeyPad control w/ arrow keys { K }",
+      "name": "Set to KeyPad control w/ arrow keys { K }",
       "params": [
          {
             "name": "Message",
@@ -2111,11 +2099,11 @@
    },
    "SL": {
       "cmd": "SL",
-      "name": "cLear User Variables"
+      "name": "cLear all User (&) Variables"
    },
    "SO": {
       "cmd": "SO",
-      "name": "set Output",
+      "name": "Set Output",
       "params": [
          {
             "name": "Output Number",
@@ -2126,14 +2114,14 @@
             "default": "",
             "sysvar": 0,
             "range": [
-               "0",
+               "1",
                "12"
             ],
-            "type": "ck"
+            "type": "int"
          },
          {
             "name": "Setting ",
-            "desc": "Set Output ON or OFF (#4 a special case, may also be -1 to -4 to set Mode, See Help Command Ref)",
+            "desc": "Set the Output ON (1) or OFF (0)",
             "abrev": "cond",
             "typeext": 0,
             "disptype": "1",
@@ -2147,7 +2135,7 @@
    },
    "SP": {
       "cmd": "SP",
-      "name": "set PWM output (0 - 1)",
+      "name": "Set PWM output (0 - 1)",
       "params": [
          {
             "name": "PWM Number",
@@ -2179,46 +2167,46 @@
    },
    "SR": {
       "cmd": "SR",
-      "name": "set to Relative mode"
+      "name": "Set to Relative mode"
    },
    "ST": {
       "cmd": "ST",
-      "name": "set to Table base coordinates"
+      "name": "Set to Table base coordinates"
    },
    "SV": {
       "cmd": "SV",
-      "name": "save Values (persist current speeds and settings)",
+      "name": "Save Values (persist current settings){FOR USE IN FILES ONLY!}",
       "params": []
    },
    "SU": {
       "cmd": "SU",
-      "name": "Set Units",
+      "name": "Set Units {ONLY FOR USE WITHIN FILES!}",
       "params": [
          {
             "name": "Units",
-            "desc": "Set the units for the current file (inch/mm)",
+            "desc": "Set the units for the current file (0 = inch, 1 = mm)",
             "abrev": "in/mm",
             "typeext": 0,
-            "default": "in",
-            "default_desc": "inch",
+            "default": "0",
+            "default_desc": "Inches",
             "opts": [
                {
-                  "value": "in",
+                  "value": "0",
                   "desc": "Inches"
                },
                {
-                  "value": "mm",
+                  "value": "1",
                   "desc": "Millimeters"
                }
             ],
-            "sysvar": "0",
+            "sysvar": "25",
             "type": "opt"
          }
       ]
    },
    "TR": {
       "cmd": "TR",
-      "name": "Tool for Spindle RPM Control",
+      "name": "Tool for spindle RPM Control",
       "params": [
          {
             "name": "New RPM",
@@ -2229,7 +2217,7 @@
             "sysvar": "31",
             "range": [
                "500",
-               "24,000"
+               "24000"
             ],
             "type": "sng"
          },
@@ -2252,7 +2240,8 @@
             "typeext": 2,
             "default": "",
             "sysvar": "0",
-            "type": "opt"
+            "type": "opt",
+            "disptype": "0"
          },
          {
             "name": "Spindle Option 2",
@@ -2261,7 +2250,8 @@
             "typeext": 2,
             "default": "",
             "sysvar": "0",
-            "type": "opt"
+            "type": "opt",
+            "disptype": "0"
          }
       ]
    },
@@ -2270,11 +2260,12 @@
       "name": "Probe X",
       "params": [
          {
-            "name": "Search Distance",
-            "desc": "Distance to search while probing",
-            "abrev": "pxDist",
+            "name": "Search Target",
+            "desc": "Target for probing",
+            "abrev": "pxTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2286,6 +2277,7 @@
             "desc": "Travel Speed for Probe Search ",
             "abrev": "pxSpd",
             "typeext": 0,
+            "disptype": "2",
             "default": "",
             "range": [
                null,
@@ -2298,12 +2290,13 @@
             "desc": "Input channel to use as the probe.",
             "abrev": "pxI",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                "1",
                "16"
             ],
-            "type": "ck"
+            "type": "int"
          }
       ]
    },
@@ -2312,11 +2305,12 @@
       "name": "Probe Y",
       "params": [
          {
-            "name": "Search Distance",
-            "desc": "Distance to search while probing",
-            "abrev": "pxDist",
+            "name": "Search Target",
+            "desc": "Target for probing",
+            "abrev": "pyTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2326,8 +2320,9 @@
          {
             "name": "Search Speed",
             "desc": "Travel Speed for Probe Search ",
-            "abrev": "pxSpd",
+            "abrev": "pySpd",
             "typeext": 0,
+            "disptype": "2",
             "default": "",
             "range": [
                null,
@@ -2338,14 +2333,15 @@
          {
             "name": "Input",
             "desc": "Input channel to use as the probe.",
-            "abrev": "pxI",
+            "abrev": "pyI",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                "1",
                "16"
             ],
-            "type": "ck"
+            "type": "int"
          }
       ]
    },
@@ -2354,11 +2350,12 @@
       "name": "Probe Z",
       "params": [
          {
-            "name": "Search Distance",
-            "desc": "Distance to search while probing",
-            "abrev": "pxDist",
+            "name": "Search Target",
+            "desc": "Target for probing",
+            "abrev": "pzTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2368,8 +2365,9 @@
          {
             "name": "Search Speed",
             "desc": "Travel Speed for Probe Search ",
-            "abrev": "pxSpd",
+            "abrev": "pzSpd",
             "typeext": 0,
+            "disptype": "2",
             "default": "",
             "range": [
                null,
@@ -2380,14 +2378,15 @@
          {
             "name": "Input",
             "desc": "Input channel to use as the probe.",
-            "abrev": "pxI",
+            "abrev": "pzI",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                "1",
                "16"
             ],
-            "type": "ck"
+            "type": "int"
          }
       ]
    },
@@ -2396,40 +2395,43 @@
       "name": "Probe A",
       "params": [
          {
-            "name": "Search Distance",
-            "desc": "Distance to search while probing",
-            "abrev": "pxDist",
+            "name": "Search Target",
+            "desc": "Target for probing",
+            "abrev": "paTarget",
             "typeext": 0,
-            "default": "1",
-            "range": [
-               null,
-               null
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Search Speed",
-            "desc": "Travel Speed for Probe Search ",
-            "abrev": "pxSpd",
-            "typeext": 0,
+            "disptype": "2",
             "default": "",
             "range": [
                null,
                null
             ],
-            "type": "distm"
+            "type": "distma"
+         },
+         {
+            "name": "Search Speed",
+            "desc": "Travel Speed for Probe Search ",
+            "abrev": "paSpd",
+            "typeext": 0,
+            "disptype": "2",
+            "default": "",
+            "range": [
+               null,
+               null
+            ],
+            "type": "distma"
          },
          {
             "name": "Input",
             "desc": "Input channel to use as the probe.",
-            "abrev": "pxI",
+            "abrev": "paI",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                "1",
                "16"
             ],
-            "type": "ck"
+            "type": "int"
          }
       ]
    },
@@ -2438,40 +2440,43 @@
       "name": "Probe B",
       "params": [
          {
-            "name": "Search Distance",
-            "desc": "Distance to search while probing",
-            "abrev": "pxDist",
+            "name": "Search Target",
+            "desc": "Target for probing",
+            "abrev": "pbTarget",
             "typeext": 0,
-            "default": "1",
-            "range": [
-               null,
-               null
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Search Speed",
-            "desc": "Travel Speed for Probe Search ",
-            "abrev": "pxSpd",
-            "typeext": 0,
+            "disptype": "2",
             "default": "",
             "range": [
                null,
                null
             ],
-            "type": "distm"
+            "type": "distmb"
+         },
+         {
+            "name": "Search Speed",
+            "desc": "Travel Speed for Probe Search ",
+            "abrev": "pbSpd",
+            "typeext": 0,
+            "disptype": "2",
+            "default": "",
+            "range": [
+               null,
+               null
+            ],
+            "type": "distmb"
          },
          {
             "name": "Input",
             "desc": "Input channel to use as the probe.",
-            "abrev": "pxI",
+            "abrev": "pbI",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                "1",
                "16"
             ],
-            "type": "ck"
+            "type": "int"
          }
       ]
    },
@@ -2480,11 +2485,70 @@
       "name": "Probe C",
       "params": [
          {
-            "name": "Search Distance",
-            "desc": "Distance to search while probing",
-            "abrev": "pxDist",
+            "name": "Search Target",
+            "desc": "Target for probing",
+            "abrev": "pcTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
+            "range": [
+               null,
+               null
+            ],
+            "type": "distmc"
+         },
+         {
+            "name": "Search Speed",
+            "desc": "Travel Speed for Probe Search ",
+            "abrev": "pcSpd",
+            "typeext": 0,
+            "disptype": "2",
+            "default": "",
+            "range": [
+               null,
+               null
+            ],
+            "type": "distmc"
+         },
+         {
+            "name": "Input",
+            "desc": "Input channel to use as the probe.",
+            "abrev": "pcI",
+            "typeext": 0,
+            "disptype": "2",
+            "default": "",
+            "range": [
+               "1",
+               "16"
+            ],
+            "type": "int"
+         }
+      ]
+   },
+   "P2": {
+      "cmd": "P2",
+      "name": "Probe XY",
+      "params": [
+         {
+            "name": "X Search Target",
+            "desc": "X target for probe search",
+            "abrev": "p2XTarget",
+            "typeext": 0,
+            "disptype": "2",
+            "default": "",
+            "range": [
+               null,
+               null
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Y Search Target",
+            "desc": "Y target for probe search",
+            "abrev": "p2YTarget",
+            "typeext": 0,
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2494,62 +2558,9 @@
          {
             "name": "Search Speed",
             "desc": "Travel Speed for Probe Search ",
-            "abrev": "pxSpd",
-            "typeext": 0,
-            "default": "",
-            "range": [
-               null,
-               null
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Input",
-            "desc": "Input channel to use as the probe.",
-            "abrev": "pxI",
-            "typeext": 0,
-            "default": "1",
-            "range": [
-               "1",
-               "16"
-            ],
-            "type": "ck"
-         }
-      ]
-   },
-   "P2": {
-      "cmd": "P2",
-      "name": "Probe XY",
-      "params": [
-         {
-            "name": "X Search Distance",
-            "desc": "X target position for probe search",
-            "abrev": "p2XDist",
-            "typeext": 0,
-            "default": "1",
-            "range": [
-               null,
-               null
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Y Search Distance",
-            "desc": "Y target position for probe search",
-            "abrev": "p2YDist",
-            "typeext": 0,
-            "default": "1",
-            "range": [
-               null,
-               null
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Search Speed",
-            "desc": "Travel Speed for Probe Search",
             "abrev": "p2Spd",
             "typeext": 0,
+            "disptype": "2",
             "default": "",
             "range": [
                null,
@@ -2562,12 +2573,13 @@
             "desc": "Input channel to use as the probe.",
             "abrev": "p2I",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                "1",
                "16"
             ],
-            "type": "ck"
+            "type": "int"
          }
       ]
    },
@@ -2576,11 +2588,12 @@
       "name": "Probe XYZ",
       "params": [
          {
-            "name": "X Search Distance",
-            "desc": "X target position for probe search",
-            "abrev": "p3XDist",
+            "name": "X Search Target",
+            "desc": "X target  for probe search",
+            "abrev": "p3XTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2588,11 +2601,12 @@
             "type": "distm"
          },
          {
-            "name": "Y Search Distance",
-            "desc": "Y target position for probe search",
-            "abrev": "p3YDist",
+            "name": "Y Search Target",
+            "desc": "Y target for probe search",
+            "abrev": "p3YTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2600,11 +2614,12 @@
             "type": "distm"
          },
          {
-            "name": "Z Search Distance",
-            "desc": "Z target position for probe search",
-            "abrev": "p3ZDist",
+            "name": "Z Search Target",
+            "desc": "Z target for probe search",
+            "abrev": "p3ZTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2616,6 +2631,7 @@
             "desc": "Travel Speed for Probe Search",
             "abrev": "p3Spd",
             "typeext": 0,
+            "disptype": "2",
             "default": "",
             "range": [
                null,
@@ -2628,12 +2644,13 @@
             "desc": "Input channel to use as the probe.",
             "abrev": "p3I",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                "1",
                "16"
             ],
-            "type": "ck"
+            "type": "int"
          }
       ]
    },
@@ -2642,11 +2659,12 @@
       "name": "Probe XYZA",
       "params": [
          {
-            "name": "X Search Distance",
-            "desc": "X target position for probe search",
-            "abrev": "p4XDist",
+            "name": "X Search Target",
+            "desc": "X target for probe search",
+            "abrev": "p4XTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2654,11 +2672,12 @@
             "type": "distm"
          },
          {
-            "name": "Y Search Distance",
-            "desc": "Y target position for probe search",
-            "abrev": "p4YDist",
+            "name": "Y Search Target",
+            "desc": "Y target for probe search",
+            "abrev": "p4YTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2666,11 +2685,12 @@
             "type": "distm"
          },
          {
-            "name": "Z Search Distance",
-            "desc": "Z target position for probe search",
-            "abrev": "p4ZDist",
+            "name": "Z Search Target",
+            "desc": "Z target for probe search",
+            "abrev": "p4ZTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2678,22 +2698,24 @@
             "type": "distm"
          },
          {
-            "name": "A Search Distance",
-            "desc": "A target position for probe search",
-            "abrev": "p4ADist",
+            "name": "A Search Target",
+            "desc": "A target for probe search",
+            "abrev": "p4ATarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
             ],
-            "type": "distm"
+            "type": "distma"
          },
          {
             "name": "Search Speed",
             "desc": "Travel Speed for Probe Search",
             "abrev": "p4Spd",
             "typeext": 0,
+            "disptype": "2",
             "default": "",
             "range": [
                null,
@@ -2706,12 +2728,13 @@
             "desc": "Input channel to use as the probe.",
             "abrev": "p4I",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                "1",
                "16"
             ],
-            "type": "ck"
+            "type": "int"
          }
       ]
    },
@@ -2720,11 +2743,12 @@
       "name": "Probe XYZAB",
       "params": [
          {
-            "name": "X Search Distance",
-            "desc": "X target position for probe search",
-            "abrev": "p5XDist",
+            "name": "X Search Target",
+            "desc": "X target for probe search",
+            "abrev": "p5XTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2732,11 +2756,12 @@
             "type": "distm"
          },
          {
-            "name": "Y Search Distance",
-            "desc": "Y target position for probe search",
-            "abrev": "p5YDist",
+            "name": "Y Search Target",
+            "desc": "Y target for probe search",
+            "abrev": "p5YTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2744,11 +2769,12 @@
             "type": "distm"
          },
          {
-            "name": "Z Search Distance",
-            "desc": "Z target position for probe search",
-            "abrev": "p5ZDist",
+            "name": "Z Search Target",
+            "desc": "Z target for probe search",
+            "abrev": "p5ZTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2756,34 +2782,37 @@
             "type": "distm"
          },
          {
-            "name": "A Search Distance",
-            "desc": "A target position for probe search",
-            "abrev": "p5ADist",
+            "name": "A Search Target",
+            "desc": "A target for probe search",
+            "abrev": "p5ATarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
             ],
-            "type": "distm"
+            "type": "distma"
          },
          {
-            "name": "B Search Distance",
-            "desc": "B target position for probe search",
-            "abrev": "p5BDist",
+            "name": "B Search Target",
+            "desc": "B target for probe search",
+            "abrev": "p5BTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
             ],
-            "type": "distm"
+            "type": "distmb"
          },
          {
             "name": "Search Speed",
             "desc": "Travel Speed for Probe Search",
             "abrev": "p5Spd",
             "typeext": 0,
+            "disptype": "2",
             "default": "",
             "range": [
                null,
@@ -2796,18 +2825,19 @@
             "desc": "Input channel to use as the probe.",
             "abrev": "p5I",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                "1",
                "16"
             ],
-            "type": "ck"
+            "type": "int"
          }
       ]
    },
    "VA": {
       "cmd": "VA",
-      "name": "Values for Changing Axis locations",
+      "name": "Values for changing Axis locations",
       "params": [
          {
             "name": "Change X working location to",
@@ -2969,7 +2999,7 @@
    },
    "VC": {
       "cmd": "VC",
-      "name": "Values for Cutter-related Parameters",
+      "name": "Values for Cutter-related parameters",
       "params": [
          {
             "name": "Cutter Diameter",
@@ -3144,7 +3174,7 @@
    },
    "VL": {
       "cmd": "VL",
-      "name": "Values for Software Limits",
+      "name": "Values for software Limits",
       "params": [
          {
             "name": "Low X Limit",
@@ -3325,10 +3355,10 @@
             "opts": [
                {
                   "value": "0",
-                  "desc": "0ff"
+                  "desc": "Off"
                }
             ],
-            "sysvar": 0,
+            "sysvar": 48,
             "type": "int"
          },
          {
@@ -3336,8 +3366,9 @@
             "desc": "Define how many axes to check",
             "abrev": "lmNm",
             "typeext": 0,
-            "default": "5",
-            "sysvar": 0,
+            "disptype": "0",
+            "default": "3",
+            "sysvar": 49,
             "range": [
                null,
                null
@@ -3348,7 +3379,7 @@
    },
    "VN": {
       "cmd": "VN",
-      "name": "Values for Limit Notifier",
+      "name": "Values for limit switch Notification and control",
       "params": [
          {
             "name": "Limit Switches ON or OFF",
@@ -3371,7 +3402,7 @@
    },
    "VR": {
       "cmd": "VR",
-      "name": "Accel/Decel Ramp",
+      "name": "Values for acceleration/deceleration Ramps",
       "params": [
          {
             "name": "X Jerk Limit",
@@ -3517,7 +3548,7 @@
    },
    "VS": {
       "cmd": "VS",
-      "name": "Speed values",
+      "name": "Values for Speeds",
       "params": [
          {
             "name": "XY Move Speed",
@@ -3559,7 +3590,7 @@
                ".05",
                "10"
             ],
-            "type": "distma"
+            "type": "distm"
          },
          {
             "name": "A Move Speed",
@@ -3573,7 +3604,7 @@
                "0.01",
                "5000"
             ],
-            "type": "distmb"
+            "type": "distma"
          },
          {
             "name": "B Move Speed",
@@ -3587,7 +3618,7 @@
                "0.01",
                "5000"
             ],
-            "type": "distm"
+            "type": "distmb"
          },
          {
             "name": "C Move Speed",
@@ -3601,7 +3632,7 @@
                "0.01",
                "5000"
             ],
-            "type": "distm"
+            "type": "distmc"
          },
          {
             "name": "XY Jog Speed",
@@ -3643,7 +3674,7 @@
                ".05",
                "20"
             ],
-            "type": "distma"
+            "type": "distm"
          },
          {
             "name": "A Jog Speed",
@@ -3657,7 +3688,7 @@
                "0.01",
                "5000"
             ],
-            "type": "distmb"
+            "type": "distma"
          },
          {
             "name": "B Jog Speed",
@@ -3671,7 +3702,7 @@
                "0.01",
                "5000"
             ],
-            "type": "distm"
+            "type": "distmb"
          },
          {
             "name": "C Jog Speed",
@@ -3685,13 +3716,13 @@
                "0.01",
                "5000"
             ],
-            "type": "distm"
+            "type": "distmc"
          }
       ]
    },
    "VO": {
       "cmd": "VO",
-      "name": "temporary tool Offset",
+      "name": "Values for temporary tool Offset",
       "params": [
          {
             "name": "Activate Tool Offset",
@@ -3708,7 +3739,7 @@
                }
             ],
             "sysvar": "0",
-            "type": "distm"
+            "type": "ck"
          },
          {
             "name": "Offset Distance X",
@@ -3750,7 +3781,7 @@
                null,
                null
             ],
-            "type": "dista"
+            "type": "distm"
          },
          {
             "name": "Offset Distance A",
@@ -3764,7 +3795,7 @@
                null,
                null
             ],
-            "type": "distb"
+            "type": "distma"
          },
          {
             "name": "Offset Distance B",
@@ -3778,7 +3809,7 @@
                null,
                null
             ],
-            "type": "distb"
+            "type": "distmb"
          },
          {
             "name": "Offset Distance C",
@@ -3792,7 +3823,7 @@
                null,
                null
             ],
-            "type": "int"
+            "type": "distmc"
          }
       ]
    },

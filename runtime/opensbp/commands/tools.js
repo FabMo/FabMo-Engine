@@ -21,7 +21,7 @@ exports.TR = function (args, callback) {
         spindle_num = 1;
     }
     if (!opts1) {
-        opts = "";
+        opts1 = "";
     }
     if (!opts2) {
         opts2 = "";

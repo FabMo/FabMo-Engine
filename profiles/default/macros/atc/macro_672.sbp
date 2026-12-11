@@ -54,7 +54,6 @@ PREPARE_FOR_MEASUREMENT:
 FINISHED:
 	JZ, -1 * %(9) - $sb_homeOffUU[&u].z 																' >> We're done, lift to maximum safe height
 	J2, %(1) - 5 * (25.4 * %(25))																' >> Move forward to clear rear limit switch
-  	VN,0																						' >> Turn limits back on
 	END				
 
 ' Subroutines ==================================================================================

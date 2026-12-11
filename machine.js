@@ -166,6 +166,9 @@ function Machine(control_path, callback) {
     // null = follow config.machine.limits_on; true/false = VN override in effect.
     // Cleared by restoreDriverState at file end, or by SV persisting the value.
     this.limitsOverride = null;
+    // The same for software limit checking, from OpenSBP SF,0/SF,1.
+    // null = follow config.machine.softlimits_on. Read by softLimitsEnabled() in runtime/manual/driver.js.
+    this.softLimitsOverride = null;
     this.pauseTimer = false;
 
     // Instantiate and connect to the G2 driver using the port specified in the constructor
@@ -708,6 +711,8 @@ Machine.prototype.restoreDriverState = function (callback) {
         this.limitsOverride = null;
         config.machine.applyLimitInputActions();
     }
+    // Drop any SF,0/SF,1 override from the file: the stored softlimits_on is back in force.
+    this.softLimitsOverride = null;
 
     // First, restore the G2 driver config from disk
     this.driver.setUnits(

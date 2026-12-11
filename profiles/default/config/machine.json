@@ -12,6 +12,7 @@
     "gantry_axis" : "y",
     "limits_on" : true,
     "softlimits_on" : false,
+	"num_axes_to_check" : 3,
     "features" : {
         "atc" : false,
         "laser" : false,

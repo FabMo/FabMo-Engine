@@ -175,7 +175,38 @@ var run = function (profileName, opts, callback) {
     callback(null, summary);
 };
 
+// The configuration this tool's profile ships with: ./profiles/default/config with the named
+// profile's config laid over it (the same baseline "run" reconciles against). Read-only.
+// Returns { machine: {...}, driver: {...}, opensbp: {...} }; a part that cannot be read is {}.
+// Used to show a setting's original value beside its current one (GET /opensbp/sysvars/defaults).
+var shippedConfig = function (profileName) {
+    var Config = require("./config/config").Config;
+    var profileDir = Config.resolveProfileDirectory(profileName || "default");
+    var parts = { machine: "machine.json", driver: "g2.json", opensbp: "opensbp.json" };
+    var out = {};
+    if (!fs.existsSync(path.join(SHIPPED_PROFILES_DIR, profileDir))) {
+        // The name did not resolve to a directory (the profile list is not loaded yet, or the
+        // name is a display name it does not know): look for it in the shipped package files.
+        var wanted = String(profileName || "").toLowerCase();
+        profileDir = "default";
+        fs.readdirSync(SHIPPED_PROFILES_DIR).forEach(function (dir) {
+            var pkg = readJSON(path.join(SHIPPED_PROFILES_DIR, dir, "package.json"));
+            if (pkg && String(pkg.name || "").toLowerCase() === wanted) {
+                profileDir = dir;
+            }
+        });
+    }
+    Object.keys(parts).forEach(function (part) {
+        var shipped = readJSON(path.join(SHIPPED_PROFILES_DIR, "default", "config", parts[part])) || {};
+        var overlay =
+            profileDir !== "default" ? readJSON(path.join(SHIPPED_PROFILES_DIR, profileDir, "config", parts[part])) : null;
+        out[part] = overlay ? overlayMerge(shipped, overlay) : shipped;
+    });
+    return out;
+};
+
 module.exports.run = run;
+module.exports.shippedConfig = shippedConfig;
 // Exposed for tests
 module.exports._additiveMerge = additiveMerge;
 module.exports._overlayMerge = overlayMerge;

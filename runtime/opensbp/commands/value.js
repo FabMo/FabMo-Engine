@@ -54,72 +54,57 @@ exports.VC = function (args, callback) {
     });
 };
 
-exports.VL = async function (args, callback) {
-    var g2_VL = {};
+exports.VL = function (args, callback) {
+    // Parameters, and where each value lives (sysvar number in parentheses):
+    //   1-12  table limits, low then high, for X, Y, Z, A, B, C   (101-112)  machine config "envelope"
+    //   13    software limit checking, 1 = on, 0 = off            (48)       machine config "softlimits_on"
+    //   14    number of axes to check                             (49)       machine config "num_axes_to_check"
+    // A parameter left out is left alone.
+    //
+    // The limits are machine settings (the same ones as on the configuration page), not G2
+    // settings: they are stored right away, and config.machine.update passes the X, Y and Z
+    // limits on to G2 as its travel limits (sendEnvelopeToDriver). Nothing here is for the file
+    // only, so there is nothing for SV to store and nothing put back when the file ends.
+    //
+    // Headless simulation (gcode preview, bounds check) has no machine: nothing is stored.
+    var keys = ["xmin", "xmax", "ymin", "ymax", "zmin", "zmax", "amin", "amax", "bmin", "bmax", "cmin", "cmax"];
+    var envelope = {};
+    var machine_values = {};
 
-    // X - Low Limit
-    if (args[0] !== undefined) {
-        g2_VL.xtn = args[0];
-    }
-    // X - High Limit
-    if (args[1] !== undefined) {
-        g2_VL.xtm = args[1];
-    }
-    // Y - Low Limit
-    if (args[2] !== undefined) {
-        g2_VL.ytn = args[2];
-    }
-    // Y - High Limit
-    if (args[3] !== undefined) {
-        g2_VL.ytm = args[3];
-    }
-    // Z - Low Limit
-    if (args[4] !== undefined) {
-        g2_VL.ztn = args[4];
-    }
-    // Z - High Limit
-    if (args[5] !== undefined) {
-        g2_VL.ztm = args[5];
-    }
-    // A - Low Limit
-    if (args[6] !== undefined) {
-        g2_VL.atn = args[6];
-    }
-    // A - High Limit
-    if (args[7] !== undefined) {
-        g2_VL.atm = args[7];
-    }
-    // B - Low Limit
-    if (args[9] !== undefined) {
-        g2_VL.btn = args[9];
-    }
-    // B - High Limit
-    if (args[10] !== undefined) {
-        g2_VL.btm = args[10];
-    }
-    // C - Low Limit
-    if (args[12] !== undefined) {
-        g2_VL.ctn = args[12];
-    }
-    // C - High Limit
-    if (args[13] !== undefined) {
-        g2_VL.ctm = args[13];
+    keys.forEach(function (key, i) {
+        if (args[i] !== undefined) {
+            envelope[key] = args[i];
+        }
+    });
+    if (Object.keys(envelope).length > 0) {
+        machine_values.envelope = envelope;
     }
     // Software Limit Checking ON/OFF
-    if (args[14] !== undefined) {
-        g2_VL.file_limit_checking = args[14];
+    if (args[12] !== undefined) {
+        machine_values.softlimits_on = parseFloat(args[12]) !== 0;
     }
     // Number of Axes to Check
-    if (args[15] !== undefined) {
-        g2_VL.num_axes_to_check = args[15];
+    if (args[13] !== undefined) {
+        machine_values.num_axes_to_check = args[13];
     }
 
-    try {
-        await config.driver.setManyWrapper(g2_VL);
-        callback();
-    } catch (error) {
-        callback(error);
+    if (!this.machine || Object.keys(machine_values).length === 0) {
+        return callback();
     }
+    // "force" (last argument): a tool set up before the A, B, C limits and the number of axes
+    // were kept here has no place for them yet; without it they would be silently dropped.
+    config.machine.update(
+        machine_values,
+        function (err) {
+            if (err) {
+                log.error("VL: could not store limits: " + err);
+                return callback(err);
+            }
+            log.debug("VL-machine_values = " + JSON.stringify(machine_values));
+            callback();
+        },
+        true,
+    );
 };
 
 exports.VN = function (args, callback) {
@@ -239,39 +224,38 @@ exports.VR = function (args, callback) {
     });
 };
 
-exports.VS = function (args, callback) {
+exports.VS = function (args) {
     // VS is the full form of MS and JS, with the Y place holders that those two leave out:
     //   1-6    move speed XY, Y, Z, A, B, C   (system variables 121-126)
     //   7-12   jog speed  XY, Y, Z, A, B, C   (127-132)
     // The work is done by MS and JS, so the three commands cannot drift apart. As with the jerk
     // values (VR), an XY value sets Y as well; a Y value alone is kept but has no effect on motion.
     // Speeds are changed for the file only unless stored with SV.
+    //
+    // THE POINT OF VS IN A FILE: it changes move speed without breaking the stack, so motion does
+    // not ramp down to a stop at the change (MS and JS do stop). That is why this handler takes no
+    // callback - a handler with one is stack-breaking (see _breaksStack) - and why it must stay
+    // synchronous. Move speeds need nothing from G2: they ride on the moves that follow as F words.
+    // Jog speeds are different: they are G2 settings (xvm...), and G2 acts on a setting ahead of
+    // moves still queued. So a VS that gives a jog speed DOES break the stack; _breaksStack makes
+    // that exception, and the machine has stopped by the time we get here.
     var move = require("./move");
     var jog = require("./jog");
+    var nothing = function () {};
 
-    move.MS.call(
-        this,
-        [args[0], args[2], args[3], args[4], args[5]],
-        function () {
-            if (args[0] !== undefined) {
-                this.movespeed_y = args[0];
-            }
-            if (args[1] !== undefined) {
-                this.movespeed_y = args[1];
-            }
-            jog.JS.call(
-                this,
-                [args[6], args[8], args[9], args[10], args[11]],
-                function () {
-                    if (args[6] !== undefined) {
-                        this.jogspeed_y = args[6];
-                    }
-                    if (args[7] !== undefined) {
-                        this.jogspeed_y = args[7];
-                    }
-                    callback();
-                }.bind(this)
-            );
-        }.bind(this)
-    );
+    // MS and JS call back at once, before returning
+    move.MS.call(this, [args[0], args[2], args[3], args[4], args[5]], nothing);
+    if (args[0] !== undefined) {
+        this.movespeed_y = args[0];
+    }
+    if (args[1] !== undefined) {
+        this.movespeed_y = args[1];
+    }
+    jog.JS.call(this, [args[6], args[8], args[9], args[10], args[11]], nothing);
+    if (args[6] !== undefined) {
+        this.jogspeed_y = args[6];
+    }
+    if (args[7] !== undefined) {
+        this.jogspeed_y = args[7];
+    }
 };

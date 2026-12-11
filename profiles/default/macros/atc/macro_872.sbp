@@ -62,7 +62,6 @@ START:
 FINISHED:
     JZ, -1 * %(9) - $sb_homeOffUU[&u].z                               ' We're done, lift to maximum safe height
     'J2, %(1) - 5                                                      ' #### FIX UNITS Move forward to clear rear limit switch
-    VN,0                                                              ' ### Funtional ??? Turn limits back on
     END    
 
 

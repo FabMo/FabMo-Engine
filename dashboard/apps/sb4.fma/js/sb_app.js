@@ -13,10 +13,14 @@ function sendCmd(command) {
         $('#cmd-input').val('');    // remove after sent or called
         $("#cmd-help").css("visibility","hidden");
         postSbpAction(thisCmd);
+        if (typeof fiRememberLast === "function") {
+            fiRememberLast(thisCmd);    // for the Fill-In sheet's "Retrieve Last" (fill_in.js)
+        }
         // Some Commands Need 'SV' to make permanent because each command run like a file; thus need a multiline version
         var cmd_eval = thisCmd.substring(0,2);
         console.log(thisCmd);
         switch (cmd_eval) {
+            case "SF":
             case "VN":
                 var mult_cmds=[
                 thisCmd,
@@ -38,6 +42,7 @@ function sendCmd(command) {
                 ].join("\n");
                 fabmo.runSBP(mult_cmds);	        // SEND MULTI >>>  
                 break;
+            case "JS":
             case "MS":
                 var mult_cmds=[
                 thisCmd,
@@ -273,7 +278,6 @@ function processCommandInput(command) {
         case "MH":
         case "SA":
         case "SR":
-        case "SF":
         case "ST":
         case "ZX":
         case "ZY":
@@ -366,9 +370,9 @@ function processCommandInput(command) {
         // HANDLE COMMANDS (with a FILL-IN sheet)
         switch (Array.from(command)[0]) {
             case "C":
-                if (command === "CN" || command === "C#") {  // let these two filter on through
-                    break;
-                }
+                //if (command === "CN" || command === "C#") {  // let these two filter on through
+                //    break;
+                //}
             case "T":
             case "S":
             case "P":
