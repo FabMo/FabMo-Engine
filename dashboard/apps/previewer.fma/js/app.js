@@ -1077,6 +1077,10 @@ function nowPreviewJob() {
         // Keypad / pendant jogging with no job running: follow the
         // physical tool (path and progress state are left alone).
         viewer.trackPosition([status.posx, status.posy, status.posz]);
+      else if (status.state === 'idle')
+        // At rest: this is where a run of the file would start from, so
+        // the path's first move (and the cone) start here.
+        viewer.setStartPosition([status.posx, status.posy, status.posz]);
 
       // When state leaves 'running' while the job still exists (e.g. end-of-file PAUSE),
       // immediately start animating the remaining buffered moves.

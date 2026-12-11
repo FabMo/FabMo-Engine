@@ -134,7 +134,7 @@
             "expand_collapse": "Expand/Collapse",
             "collapse": "Collapse",
             "expand": "Expand",
-            "calculator": "Calculator",
+            "calculator": "Calculator (U)",
             "accessibility": "Accessibility"
         },
         "a11y": {
@@ -863,7 +863,7 @@
             "tooltip_suffix": "for info on OpenSBP language."
         },
         "hints": {
-            "shortcuts": "[ ESC backs out; 'K' opens Keypad; F11 (or right-click) exits fullscreen ]"
+            "shortcuts": "[ ESC backs out; 'K' opens Keypad; 'U' opens Calculator; F11 (or right-click) exits fullscreen ]"
         },
         "speed": {
             "default_label": "Default:",
@@ -917,8 +917,7 @@
             "fetch_pending_failed": "Failed to fetch pending job file:",
             "no_recent_rerun": "No recent job to rerun!",
             "no_file_picked": "No file was received from the file picker. Try picking it again.",
-            "no_recent_edit": "No recent job to edit!",
-            "calculator_unavailable": "Calculator (U) is not available yet."
+            "no_recent_edit": "No recent job to edit!"
         },
         "alert": {
             "haptics_not_loaded": "The haptics.js library is not loaded."

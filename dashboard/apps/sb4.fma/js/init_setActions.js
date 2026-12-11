@@ -240,6 +240,14 @@ $(document).ready(function () {
         }
     });
     
+    // "U" opens the Calculator only as the first key of a line. Noted here, on
+    // the way down and ahead of the command line's own handlers, because by
+    // keyup the line may already have been cleared again (an unknown command).
+    var lineEmptyAtKeydown = true;
+    window.addEventListener('keydown', function (event) {
+        lineEmptyAtKeydown = $("#cmd-input").val().length < 1;
+    }, true);
+
     window.addEventListener('keyup', function(event) {
         var commandInputText = $("#cmd-input").val();
         console.log("FIRST EVENT in Sb4: " + event.key);
@@ -251,10 +259,13 @@ $(document).ready(function () {
                 event.preventDefault();
                 window.parent.postMessage({ key: event.key }, '*');
                 window.parent.focus();
-            } else if (event.key === "u" || event.key === "U") {  // Sb3's calculator key — reserved; FabMo has no calculator yet
-                event.stopPropagation();
-                event.preventDefault();
-                fabmo.notify("info", window.t("sb4.notify.calculator_unavailable"));
+            } else if (event.key === "u" || event.key === "U") {  // Sb3's calculator key; the dashboard opens it (events.js)
+                if (lineEmptyAtKeydown && !event.ctrlKey && !event.altKey && !event.metaKey &&
+                    !(document.activeElement && document.activeElement.id === "insert-input")) {
+                    event.stopPropagation();
+                    event.preventDefault();
+                    window.parent.postMessage({ key: event.key }, '*');
+                }
             } else {
                 // pass any other key events to the command input
                 console.log("GOT SOME EVENT in Sb4: " + event.key);
@@ -818,8 +829,23 @@ $(document).ready(function () {
 
     //** Try to restore CMD focus when there is a shift back to app
     //   (card layout: not from a click into another field or into a card modal — see setSafeCmdFocus)
+    // Which side of the Shop Tool line the press is on is noted on the way down, before the press
+    // moves focus (see sb4ShopToolEngaged in sb_app.js)
+    document.addEventListener("pointerdown", function (e) {
+        sb4ShopToolEngaged = sb4InShopTool(e.target);
+    }, true);
+
+    // The file window is display only: a press there must not put focus (and a text cursor) in it.
+    // The click still goes on to #sbp-container (next camera view) and to the handler below.
+    $("#file_txt_area").attr("tabindex", "-1").on("mousedown", function (e) {
+        e.preventDefault();
+    });
+
     $(document).click(function (e) {
         if (sb4IsTypingTarget(e.target)) {
+            return;
+        }
+        if (sb4ShopToolBusy()) {            // still at work in a Shop Tool
             return;
         }
         if ($(e.target).closest(".ts-modal-backdrop, .ts-modal").length > 0) {
@@ -844,6 +870,13 @@ $(document).ready(function () {
         }
     });
 
+    //... and when the keyboard comes to this app's frame by itself: on arriving from another app (the
+    //    dashboard hands focus to the app it has just shown) or after a dashboard dialog. The wait lets
+    //    a press that brought the focus land first, so a field that was clicked keeps it.
+    $(window).on("focus", function () {
+        setTimeout(function () { setSafeCmdFocus(10); }, 0);
+    });
+
     //** Try to restore CMD focus when there is a shift back to app
     $(document).keydown(function (e) {
         switch (event.which) {
@@ -852,6 +885,12 @@ $(document).ready(function () {
                 $('#cmd-input').val("");
                 $("#cmd-help").css("visibility","hidden");
                 //event.preventDefault();
+                // ESC always comes back to the command line, out of a Shop Tool too. From inside a
+                // field it only cancels that entry (the field's own handler); a second ESC comes here.
+                if (!sb4IsTypingTarget(e.target)) {
+                    sb4ShopToolEngaged = false;
+                    setTimeout(function () { setSafeCmdFocus(11); }, 0);
+                }
                 break;
             default:
                 break;

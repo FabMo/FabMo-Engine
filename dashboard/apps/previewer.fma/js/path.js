@@ -367,8 +367,15 @@ module.exports = function(scene, callbacks) {
     var rerouted = rapid && self.inReroute;
     var color = rapid ? (rerouted ? amber : red) : green;
 
-    self.addPoint(start);
-    self.addPoint(end);
+    // Lead-in moves hang off wherever the tool happens to be (see "Where
+    // the path starts"). That spot is not part of the job, so it is kept out
+    // of the job's extents - the stock, the dimensions and the camera
+    // framing go by those. jobPoint() gives the extents what they always
+    // had: the point as it would be had the tool started at work zero.
+    var f = self.segFree;
+    var lead = !!f && (f[0][0] || f[0][1] || f[0][2]);
+    self.addPoint(lead ? jobPoint(start, f[0]) : start);
+    self.addPoint(lead ? jobPoint(end, f[1]) : end);
 
     for (var i = 0; i < 3; i++) {
       self.positions[self.fill * 6 + 0 + i] = start[i];
@@ -387,6 +394,14 @@ module.exports = function(scene, callbacks) {
     move.type = 'line';
     move.rerouted = rerouted;
     move.startTime = self.duration;
+    if (lead) {
+      move.free0 = f[0].slice();
+      move.free1 = f[1].slice();
+      // A cut made on the way in is part of the material preview. A plunge
+      // from whatever height the tool is at (only Z open) cuts the same
+      // whatever that height; anything else pins the lead-in.
+      if (!rapid && (f[0][0] || f[0][1])) self.reaimable = false;
+    }
 
     // Store source line (SBP line from N-word, or GCode line as fallback)
     move.sourceLine = self.hasSourceLines ? self.currentSourceLine : (self.lines + 1);
@@ -654,6 +669,14 @@ module.exports = function(scene, callbacks) {
     if (unitSetInFile) self.feed = line.words.f / (self.metric ? 25.4 : .03937);
 
     var next = self.nextPosition(line.words);
+    // An axis stops depending on where the tool started once the file gives
+    // it an absolute value.
+    var nextFree = self.free;
+    if (!self.relative && (self.free[0] || self.free[1] || self.free[2])) {
+      nextFree = [self.free[0] && !isFinite(line.words.x),
+                  self.free[1] && !isFinite(line.words.y),
+                  self.free[2] && !isFinite(line.words.z)];
+    }
     var nextRot = [self.rot[0], self.rot[1]];      // [A, B] angles
     if (isFinite(line.words.a)) nextRot[0] = line.words.a + (self.relative ? self.rot[0] : 0);
     if (isFinite(line.words.b)) nextRot[1] = line.words.b + (self.relative ? self.rot[1] : 0);
@@ -676,10 +699,15 @@ module.exports = function(scene, callbacks) {
 
       switch (cmd) {
       case 'G0': case 'G1':
+        self.segFree = [self.free, nextFree];
         self.addLine(self.position, next, cmd == 'G0', self.rot, nextRot);
+        self.segFree = null;
         break;
 
       case 'G2': case 'G3':
+        // An arc struck from a spot that depends on the start: drawn as it
+        // comes, and the lead-in is then left alone (see applyStartPosition)
+        if (self.free[0] || self.free[1] || self.free[2]) self.reaimable = false;
         checkArc(line.words, self.plane);
         var offset = self.arcOffset(line.words);
         self.addArc(self.position, next, offset, line.words.r, line.words.p,
@@ -699,6 +727,7 @@ module.exports = function(scene, callbacks) {
       }
 
       self.position = next;
+      self.free = nextFree;
     }
     self.rot = nextRot;
   }
@@ -781,8 +810,23 @@ module.exports = function(scene, callbacks) {
     var kind = detectRotary(self.gcode);
     self.fiveAxis = kind && kind.fiveAxis ? (self.fiveAxisSettings || FiveAxis.settings()) : null;
     self.rotary = kind && !kind.fiveAxis ? kind : null;
-    self.process(done);
-    self.reset();                            // put cone at starting location
+    if (self.rotary || self.fiveAxis) {
+      // These are drawn on the work / by the tool tip, and the blank is
+      // sized from where the axes go: they start from work zero as before.
+      self.position = [0, 0, 0];
+      self.free = [false, false, false];
+      self.reaimable = false;
+    }
+    self.aimedStart = self.position.slice();
+    // Order: the viewer's done() first (it builds the cone, among other
+    // things), then reset() to put the cone at the starting location. The
+    // reset has to wait for the end of processing: a file that takes more
+    // than one slice is not loaded yet when process() returns, and a reset
+    // then does nothing - the cone was left at the END of the file.
+    self.process(function () {
+      done();
+      self.reset();
+    });
   }
 
 
@@ -1120,6 +1164,85 @@ module.exports = function(scene, callbacks) {
   }
 
 
+  // ---- Where the path starts ------------------------------------------
+  // A run of the file starts with the tool wherever it is, so the path
+  // starts at the tool's current work location (the viewer hands it in from
+  // the machine status), not at 0,0,0. clearPath() starts each load there.
+  //
+  // Until the file has given an axis an absolute value, that axis of every
+  // point depends on the start: a file that opens with a Z-only move makes
+  // it at the tool's X/Y. Those are the "lead-in" moves. self.free says
+  // which axes are still in that state while the file is processed, and a
+  // lead-in move keeps it for each of its ends (free0 / free1).
+  //
+  // If the tool is moved after the load (Keypad, another job), the lead-in
+  // moves are slid over to the new start. That is done only while the path
+  // stands at its beginning - otherwise it waits for the next reset() -
+  // because every later move's time shifts with the lead-in's length.
+  self.setStartPosition = function (p) {
+    self.startPosition = [p[0], p[1], p[2]];
+    if (!self.loaded) {
+      // Nothing processed yet: the coming load starts from here. In the
+      // middle of a load it is picked up by the reset() that ends the load.
+      if (!self.lines && !self.moves.length) self.position = self.startPosition.slice();
+      return;
+    }
+    if (self.moveTime === 0 && !isRunning() && applyStartPosition())
+      self.setMoveTime(0);                   // cone and current line to the new start
+  }
+
+  // A lead-in point as it would be had the tool started at work zero.
+  function jobPoint(p, free) {
+    var q = [];
+    for (var i = 0; i < 3; i++) q.push(p[i] - (free[i] ? self.aimedStart[i] : 0));
+    return q;
+  }
+
+  // Slide the lead-in moves over to startPosition. Not done (the path keeps
+  // the start it was loaded with) when the lead-in cuts sideways or holds an arc, or
+  // for rotary / 5-axis files - see self.reaimable. The job's extents do
+  // not change: they never included the start. Returns true if moves changed.
+  function applyStartPosition() {
+    if (!self.loaded || !self.moves.length || !self.reaimable) return false;
+    var delta = [], moved = false;
+    for (var k = 0; k < 3; k++) {
+      delta.push(self.startPosition[k] - self.aimedStart[k]);
+      if (Math.abs(delta[k]) > 1e-6) moved = true;
+    }
+    if (!moved || !self.moves[0].free0) return false;
+
+    var dt = 0;                               // how much later moves now start
+    var i;
+    for (i = 0; i < self.moves.length && self.moves[i].free0; i++) {
+      var move = self.moves[i];
+      var wasLength = move.getLength();
+      var wasDuration = move.getDuration();
+      var start = move.start.slice(), end = move.end.slice();
+      for (k = 0; k < 3; k++) {
+        if (move.free0[k]) start[k] += delta[k];
+        if (move.free1[k]) end[k] += delta[k];
+      }
+      move.start = start;
+      move.end = end;
+      move.setVector(0, 0, start);
+      move.setVector(0, 3, end);
+      move.length = util.distance(start, end);
+      move.startTime += dt;
+      dt += move.getDuration() - wasDuration;
+      move.endTime = move.startTime + move.getDuration();
+      self.distance += move.getLength() - wasLength;
+    }
+    for (; i < self.moves.length; i++) {
+      self.moves[i].startTime += dt;
+      self.moves[i].endTime += dt;
+    }
+    self.duration += dt;
+    self.aimedStart = self.startPosition.slice();
+    if (callbacks.duration) callbacks.duration(self.duration);
+    return true;
+  }
+
+
   self.reset = function () {
     self.pause();
 
@@ -1128,6 +1251,7 @@ module.exports = function(scene, callbacks) {
     for (var i = 0; i <= self.lastMove && i < self.moves.length; i++)
       self.moves[i].setDone(false);
 
+    applyStartPosition();                    // the tool may have been moved since
     self.setMoveTime(0);
 //    self.currentLine.visible = false;    //  don't hide notes on file unit
 //    self.codeLine.text('');
@@ -1156,6 +1280,11 @@ module.exports = function(scene, callbacks) {
   self.duration    = 0;
   self.bounds      = {min: {}, max: {}};
   self.position    = [0, 0, 0];
+  self.startPosition = [0, 0, 0];             // see "Where the path starts"
+  self.aimedStart  = [0, 0, 0];               // the start the moves are built from
+  self.free        = [true, true, true];      // axes the file has not yet fixed
+  self.segFree     = null;
+  self.reaimable   = true;
   self.plane       = 'xy';
   self.done        = false;
   self.relative    = false;
@@ -1228,7 +1357,11 @@ module.exports = function(scene, callbacks) {
     self.distance    = 0;
     self.duration    = 0;
     self.bounds      = {min: {}, max: {}};
-    self.position    = [0, 0, 0];
+    self.position    = self.startPosition.slice();   // where the tool is, not 0,0,0
+    self.aimedStart  = self.position.slice();
+    self.free        = [true, true, true];
+    self.segFree     = null;
+    self.reaimable   = true;
     self.plane       = 'xy';
     self.done        = false;
     self.relative    = false;

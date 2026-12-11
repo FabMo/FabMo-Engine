@@ -236,7 +236,9 @@ define(function(require) {
 
 //----------------------------------- These two routines are enough to communicate events from dash during running
 // Function to handle key events
-function handleKeyEvent(key) {
+// evt (optional) is the keyboard event itself, when there is one; keys relayed
+// from an app by postMessage come without it.
+function handleKeyEvent(key, evt) {
     // Letter hotkeys are case-insensitive (Caps Lock / Shift report "K", not
     // "k"). Only single characters are folded; symbols and "Escape" pass
     // through unchanged.
@@ -294,6 +296,31 @@ function handleKeyEvent(key) {
                 setTimeout(function () { $("#keypad-modal").focus(); }, 300);
             }
             break;
+        case "u":
+            // Calculator (Sb3's single-key "U"). Opens only; Escape closes.
+            // Not with Ctrl/Alt/Cmd held (Ctrl-U is the browser's), not while
+            // the keypad is up or something is being typed in the dashboard
+            // itself (the calculator's own entry included), and not for an
+            // operator, whose menu does not offer the calculator either.
+            if (evt && (evt.ctrlKey || evt.altKey || evt.metaKey)) {
+                break;
+            }
+            if ($(".manual-drive-modal").is(":visible") || $(".calc-modal").is(":visible")) {
+                break;
+            }
+            if (window.fabmoUserRole === "operator") {
+                break;
+            }
+            var active = document.activeElement;
+            var activeTag = active && active.tagName ? active.tagName.toLowerCase() : "";
+            if (activeTag === "input" || activeTag === "textarea" || activeTag === "select" ||
+                (active && active.isContentEditable)) {
+                break;
+            }
+            // Pull focus out of the app iframe so the calculator can take it
+            window.focus();
+            $("#icon_calculator").trigger("click");
+            break;
     }
 }
 
@@ -301,7 +328,7 @@ function handleKeyEvent(key) {
 window.addEventListener('keyup', function (event) {
     // Handle the keystroke
     //console.log('First Received key: ' + event.key);
-    handleKeyEvent(event.key);
+    handleKeyEvent(event.key, event);
 });
 //---------------------------------------------------------------
 
@@ -326,7 +353,7 @@ function attachIframeKeyListener(iframe) {
             if (tag === 'input' || tag === 'textarea' || e.target.isContentEditable) {
                 return;
             }
-            handleKeyEvent(e.key);
+            handleKeyEvent(e.key, e);
         });
     } catch (err) {
         // cross-origin or not yet loaded
