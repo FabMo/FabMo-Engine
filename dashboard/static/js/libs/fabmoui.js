@@ -254,6 +254,8 @@ const { last } = require("underscore");
     };
 
     FabMoUI.prototype.updateStatusContent = function (status) {
+        // Kept so a spinner clear that came too soon can redraw from the latest status (clearSpinners)
+        this._lastStatusDrawn = status;
         var that = this;
         var prev_state = that.tool.state;
         that.tool.state = status.state;
@@ -795,6 +797,18 @@ const { last } = require("underscore");
                     $(that.pause_button_selector).show().addClass("active").removeClass("inactive");
                     $(that.resume_button_selector).show().addClass("inactive").removeClass("active");
                 }
+                else {
+                    // Paused with no controller hold: the pause landed while the controller was
+                    // stopped between two lines of the program (nothing was moving, so there was
+                    // nothing to hold), or the program is at its own PAUSE. The machine is fully
+                    // stopped, so this is the same picture as "fully stopped" above.
+                    // Without this case the buttons were left as they were: the Pause spinner
+                    // kept turning, and after a page reload Resume and Quit showed with no colour.
+                    $(that.stop_button_selector).show().addClass("active").removeClass("inactive");
+                    $(that.pause_button_selector).show().addClass("inactive").removeClass("active");
+                    $(that.resume_button_selector).show().addClass("active").removeClass("inactive");
+                    that.clearSpinners();
+                }
             }
 
         } else if (status.state === "passthrough") {
@@ -901,22 +915,60 @@ const { last } = require("underscore");
         });
     };
 
-    FabMoUI.prototype.pause = function () {
+    // Ask the machine to pause, and ask again if it is still running.
+    //
+    // A pause can be missed (it lands in the gap between two moves), so one retry is useful. But this
+    // used to retry at once and without limit: when a pause did not take at all, one click sent about
+    // 150 requests a second for as long as the page stayed open. On a tool (Dec 2026) that ran for
+    // minutes, loaded the engine, and pushed everything else out of its log in under 20 seconds.
+    //
+    // Now: retry quickly at first, so a pause that was missed is repeated within PAUSE_RETRY_FAST_MS
+    // (the first PAUSE_RETRY_FAST_COUNT tries, about half a second in all), then every
+    // PAUSE_RETRY_SLOW_MS, and give up after PAUSE_RETRY_MAX tries (about 5.5 seconds). Giving up
+    // puts the button back so it can be pressed again; Quit and the stop input are unaffected.
+    var PAUSE_RETRY_FAST_MS = 50;
+    var PAUSE_RETRY_FAST_COUNT = 10;
+    var PAUSE_RETRY_SLOW_MS = 500;
+    var PAUSE_RETRY_MAX = 20;
+    FabMoUI.prototype.pause = function (attempt) {
         var that = this;
+        attempt = attempt || 1;
+        if (attempt === 1) {
+            if (that._pauseRetrying) {
+                return; // A retry sequence is already under way for an earlier click
+            }
+            that._pauseRetrying = true;
+        }
+        var finish = function () {
+            that._pauseRetrying = false;
+        };
         that.tool.pause(function (err, data) {
             if (err) {
                 console.error(err);
-            } else {
-                that.tool.getStatus(function (err, data) {
-                    if (err) {
-                        console.log(err);
-                    } else {
-                        if (data.state === "running" || data.state === "probing") {
-                            that.pause();
-                        }
-                    }
-                });
+                finish();
+                return;
             }
+            that.tool.getStatus(function (err, data) {
+                if (err) {
+                    console.log(err);
+                    finish();
+                    return;
+                }
+                if (data.state !== "running" && data.state !== "probing") {
+                    finish();
+                    return;
+                }
+                if (attempt >= PAUSE_RETRY_MAX) {
+                    console.warn("Pause did not take effect after " + attempt + " requests; giving up.");
+                    finish();
+                    that._spinnerAddedTime = 0;
+                    that.clearSpinners();
+                    return;
+                }
+                setTimeout(function () {
+                    that.pause(attempt + 1);
+                }, attempt < PAUSE_RETRY_FAST_COUNT ? PAUSE_RETRY_FAST_MS : PAUSE_RETRY_SLOW_MS);
+            });
         });
     };
 
@@ -972,8 +1024,23 @@ const { last } = require("underscore");
     // Add centralized spinner clear method
     FabMoUI.prototype.clearSpinners = function () {
         // Debounce - don't clear within 500ms of adding
-        if (this._spinnerAddedTime && (Date.now() - this._spinnerAddedTime < 500)) {
-            //console.log("Debounced clearSpinners at", Date.now());
+        // The Pause spinner stays up for at least 500 ms so it does not just flicker. A clear that
+        // arrives sooner used to be dropped, and nothing asked again: a machine with the spindle
+        // off is fully stopped about 60 ms after the click, no further status follows, and the
+        // spinner and "...pausing" stayed up until some unrelated status update came along.
+        // Now the clear is put off, not dropped: redraw from the latest status once the 500 ms is
+        // up, so whatever state the machine is in by then is what gets shown.
+        var sinceAdded = Date.now() - this._spinnerAddedTime;
+        if (this._spinnerAddedTime && sinceAdded < 500) {
+            if (!this._spinnerClearTimer) {
+                var that = this;
+                this._spinnerClearTimer = setTimeout(function () {
+                    that._spinnerClearTimer = null;
+                    if (that._lastStatusDrawn) {
+                        that.updateStatusContent(that._lastStatusDrawn);
+                    }
+                }, 500 - sinceAdded + 10);
+            }
             return;
         }
         

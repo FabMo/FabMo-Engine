@@ -9,8 +9,10 @@ Sb4 (`dashboard/apps/sb4.fma`, app id `fabmo-sb4`, version 4.1.0, Oct 2026)
 was rebuilt on the card layout of Brian's tool_status app ("FabMo
 Dashboard", `dashboard/apps/tool_status.fma`). Every tool_status card is now
 an optional, draggable card in Sb4; the Sb4 command panel is itself a card.
-The intent is that Sb4 supersedes tool_status once it has proven itself on
-real tools, and that Shop Tools / card work continues in Sb4.
+Sb4 has since superseded tool_status: that app was removed from the engine
+in Dec 2026 (and from the profiles that bundled it), and Shop Tools / card
+work continues in Sb4. Where this document says a file is a copy of a
+tool_status file, the Sb4 file is now the only copy.
 
 ## What changed for the user
 
@@ -42,6 +44,24 @@ real tools, and that Shop Tools / card work continues in Sb4.
 - The tool_status "Console" card and its fill-in sheet are not in Sb4; the
   Sb4 command line is the console.
 
+## Shop Tools full screen
+
+Each Shop Tool panel (drill press, table saw, planer, chop saw) has an
+expand button beside its title. It pins the Shop Tools card over the whole
+app frame and scales the open panel up as one piece, so the map, fields and
+buttons keep their card proportions at a size that is easier to hit. The
+same button, Escape, or the back arrow leaves it; it is not remembered.
+
+How it works (`stFull*` in `js/cards.js`, rules at the end of
+`css/style.css`): the card gets `ts-st-full` (`position: fixed; inset: 0`),
+`stFullFit()` lays the panel out at its natural width (at most 640 px) and
+applies a CSS `transform: scale()` of up to 3x to fit the frame. Below 1x it
+does not shrink; the card scrolls instead. Because of the transform, screen
+px and panel px differ: anything that converts a pointer position or a
+`getBoundingClientRect()` delta into panel or SVG px must divide by
+`stScale()` (map drags, the in-place edit fields, `stPlaceBtns`). The camera
+(AR) view and full screen are mutually exclusive.
+
 ## Focus rule
 
 Sb4 used to pull focus back to the command line on every click and mouse
@@ -61,8 +81,8 @@ move. With a page full of card inputs the rule is now (`sb_app.js`
 | Piece | Source | Notes |
 |---|---|---|
 | `index.html` | new | Sb4 nav + card markup. Card markup other than the command and speeds cards is tool_status's verbatim. |
-| `js/cards.js` | copy of `tool_status.fma/js/app.js` | Minimal edits, listed in its header: no own `FabMoDashboard`, `sb4-*` storage keys, Console code replaced by a `consoleLog` shim into the file window, `CARDS`/`DEFAULT_LAYOUT`, menu-bar toggle, default theme. Keep it diffable against tool_status while both apps exist. |
-| `css/cards.css`, `css/themes.css`, `css/theme-bridge.css` | verbatim copies of tool_status's `style.css`, `themes.css`, `theme-bridge.css` | Resync by copying. |
+| `js/cards.js` | copy of `tool_status.fma/js/app.js` | Minimal edits, listed in its header: no own `FabMoDashboard`, `sb4-*` storage keys, Console code replaced by a `consoleLog` shim into the file window, `CARDS`/`DEFAULT_LAYOUT`, menu-bar toggle, default theme. tool_status is retired; this is now the only copy. |
+| `css/cards.css`, `css/themes.css`, `css/theme-bridge.css` | verbatim copies of tool_status's `style.css`, `themes.css`, `theme-bridge.css` | Now the only copies. |
 | `css/foundation-scoped.css` | **generated** | `node scripts/scope-foundation-css.js dashboard/apps/sb4.fma/css/foundation.css dashboard/apps/sb4.fma/css/foundation-scoped.css`. Every Foundation 5 selector is prefixed with `.sb4-scope`, so Foundation cannot restyle the cards. Re-run only if `foundation.css` changes. |
 | `css/style.css` | rewritten | Sb4-only styling plus the theme exemptions for the `.sb4-scope` areas. |
 | `js/sb_app.js`, `js/init_setActions.js`, `js/tool_config.js` | Sb4 code | Edits: focus rule, universal K/U, homed indicators moved to the Machine card, resize guard when the command card is hidden, old left-panel handlers removed. |

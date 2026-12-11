@@ -16,7 +16,7 @@
                                     ' Change value here to permanently change for all macros that read these variables. 
                                     
 $sb_standard_variables_PRESENT = 0  '- flags that this variables table has been read when it is set to 1 at end
-$sb_dtType               := 3        '- 2=DTmax; 3=DT3; THIS needs to be modified to default to something other than DT type
+$sb_dtType               := 0        '- 0=not a Desktop (default); 2=DTmax; 3=DT3 (Desktop profiles set this)
 &CURRENT_TOOL            := 0
 
 
@@ -43,7 +43,7 @@ $ATC.type               := 0        '- REQUIRED: Set to 0 for standard MTC tools
 $ATC.Manual             := 0        '- 1 = change tools by hand on an ATC machine (Macro 9); leave $ATC.type as the hardware type
 '$ToolIn                 := 0    'Don't think this var exists; REMOVE
 $sb_TOOLcurrent         := 0
-'$sb_MTCmode             := "QUIT"   '- IGNORE; QUIT; MTC ... defaulting to IGNORE for moment
+'$sb_MTCmode             := "QUIT"   '- NO LONGER USED: Macro 9 always does the change mid-file
 '$sb_MTC_XY_mode         := "FIXED"  '- FIXED; STAY where to do tool change
 '$sb_MTC_Z_mode          := "FIXED"  '- MAX; FIXED method pull-up
 '$sb_MTC_Zero_mode       := "MACRO"  '- MACRO; or, DRO keypad manual method to zero Z

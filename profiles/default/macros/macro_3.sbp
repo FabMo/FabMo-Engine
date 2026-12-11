@@ -4,6 +4,7 @@
 ' Name: HOME TOOL
 ' Description: Automatically Set Axis Zero for XYZ and position tool
 ' 2026/7/15 - Refactored (th)
+' 2026/12/4 - Homing order/centering read from machine.homing config instead of $sb_dtType
 
 ' === Initialize ===
 ' make sure Standard Macro Variables have been read from Macro 201 
@@ -29,13 +30,12 @@ OK:
     Z3    ' Zeoring all axes at their current location (sets worst case homing distances)
     GOSUB backOffProx_if_needed
     IF $sb_hasZProx = 1 THEN GOSUB home_z
-	IF $ATC.Type > 0 THEN GOTO NOT_DT
-    IF $sb_dtType == 3 THEN GOTO X_first                              ' Standard Desktop (type 3) has X on Gantry so different layout
-                                                                      ' Probe the gantry axis first, then center it, then probe the dual motor axis
-    NOT_DT:
+    &firstAxis = %machine.homing.first_axis                           ' "x" or "y": axis to home first (machine config, set by profile)
+    &centerFirst = %machine.homing.center_first_axis                  ' 1 = center the first axis before homing the other (Desktops)
+    IF &firstAxis == "x" THEN GOTO X_first                            ' e.g. Standard Desktop has X on the gantry, so X goes first
+
     GOSUB home_y
-    IF $ATC.Type == 6 THEN GOTO SKIP_CENTER_Y
-    IF $ATC.Type == 8 THEN GOTO SKIP_CENTER_Y
+    IF &centerFirst == 0 THEN GOTO SKIP_CENTER_Y
         'Center Y
         &ymax = %machine.envelope.ymax
         MY, (&ymax / 2) - $sb_homeOffUU[&u].y
@@ -45,9 +45,11 @@ OK:
 
 X_first:
     GOSUB home_x
+    IF &centerFirst == 0 THEN GOTO SKIP_CENTER_X
         'Center X
         &xmax = %machine.envelope.xmax
         MX, (&xmax / 2) - $sb_homeOffUU[&u].x
+    SKIP_CENTER_X:
     GOSUB home_y
 
 finish:
@@ -72,6 +74,7 @@ home_z:
         'DIALOG "Last variance for Z home =  " + $sb_lastVarianceHomeUU[&u].z
     JZ, (-1 * $sb_homeOffUU[&u].z)
 
+    &zTableBaseSet = true                                            ' Table Base Z set from the switch (both cases below): engine enforces the Z ceiling
     IF $ATC.Type = 0 THEN GOTO SET_TABLE_BASE                        ' If not an ATC then also Set Table Base Zero
       GOTO SET_TABLE_BASE_FOR_ATC
 
@@ -114,9 +117,11 @@ END
 
 ' --- Checks and Failures ---
   backOffProx_if_needed:                                             ' Managing prox switches is complicated by multiple arrangements
-      &proxTriggered = 0
-      GOSUB checkProxs
-      IF &proxTriggered == 1 THEN GOSUB handleBackOff
+      IF %($sb_proxCk.z)== 1 THEN MZ, -1 * &backOff_Dist             ' Z: the switch is at the top, so down is always away from it
+      &proxTriggered = 0                                             ' X and Y have switches at BOTH ends of travel: which way is "off" is not known here,
+      IF %($sb_proxCk.x)== 1 THEN GOSUB onProx                       ' so the tool is never moved automatically -- the operator moves it off with the Keypad
+      IF %($sb_proxCk.y)== 1 THEN GOSUB onProx
+      IF &proxTriggered == 1 THEN GOSUB move_off_xy_prox
       &proxTriggered = 0
       GOSUB checkProxs
       IF &proxTriggered == 1 THEN GOSUB fail_no_clear
@@ -131,9 +136,10 @@ END
       &proxTriggered = 1
       RETURN
 
-  handleBackOff:
-      M3, &backOff_Dist, &backOff_Dist, -1 * &backOff_Dist
-      RETURN    
+  move_off_xy_prox:
+      SK, "The tool is on an X or Y limit switch. Move it off the switch, then Close to continue Homing."
+      Z3                                                             ' Zero again where the operator left the tool (worst case homing distances)
+      RETURN
 
   fail_no_clear:
       PAUSE "Proximity Switch Not Clear! (A switch is stuck on.)" ' Could not clear.

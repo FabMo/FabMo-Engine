@@ -687,3 +687,33 @@ details.cfg-advanced[open] > summary::after {
     padding: 0.4rem 0.6rem;
     vertical-align: middle;
 }
+
+/* Machine tab > Accessories: one card per accessory (js/accessories.js). */
+.acc-lead { color: #4b5563; margin: 0 0 0.75rem; font-size: 0.9rem; }
+.acc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.acc-card { background: #fff; border: 1px solid #d1d5db; border-radius: 8px; padding: 12px 14px; position: relative; }
+.acc-card.acc-on { border-color: #1d6fb8; box-shadow: 0 0 0 2px rgba(29, 111, 184, 0.15); }
+.acc-card.acc-ready { border-color: #2a8a4a; box-shadow: 0 0 0 2px rgba(42, 138, 74, 0.15); }
+.acc-top { display: flex; gap: 10px; align-items: flex-start; }
+.acc-name { font-weight: 600; font-size: 1rem; color: #1f2937; }
+.acc-what { color: #6b7280; font-size: 0.85rem; }
+.acc-badge { position: absolute; top: 10px; right: 12px; font-size: 0.68rem; font-weight: 600; letter-spacing: 0.04em; padding: 1px 8px; border-radius: 10px; }
+.acc-badge:empty { display: none; }
+.acc-on .acc-badge { background: #fef3c7; color: #92400e; }
+.acc-ready .acc-badge { background: #dcf3e3; color: #1c6b37; }
+.acc-fit { font-size: 0.875rem; line-height: 1.5; display: flex; align-items: center; gap: 8px; margin: 10px 0 0; font-weight: 600; color: #1f2937; cursor: pointer; }
+.acc-off .acc-fit { font-weight: normal; color: #4b5563; }
+div.acc-fit { cursor: default; }
+.acc-fit input.acc-switch { margin: 0; width: 18px; height: 18px; }
+.acc-body { margin-top: 10px; border-top: 1px solid #e5e7eb; padding-top: 8px; }
+.acc-row { display: flex; justify-content: space-between; align-items: center; margin: 4px 0; font-size: 0.9rem; }
+.acc-row select.acc-axis { width: auto; height: auto; margin: 0; padding: 0.15rem 1.6rem 0.15rem 0.4rem; }
+.acc-checks { list-style: none; margin: 6px 0 0; padding: 0; font-size: 0.85rem; }
+.acc-checks li { padding: 2px 0 2px 20px; position: relative; }
+.acc-checks li::before { position: absolute; left: 0; font-weight: 700; }
+.acc-checks li.acc-yes::before { content: "\2713"; color: #2a8a4a; }
+.acc-checks li.acc-no::before { content: "\25CB"; color: #b45309; }
+.acc-checks li.acc-no { color: #92400e; }
+.acc-gain { font-size: 0.8rem; color: #374151; background: #f3f4f6; border-radius: 6px; padding: 6px 8px; margin-top: 8px; }
+.acc-shared { font-size: 0.8rem; color: #92400e; background: #fef3c7; border-radius: 6px; padding: 5px 8px; margin-top: 6px; }
+.acc-note { font-size: 0.8rem; color: #6b7280; margin-top: 8px; }

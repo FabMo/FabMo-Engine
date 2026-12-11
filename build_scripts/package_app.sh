@@ -6,7 +6,7 @@
 # user drops the file onto the dashboard's app installer.
 #
 # Usage: build_scripts/package_app.sh <app-dir> [output-dir]
-#   e.g. build_scripts/package_app.sh dashboard/apps/tool_status.fma dist/
+#   e.g. build_scripts/package_app.sh dashboard/apps/probe_logger.fma dist/
 
 set -e
 

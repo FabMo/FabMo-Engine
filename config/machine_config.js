@@ -241,6 +241,7 @@ MachineConfig.prototype.init = function (machine, callback) {
             this._normalizeOutputPosition();
             this._normalizeOutputInput();
             this._normalizeInputTypes();
+            this._normalizeAxisUses();
             if (typeof callback === "function") callback(err);
         }.bind(this)
     );
@@ -335,12 +336,31 @@ var INPUT_TYPES = {
     a_limit: true,
     b_limit: true,
     c_limit: true,
+    xy_limit: true, // one input shared by the X and Y switches
+    xyz_limit: true, // one input shared by the X, Y and Z switches (Desktops: input 3)
     zzero_plate: true,
     toolbar_present: true,
     toolbar_up: true,
     drawbar_open: true,
     tool_present: true,
 };
+// What a rotary axis is fitted with, machine.a_axis_use / b_axis_use. The B
+// axis alone can be an indexer, the tilt of a 5-axis head or the steering of
+// a tangential knife, and a machine with two of those puts one on A; apps
+// (the previewer first) must be told which rather than guess from the axis.
+// "auto" = not stated: the previewer guesses from each file as it used to.
+var AXIS_USES = { auto: true, indexer: true, knife: true, five_axis: true };
+
+// Seed/normalize them, for the same reasons as _normalizeInputTypes.
+MachineConfig.prototype._normalizeAxisUses = function () {
+    if (!this._cache) return;
+    ["a_axis_use", "b_axis_use"].forEach(
+        function (key) {
+            if (!AXIS_USES[this._cache[key]]) this._cache[key] = "auto";
+        }.bind(this)
+    );
+};
+
 var INPUT_TYPE_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15];
 
 // Seed/normalize machine.di<N>type. Seeding matters because util.extend's
@@ -387,6 +407,7 @@ MachineConfig.prototype.update = function (data, callback, force) {
         this._normalizeOutputPosition();
         this._normalizeOutputInput();
         this._normalizeInputTypes();
+        this._normalizeAxisUses();
         this._normalizeFeatures();
     } catch (e) {
         return callback(e);

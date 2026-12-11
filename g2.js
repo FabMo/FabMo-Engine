@@ -537,6 +537,9 @@ G2.prototype.connect = function (path, origCallback) {
                 function () {
                     this.requestStatusReport(
                         function () {
+                            // Heartbeat on (see startStatusPoll). It was switched off in May 2026
+                            // for log noise that the silent probe had already removed.
+                            this.startStatusPoll();
                             callback(null, this);
                         }.bind(this)
                     );
@@ -915,7 +918,7 @@ G2.prototype.reconnect = function (opts) {
                 that._write("\x04\n", function () {
                     that.requestStatusReport(function () {
                         log.info("G2 reconnection successful.");
-//                        that.startStatusPoll();
+                        that.startStatusPoll();
                         that.emit("reconnected");
                     });
                 });
@@ -1359,6 +1362,56 @@ G2.prototype.requestStatusReport = function (callback) {
     this.command({ sr: null });
 };
 
+// Ask G2 for a FULL status report and call back once it has been applied to this.status.
+//
+// WHY: G2's automatic status reports carry only the values that changed. Each change (an input going
+// off, say) is sent once. If that one report never reaches this.status, our copy stays wrong until
+// the value changes again. Anything that is about to act on an input -- start a probe, test an input
+// in an IF, decide a stop was a limit hit -- should ask here first.
+//
+// Unlike requestStatusReport(), whose callback fires on the NEXT report of any kind (usually a partial
+// one that was already on its way), this waits for the reply to a {sr:null} request, which lists
+// every field. The reply to another {sr:null} sent a moment earlier (heartbeat, pending-gcode nudge)
+// also satisfies it: that is a full report too.
+//
+// callback(err): err is set if no full report arrived within timeout_ms. The caller decides whether
+// to go on with what it has. Called exactly once.
+var STATUS_REFRESH_TIMEOUT_MS = 500;
+G2.prototype.refreshStatus = function (callback, timeout_ms) {
+    var self = this;
+    var done = false;
+    var timer = null;
+    this._statusRefreshWaiters = this._statusRefreshWaiters || [];
+    var waiter = function (err) {
+        if (done) {
+            return;
+        }
+        done = true;
+        clearTimeout(timer);
+        var i = self._statusRefreshWaiters.indexOf(waiter);
+        if (i !== -1) {
+            self._statusRefreshWaiters.splice(i, 1);
+        }
+        callback(err || null);
+    };
+    this._statusRefreshWaiters.push(waiter);
+    timer = setTimeout(function () {
+        waiter(new Error("No full status report from G2 within " + (timeout_ms || STATUS_REFRESH_TIMEOUT_MS) + "ms"));
+    }, timeout_ms || STATUS_REFRESH_TIMEOUT_MS);
+    this.command({ sr: null });
+};
+
+// A full status report (the reply to {sr:null}) has just been applied: release refreshStatus() callers.
+G2.prototype._releaseStatusRefreshWaiters = function () {
+    var waiters = this._statusRefreshWaiters;
+    if (!waiters || waiters.length === 0) {
+        return;
+    }
+    waiters.slice().forEach(function (waiter) {
+        waiter();
+    });
+};
+
 // Called for every chunk of data returned from G2
 G2.prototype.onData = function (data) {
     // Track data reception for status poll
@@ -1386,16 +1439,15 @@ G2.prototype.onData = function (data) {
                 var obj = JSON.parse(json_string);
                 // Suppress logging the SR response that came back from a silent
                 // heartbeat probe — keeps the g2 log free of idle noise.
-                var isSilentProbeResponse =
-                    this._silentProbePending &&
-                    obj &&
-                    ((obj.r && obj.r.sr) || obj.sr);
+                // Only a status report inside a response is a reply to {sr:null}. A report G2 sent by
+                // itself ({"sr":...} with no "r") is real news and is logged and handled as usual.
+                var isSilentProbeResponse = !!(this._silentProbePending && obj && obj.r && obj.r.sr);
                 if (isSilentProbeResponse) {
                     this._silentProbePending = false;
                 } else {
                     log.g2("S", "in", json_string);
                 }
-                this.onMessage(obj);
+                this.onMessage(obj, isSilentProbeResponse);
             } catch (e) {
                 // A single unparseable line must not take down the engine.
                 // This happens legitimately: a board reset (or Pi restart
@@ -1474,7 +1526,22 @@ G2.prototype.clearLastException = function () {
  * 8	machine is running (cycling)
  * 9	machine is homing
  */
-G2.prototype.handleStatusReport = function (response) {
+//
+// opts.solicited - this report is the reply to a {sr:null} request. It lists every field, so its
+//                  "stat" may be the stat we already had: a repeat, not news.
+// opts.heartbeat - the request was the driver's own heartbeat probe (startStatusPoll).
+//
+// A REPEATED stat is still acted on in general -- the OpenSBP runtime asks for a report precisely to
+// get a fresh stat:3 event when it suspects it missed one -- with two exceptions, both learned the
+// hard way (Dec 2026):
+//   1. The heartbeat. Nobody asked for its reply, so a repeated stat in it must change nothing:
+//      no kill command for a pending quit, no pause flag, no "stat" event re-running the
+//      runtimes' state machines every five seconds. Its job is to prove G2 is alive and to
+//      correct a status the engine got wrong. If its stat DIFFERS from ours, that is a missed
+//      report and it is handled in full.
+//   2. A repeated stat:4 (END) while a cycle is open and has not yet begun: see _createStatePromise.
+G2.prototype.handleStatusReport = function (response, opts) {
+    opts = opts || {};
     if (response.prb) {
         log.debug("GOT PROBE FINISH REPORT! Target at: " + response.prb.z);
         if (response.prb.e === 1) {
@@ -1490,6 +1557,12 @@ G2.prototype.handleStatusReport = function (response) {
         }
     }
     if (response.sr) {
+        var prevStat = this.status.stat;
+        var statRepeated = "stat" in response.sr && response.sr.stat === prevStat;
+        var quietStat = !!(opts.heartbeat && statRepeated);
+        // For listeners of the "stat" event that need to know what kind of report it came from
+        this._statFromSolicitedRepeat = !!(opts.solicited && statRepeated);
+
         // Update our copy of the system status
         for (var key in response.sr) {
             var value = response.sr[key];
@@ -1504,7 +1577,7 @@ G2.prototype.handleStatusReport = function (response) {
         }
 
         // "stat" is the system state (detailed in the list above)
-        if ("stat" in response.sr) {
+        if ("stat" in response.sr && !quietStat) {
             switch (response.sr.stat) {
                 // If we stopped and flushed, we might have provided a callback
                 // We call it once we get the confirmation that the tool has actually stopped and flushed.
@@ -1611,8 +1684,8 @@ G2.prototype.handleStatusReport = function (response) {
             this.context.emit("status", this.status);
         }
 
-        // Emit status no matter what
-        if ("stat" in response.sr) {
+        // Emit the stat (not for a heartbeat reply that only repeats it)
+        if ("stat" in response.sr && !quietStat) {
             this.emit("stat", response.sr.stat);
             if (this.context) {
                 this.context.emit("stat", response.sr.stat);
@@ -1635,7 +1708,8 @@ G2.prototype.handleStatusReport = function (response) {
 };
 
 // Called once a proper JSON response is decoded from the chunks of data that come back from G2
-G2.prototype.onMessage = function (response) {
+//   heartbeat - true when this message is the reply to the driver's own heartbeat probe
+G2.prototype.onMessage = function (response, heartbeat) {
     // TODO more elegant way of dealing with "response" data.
 
     if (response.r) {
@@ -1688,7 +1762,16 @@ G2.prototype.onMessage = function (response) {
     }
 
     // Deal with G2 status (top priority)
-    this.handleStatusReport(r);
+    this.handleStatusReport(r, {
+        solicited: !!(response.r && response.r.sr), // the reply to a {sr:null} request: lists every field
+        heartbeat: !!heartbeat,
+    });
+
+    // A status report inside a response is the reply to a {sr:null} request: every field, not only
+    // the changed ones. this.status is now complete, so anyone waiting in refreshStatus() can go on.
+    if (response.r && response.r.sr) {
+        this._releaseStatusRefreshWaiters();
+    }
 
     // Deal with exceptions
     this.handleExceptionReport(r);
@@ -2091,6 +2174,22 @@ G2.prototype._createStatePromise = function (states) {
     var that = this;
     return new Promise(function(resolve, reject) {
         var onStat = function (stat) {
+            // A stat:4 that is not news, while this cycle is still open, is not the end of it.
+            // At the start of a cycle G2 is still at stat:4 (END) from the cycle before, until the
+            // first g-codes take it to stat:3. A full status report requested in that gap says
+            // stat:4, and resolving on it ended a run that had just begun while its g-code was
+            // still sent to G2 and ran unwatched. Once the stream has ended (the M30 is on its
+            // way) or a quit is pending, any stat:4 counts again -- so an empty cycle still ends.
+            if (
+                stat === STAT_END &&
+                that._statFromSolicitedRepeat &&
+                that.context &&
+                !that._streamDone &&
+                !that.quit_pending
+            ) {
+                log.warn("Ignoring a repeated stat:4 in a requested status report - this cycle has not begun");
+                return;
+            }
             for (var i = 0; i < states.length; i++) {
                 if (stat === states[i] && !this.manual_hold && !this.pause_hold) {
                     that.removeListener("stat", onStat);

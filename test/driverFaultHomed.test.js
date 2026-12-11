@@ -36,9 +36,9 @@ describe("driver fault clears homed state", () => {
         const { m, sets, edge } = setup({});
         m.driver.status.in15 = 1;
         edge();
-        expect(sets).toEqual(["XYHOMED=false", "ZHOMED=false"]);
+        expect(sets).toEqual(["XYHOMED=false", "ZHOMED=false", "ZTABLEBASESET=false"]);
         edge(); // still active: no repeat
-        expect(sets.length).toBe(2);
+        expect(sets.length).toBe(3);
     });
 
     test("a second fault after the input clears marks it again", () => {
@@ -49,7 +49,7 @@ describe("driver fault clears homed state", () => {
         edge();
         m.driver.status.in15 = 1;
         edge();
-        expect(sets.length).toBe(4);
+        expect(sets.length).toBe(6);
     });
 
     test("an input assigned driverFault counts; other assignments do not", () => {
@@ -59,7 +59,7 @@ describe("driver fault clears homed state", () => {
         expect(sets).toEqual([]);
         m.driver.status.in3 = 1;
         edge();
-        expect(sets).toEqual(["XYHOMED=false", "ZHOMED=false"]);
+        expect(sets).toEqual(["XYHOMED=false", "ZHOMED=false", "ZTABLEBASESET=false"]);
     });
 
     test("input 15 assigned to something else is not a drive fault", () => {

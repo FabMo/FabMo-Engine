@@ -98,8 +98,10 @@ module.exports = function(container) {
   // Used to flag files whose cutting extents would exceed the machine envelope.
   var softLimits = null;
 
-  self.setSoftLimits = function (envelope, g55x, g55y, g55z, units) {
+  // zCeiling: true when the Z ceiling is in force (see runtime/bounds.js zCeilingActive)
+  self.setSoftLimits = function (envelope, g55x, g55y, g55z, units, zCeiling) {
       softLimits = {
+          zCeiling: !!zCeiling,
           envelope: envelope,
           g55: { x: g55x || 0, y: g55y || 0, z: g55z || 0 },
           units: units || ''
@@ -199,7 +201,12 @@ module.exports = function(container) {
           }
       });
 
-      // Z is deliberately not checked — see runtime/bounds.js checkAgainstEnvelope.
+      // Z only has a ceiling (table-base Z 0), in force when a Z limit input
+      // is defined and table-base Z was set from it. No Z min check.
+      var bMaxZ = bounds.max.z;
+      if (softLimits.zCeiling && typeof bMaxZ === 'number' && bMaxZ + g55.z > 0.0005) {
+          violations.push({ axis: 'z', direction: 'max', overage: bMaxZ + g55.z });
+      }
       if (violations.length) {
           self.gui.showSoftLimitWarning(violations, softLimits.units);
       } else {
@@ -597,6 +604,13 @@ module.exports = function(container) {
   var fiveModel = null;
   var pivotTrail = null;
   var fiveSettings = null;
+
+  // What the A and B axes are fitted with (machine.a_axis_use / b_axis_use):
+  // decides whether a file that turns them is drawn as indexer work, as
+  // 5-axis work, or flat (a tangential knife). See path.js rotaryKind.
+  self.setAxisUse = function (a, b) {
+    self.path.setAxisUse(a, b);
+  }
 
   self.setFiveAxis = function (config, units) {
     var k = FiveAxis.settings(config, units === 'mm' ? 25.4 : 1);
@@ -1498,8 +1512,10 @@ module.exports = function(container) {
     // Rotary files: the path is drawn on the workpiece, so the reported
     // machine position is carried there by the reported indexer (B) angle.
     var machinePosition = position;
-    if (self.path.rotary && position && typeof position[4] === 'number')
-      position = self.path.wrapPoint(position, position[4]);
+    // (position is [x, y, z, a, b]; the indexer is A or B, path.rotary.ri)
+    var ri = self.path.rotary ? 3 + self.path.rotary.ri : 4;
+    if (self.path.rotary && position && typeof position[ri] === 'number')
+      position = self.path.wrapPoint(position, position[ri]);
     // 5-axis files are drawn by the tool tip, so match on that.
     if (self.path.fiveAxis && position && typeof position[4] === 'number')
       position = FiveAxis.tipOf([position[0], position[1], position[2],

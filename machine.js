@@ -317,19 +317,10 @@ function Machine(control_path, callback) {
                 canResume = false;
             }
 
-            // Handle okay and cancel buttons.
-            // Auth = OK
-            // Quit = Cancel
-            // If okay/cancel
-            if (auth_input === quit_input) {
-                this.handleOkayCancelDual(stat, auth_input);
-            } else {
-                this.handleOkayButton(stat, auth_input);
-                this.handleCancelButton(stat, quit_input);
-            }
+            // Handle okay, cancel and fire buttons.
+            this._handleButtonInputs(stat, auth_input, quit_input);
 
             // Other functions
-            this.handleFireButton(stat, auth_input);
             this.handleAPCollapseButton(stat, ap_input);
             this.status.clientDisconnected = global.CLIENT_DISCONNECTED;
             
@@ -534,6 +525,29 @@ Machine.prototype.handleAPCollapseButton = function (stat, ap_input) {
             this.APCollapseTimer = null;
         }
     }
+};
+
+// Act on the physical button inputs: Auth = OK / fire, Quit = Cancel.
+//
+// The Auth input is a button only while authorization is turned on (machine.auth_required). With it
+// off there is no physical authorize step, and the input number left in the config (5 by default)
+// is usually wired to something else -- on the PRS profiles it is the Z limit switch. Treated as a
+// button there, the switch going ON while a program waited at a PAUSE or DIALOG was taken as the
+// operator pressing OK and resumed the program.
+//
+// The Cancel input is its own setting (quit_input, 0 = none) and works either way.
+Machine.prototype._handleButtonInputs = function (stat, auth_input, quit_input) {
+    if (!config.machine.get("auth_required")) {
+        this.handleCancelButton(stat, quit_input);
+        return;
+    }
+    if (auth_input === quit_input) {
+        this.handleOkayCancelDual(stat, auth_input);
+    } else {
+        this.handleOkayButton(stat, auth_input);
+        this.handleCancelButton(stat, quit_input);
+    }
+    this.handleFireButton(stat, auth_input);
 };
 
 // Given the status report and specified input, process the okay/cancel behavior
@@ -1126,7 +1140,8 @@ function recordPriorStateAndSetTimer(thisMachine, armTimeout, status) {
 // driverFault    -  DriverFault    YES       Drive Fault ON       1   [feedhold]; works like interlock but triggered by stepper driver fault on input 15
 
 // We check for interlock state before any action that ARMS tool for action and with any general change in state
-function checkForInterlocks(thisMachine, action) {
+//   ignoreLimit - leave Limit inputs out of the check (see limitIsOnlyStanding)
+function checkForInterlocks(thisMachine, action, ignoreLimit) {
     let getInterlockState = "";
     var limitsEnabled = thisMachine.getLimitsEnabled(); // read once; honors a VN override
 
@@ -1148,7 +1163,7 @@ function checkForInterlocks(thisMachine, action) {
         //      - for the case of Stop, Faststop or Interlock, the opensbp runtime should generate an error with explanation
         if (checkAssignedInput) {
             // If this input is a limit switch and limits are disabled, skip it entirely
-            if (checkAssignedInput === "limit" && !limitsEnabled) {
+            if (checkAssignedInput === "limit" && (!limitsEnabled || ignoreLimit)) {
                 continue;
             }
             if (thisMachine.driver.status["in" + pin]) {
@@ -1173,6 +1188,31 @@ function checkForInterlocks(thisMachine, action) {
         }
     }
     return getInterlockState;
+}
+
+// True while a feedhold is in effect: G2 is holding, or a hold has been asked
+// for. A limit switch tripped during a move always gets here, because the
+// input's G2 action is a feedhold.
+function feedholdInEffect(thisMachine) {
+    var driver = thisMachine.driver || {};
+    var dstat = driver.status || {};
+    return !!(
+        driver.pause_flag ||
+        dstat.inFeedHold ||
+        (driver.STAT_HOLDING !== undefined && dstat.stat === driver.STAT_HOLDING) ||
+        (thisMachine.status && thisMachine.status.inFeedHold)
+    );
+}
+
+// A Limit input that is ON while the tool stands still at a program's own
+// PAUSE or DIALOG is not a limit hit: nothing was moving, and nothing stopped
+// the tool. Treating it as one replaced the program's message with "Limit
+// Hit!", whose only way out is Quit -- so a tool parked on its X or Y switch
+// during a manual tool change lost the rest of the cut at the first dialog.
+// With no feedhold in effect the program's pause is shown, and resumed, as
+// written. A switch tripped in motion is unchanged.
+function limitIsOnlyStanding(thisMachine) {
+    return !feedholdInEffect(thisMachine);
 }
 
 // Effective limit-switch enable: the VN override while one is in effect,
@@ -1268,6 +1308,11 @@ Machine.prototype._checkDriverFaultEdge = function () {
             if (err) log.error("Could not clear XYHOMED after driver fault: " + err);
             config.opensbp.setTempVariable({ name: "ZHOMED" }, "false", function (err2) {
                 if (err2) log.error("Could not clear ZHOMED after driver fault: " + err2);
+                // table-base Z is no longer known either, so the Z ceiling
+                // (bounds.zCeilingActive) stands down until Z is homed again
+                config.opensbp.setTempVariable({ name: "ZTABLEBASESET" }, "false", function (err3) {
+                    if (err3) log.error("Could not clear ZTABLEBASESET after driver fault: " + err3);
+                });
             });
         });
     }
@@ -1333,7 +1378,11 @@ Machine.prototype.arm = function (action, timeout) {
     var requireAuth = config.machine.get("auth_required");
 
     var interlockRequired = true; // ... hard coded here; may need to manipulate at some point (no longer in configs)
-    let isInterlocked = checkForInterlocks(this, action); // check switches before arming
+    // Resuming a program's own PAUSE/DIALOG with the tool standing on a limit
+    // switch is not blocked (see limitIsOnlyStanding).
+    var standingResume =
+        this.status.state === "paused" && action && action.type === "resume" && limitIsOnlyStanding(this);
+    let isInterlocked = checkForInterlocks(this, action, standingResume); // check switches before arming
 
     var nextAction = null;
     let arm_obj = decideNextAction(
@@ -1969,7 +2018,13 @@ Machine.prototype.setState = function (source, newstate, stateinfo) {
                     // Set a more detailed state processing for user displays and limit overrides
                     // ... will be immediately re-processed through here
                     var interlockRequired = true; // ... hard coded here; may need to manipulate at some point (no longer in configs)
-                    let isInterlocked = checkForInterlocks(this); // check switches when setting machine state (parallels arming)
+                    // A program's own PAUSE/DIALOG with the tool standing on a
+                    // limit switch stays a pause (see limitIsOnlyStanding).
+                    var standing = limitIsOnlyStanding(this);
+                    let isInterlocked = checkForInterlocks(this, undefined, standing); // check switches when setting machine state (parallels arming)
+                    if (standing && checkForInterlocks(this) === "limit" && isInterlocked !== "limit") {
+                        log.warn("Paused with a Limit input ON and no feedhold: tool is standing on a limit switch; not a limit hit.");
+                    }
                     if (interlockRequired && isInterlocked && !interlockBypass) {
                         this.interlock_action = null;
                         this.driver.ok_to_disconnect = true;
@@ -2043,12 +2098,72 @@ Machine.prototype.setState = function (source, newstate, stateinfo) {
 };
 
 
+// Watch for pause requests that are not taking effect, and keep them from burying the log.
+//
+// A client that sees the machine still running after a pause asks again. If the pause never takes
+// (the controller is not acting on the feedhold), the requests keep coming: an older dashboard sent
+// about 150 a second, and the two log lines per request pushed everything else out of the log
+// buffer in under 20 seconds -- including whatever went wrong in the first place.
+//
+// An "episode" is a run of pause requests that arrive while the machine is still running. In one:
+//   - the first PAUSE_LOG_FIRST requests are logged as usual; later ones are only counted;
+//   - once the first request is PAUSE_NOT_TAKEN_MS old, log ONCE what the engine sees from the
+//     controller, so the reason is on record.
+// The episode ends when a request finds the machine no longer running, or after PAUSE_EPISODE_GAP_MS
+// with no request.
+//
+// Returns true if this request should be logged in the normal way.
+var PAUSE_LOG_FIRST = 5;
+var PAUSE_NOT_TAKEN_MS = 3000;
+var PAUSE_EPISODE_GAP_MS = 10000;
+Machine.prototype._notePauseRequest = function (stillRunning) {
+    var now = Date.now();
+    var ep = this._pauseEpisode;
+    if (ep && (!stillRunning || now - ep.last > PAUSE_EPISODE_GAP_MS)) {
+        if (ep.count > PAUSE_LOG_FIRST) {
+            log.info(
+                "pause requests: " + ep.count + " in " + ((ep.last - ep.first) / 1000).toFixed(1) +
+                    "s while the machine stayed running" + (ep.reported ? " (reported above)" : "")
+            );
+        }
+        ep = this._pauseEpisode = null;
+    }
+    if (!stillRunning) {
+        return true;
+    }
+    if (!ep) {
+        ep = this._pauseEpisode = { first: now, last: now, count: 0, reported: false };
+    }
+    ep.count += 1;
+    ep.last = now;
+    if (!ep.reported && now - ep.first >= PAUSE_NOT_TAKEN_MS) {
+        ep.reported = true;
+        var d = this.driver || {};
+        var ds = d.status || {};
+        log.warn(
+            "PAUSE NOT TAKING EFFECT: " + ep.count + " requests over " + ((now - ep.first) / 1000).toFixed(1) +
+                "s and the machine is still '" + this.status.state + "'. Controller as the engine sees it: stat=" +
+                ds.stat + " hold=" + ds.hold + " pause_flag=" + !!d.pause_flag + " inFeedHold=" + !!ds.inFeedHold +
+                " connected=" + !!d.connected + " in_cycle=" + !!d.context +
+                " ms_since_last_data=" + (d._lastDataReceived ? now - d._lastDataReceived : "n/a") +
+                " runtime=" + (this.current_runtime ? String(this.current_runtime) : "none")
+        );
+    }
+    return ep.count <= PAUSE_LOG_FIRST;
+};
+
 // Pause the machine
 Machine.prototype.pause = function (callback) {
-    log.info("pause requested (state=" + this.status.state + ")");
-    if (this.status.state === "running" || this.status.state === "probing") {
+    var stillRunning = this.status.state === "running" || this.status.state === "probing";
+    var logIt = this._notePauseRequest(stillRunning);
+    if (logIt) {
+        log.info("pause requested (state=" + this.status.state + ")");
+    }
+    if (stillRunning) {
         if (this.current_runtime) {
-            log.info("====> Handling .pause in Machine, to cur_runtime.pause()");
+            if (logIt) {
+                log.info("====> Handling .pause in Machine, to cur_runtime.pause()");
+            }
             this.current_runtime.pause();
             callback(null, "paused");
         } else {
@@ -2674,4 +2789,6 @@ exports.connect = connect;
 
 //Any export below this line is for unit testing purposes only
 exports.private_decideNextAction = decideNextAction;
+exports.private_checkForInterlocks = checkForInterlocks;
+exports.private_feedholdInEffect = feedholdInEffect;
 exports.private_Machine = Machine;

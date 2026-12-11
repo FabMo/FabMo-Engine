@@ -21,6 +21,7 @@ var fabmoUtil = require("../../util");
 var util = require("util");
 var events = require("events");
 var gestureLog = require("./gesture_log");
+var bounds = require("../bounds");
 
 // Parameters related to filling the queue, motion, etc.
 // These are fussy.
@@ -1700,11 +1701,19 @@ ManualDriver.prototype._getMargin = function (axis, direction, pos) {
     var envelope = config.machine._cache.envelope;
     if (!envelope) return Infinity;
     var axisLower = axis.toLowerCase();
-    // Z soft limits are disabled (Nov 2026): they were not effective
-    // protection, the physical Z limit switch is. Unlimited margin means Z
-    // jogs and nudges are never clipped, blocked or prompted. X/Y unchanged.
-    // To be replaced by a more useful Z implementation later.
-    if (axisLower === "z") return Infinity;
+    // Z has only a ceiling: table-base Z 0, where homing leaves the axis just
+    // below its limit switch (bounds.zCeilingActive says when that holds: a Z
+    // limit input is defined and table-base Z was set from it). Downward is never
+    // limited; how low is safe depends on the bit and the material.
+    if (axisLower === "z") {
+        var sbp = config.opensbp && config.opensbp._cache;
+        if (direction < 0 || !bounds.zCeilingActive(config.machine._cache, sbp && sbp.tempVariables)) {
+            return Infinity;
+        }
+        var zPos = pos !== undefined ? pos : this.driver.status.posz;
+        if (zPos === undefined || zPos === null) return Infinity;
+        return Math.max(0 - (config.driver.get("g55z") || 0) - zPos, 0);
+    }
     var currentPos = (pos !== undefined) ? pos : this.driver.status["pos" + axisLower];
     if (currentPos === undefined) return Infinity;
 

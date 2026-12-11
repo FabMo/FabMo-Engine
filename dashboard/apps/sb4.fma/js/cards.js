@@ -1,9 +1,9 @@
 /*
  * Sb4 — card layout, cards, themes and Shop Tools.
  *
- * This file is the tool_status app's js/app.js (dashboard/apps/tool_status.fma)
- * carried over into Sb4 with the smallest possible set of changes, so fixes
- * can still be ported between the two by diff while both apps exist:
+ * This file began as the js/app.js of the tool_status app ("FabMo Dashboard"),
+ * carried over into Sb4. That app was retired in Dec 2026 once Sb4 covered
+ * all of it; this file is now the only copy. What changed on the way in:
  *   - no FabMoDashboard here: index.html creates the one `fabmo` global that
  *     this file and the Sb4 code (sb_app.js, init_setActions.js, ...) share
  *   - storage keys are sb4-* (the two apps keep separate layouts/themes)
@@ -403,6 +403,7 @@ function inCurrentUnits(value, unit) {
 }
 
 function showShopTool(tool) {
+    if (!tool) stFullExit(); // back to the picker leaves full screen
     $("#st-picker").toggle(!tool);
     $(".ts-st-panel").hide();
     if (tool) $("#st-panel-" + tool).show();
@@ -541,6 +542,7 @@ function stPlaceBtns(panelId) {
     var envEl = panel.querySelector(".ts-st-env");
     var panelBox = panel.getBoundingClientRect();
     if (!panelBox.width) return; // hidden — leave as-is
+    var k = stScale(); // full screen: rects are scaled, `left` is not
     var lo = Infinity, hi = -Infinity;
     Array.prototype.forEach.call(row.children, function (el) {
         if (el === envEl || !el.offsetParent) return;
@@ -555,12 +557,132 @@ function stPlaceBtns(panelId) {
         return;
     }
     var w = btns.offsetWidth;
-    var title = panel.querySelector(".ts-st-title");
-    var minLeft = title ? title.getBoundingClientRect().right - panelBox.left + 10 : 0;
-    var left = (lo + hi) / 2 - panelBox.left - w / 2;
-    left = Math.max(minLeft, Math.min(panelBox.width - w, left));
+    // Keep clear of the title and the icon buttons that follow it.
+    var minRight = panelBox.left;
+    Array.prototype.forEach.call(
+        panel.querySelectorAll(".ts-st-title, .ts-st-fullbtn, .ts-st-arbtn"),
+        function (el) {
+            if (el.offsetParent) minRight = Math.max(minRight, el.getBoundingClientRect().right);
+        }
+    );
+    var minLeft = (minRight - panelBox.left) / k + 10;
+    var left = ((lo + hi) / 2 - panelBox.left) / k - w / 2;
+    left = Math.max(minLeft, Math.min(panelBox.width / k - w, left));
     btns.style.left = Math.round(left) + "px";
     btns.style.right = "auto";
+}
+
+// ---- Full screen ----
+// A shop tool's panel can take over the app frame: the Shop Tools card is
+// pinned over the page (class ts-st-full) and the open panel is laid out
+// at its natural width, then scaled up as one piece (CSS transform) until
+// it fills the frame. Scaling the whole panel — rather than re-flowing it
+// — keeps the map, the fields and the buttons in the proportions they
+// have on the card, just bigger. Session state; not remembered.
+//
+// The transform means screen px and panel px differ by stFull.scale, so
+// every place that turns a pointer position or a getBoundingClientRect()
+// delta into panel/SVG px divides by stScale().
+var stFull = { on: false, scale: 1, h: 0 };
+var ST_FULL_MAX_SCALE = 3;
+var ST_FULL_PROBE_W = 900; // wide enough that nothing in a panel wraps
+var ST_FULL_MAX_W = 640;   // widest layout a panel is given before scaling
+var ST_FULL_RENDERS = { drill: renderStEnv, tablesaw: renderStsEnv, planer: renderStpEnv, chopsaw: renderStcsEnv };
+
+function stScale() {
+    return stFull.on ? stFull.scale : 1;
+}
+
+function stFullCard() {
+    return document.querySelector('.ts-card[data-card-id="shoptools"]');
+}
+
+// The shop tool whose panel is open in the card, or null (picker showing).
+function stOpenTool() {
+    var card = stFullCard();
+    var panel = card && $(".ts-st-panel:visible", card)[0];
+    return panel ? panel.id.replace("st-panel-", "") : null;
+}
+
+function stFullSyncBtns() {
+    var key = stFull.on ? "full_exit_title" : "full_title";
+    $(".ts-st-fullbtn")
+        .attr("data-i18n-title", "tool_status.shoptools." + key)
+        .attr("title", tOr("tool_status.shoptools." + key, stFull.on ? "Exit full screen" : "Full screen"))
+        .toggleClass("st-full-active", stFull.on)
+        .find("i")
+        .toggleClass("fa-expand", !stFull.on)
+        .toggleClass("fa-compress", stFull.on);
+}
+
+// Size the open panel for the frame: find the width it wants, lay it out
+// at that width, then scale to fit. Called on entry, when the frame
+// resizes and when the panel's own height changes (array mode etc).
+function stFullFit() {
+    if (!stFull.on) return;
+    var card = stFullCard();
+    var tool = stOpenTool();
+    if (!card || !tool) return stFullExit();
+    var panel = document.getElementById("st-panel-" + tool);
+    var render = ST_FULL_RENDERS[tool];
+    var cs = window.getComputedStyle(card);
+    var fw = card.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    var fh = card.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    if (!(fw > 0) || !(fh > 0)) return;
+
+    // Measure unscaled.
+    stFull.scale = 1;
+    panel.style.transform = "none";
+    panel.style.marginLeft = "0";
+
+    // Natural width: with room to spare, how far right do the map and the
+    // control columns reach? (Pieces that sit under the map, and grids
+    // that stretch, would report the probe width — the cap covers them.)
+    panel.style.width = ST_FULL_PROBE_W + "px";
+    render();
+    var pb = panel.getBoundingClientRect();
+    var ext = 0;
+    var row = panel.querySelector(".ts-st-drill-row");
+    Array.prototype.forEach.call(row ? row.children : [], function (el) {
+        if (!el.offsetParent || el.classList.contains("ts-st-below")) return;
+        ext = Math.max(ext, el.getBoundingClientRect().right - pb.left);
+    });
+    var designW = Math.min(fw, ST_FULL_MAX_W, Math.ceil(ext) + 8 || ST_FULL_MAX_W);
+
+    panel.style.width = designW + "px";
+    render();
+    var h = panel.offsetHeight;
+    var s = Math.max(1, Math.min(fw / designW, fh / h, ST_FULL_MAX_SCALE));
+    s = Math.floor(s * 100) / 100;
+    stFull.scale = s;
+    stFull.h = h;
+    panel.style.transform = s === 1 ? "none" : "scale(" + s + ")";
+    panel.style.marginLeft = Math.max(0, Math.floor((fw - designW * s) / 2)) + "px";
+}
+
+function stFullEnter() {
+    if (stFull.on) return;
+    if (stAr.tool) stArExit();
+    var card = stFullCard();
+    if (!card || !stOpenTool()) return;
+    stFull.on = true;
+    card.classList.add("ts-st-full");
+    document.body.classList.add("ts-st-fullscreen");
+    stFullSyncBtns();
+    stFullFit();
+}
+
+function stFullExit() {
+    if (!stFull.on) return;
+    stFull.on = false;
+    stFull.scale = 1;
+    var card = stFullCard();
+    if (card) card.classList.remove("ts-st-full");
+    document.body.classList.remove("ts-st-fullscreen");
+    $(".ts-st-panel").css({ width: "", transform: "", marginLeft: "" });
+    stFullSyncBtns();
+    var tool = stOpenTool();
+    if (tool) ST_FULL_RENDERS[tool](); // re-fit the map at card size
 }
 
 // Origin badge for a table map's bottom-left corner (machine 0,0): X/Y
@@ -815,6 +937,7 @@ function stArDrawPos() {
 
 function stArEnter(tool) {
     if (stAr.tool || !stArAvailable()) return;
+    stFullExit(); // the camera view takes the panel out of the card
     var panel = document.getElementById("st-panel-" + tool);
     var stage = document.getElementById("st-ar-stage");
     if (!panel || !stage) return;
@@ -3208,12 +3331,12 @@ $(document).ready(function () {
         var ar = stAr._drag ? stArPointToEnv(e.clientX, e.clientY) : null;
         var oc = stpOvercut();
         if (stpDrag === "x0" || stpDrag === "x1" || stpDrag === "x?") {
-            var vx = ar ? ar.vx : ((e.clientX - box.left - g.ML) / g.rw) * g.xspan;
+            var vx = ar ? ar.vx : (((e.clientX - box.left) / stScale() - g.ML) / g.rw) * g.xspan;
             if (stpDrag === "x?") stpDrag = vx < p.x0 ? "x0" : "x1";
             if (stpDrag === "x0") p.x0 = Math.max(-oc, Math.min(p.x1, vx));
             else p.x1 = Math.min(g.xspan + oc, Math.max(p.x0, vx));
         } else {
-            var vy = ar ? ar.vy : ((g.MT + g.rh - (e.clientY - box.top)) / g.rh) * g.yspan;
+            var vy = ar ? ar.vy : ((g.MT + g.rh - (e.clientY - box.top) / stScale()) / g.rh) * g.yspan;
             if (stpDrag === "y?") stpDrag = vy < p.y0 ? "y0" : "y1";
             if (stpDrag === "y0") p.y0 = Math.max(-oc, Math.min(p.y1, vy));
             else p.y1 = Math.min(g.yspan + oc, Math.max(p.y0, vy));
@@ -3246,8 +3369,9 @@ $(document).ready(function () {
         var wb = wrap.getBoundingClientRect();
         var eb = el.getBoundingClientRect();
         stpEditKey = key;
-        var left = Math.max(0, Math.min(wb.width - 54, eb.left + eb.width / 2 - wb.left - 27));
-        var top = Math.max(0, Math.min(wb.height - 20, eb.top + eb.height / 2 - wb.top - 10));
+        var k = stScale();
+        var left = Math.max(0, Math.min(wb.width / k - 54, (eb.left + eb.width / 2 - wb.left) / k - 27));
+        var top = Math.max(0, Math.min(wb.height / k - 20, (eb.top + eb.height / 2 - wb.top) / k - 10));
         $inp.val(value).css({ left: left + "px", top: top + "px" }).show();
         $inp[0].focus();
         $inp[0].select();
@@ -3553,8 +3677,8 @@ $(document).ready(function () {
         var box = svg.getBoundingClientRect();
         var g = stpGeom("sts-env-svg");
         var ar = stAr._drag ? stArPointToEnv(e.clientX, e.clientY) : null;
-        var vx = ar ? ar.vx : ((e.clientX - box.left - g.ML) / g.rw) * g.xspan;
-        var vy = ar ? ar.vy : ((g.MT + g.rh - (e.clientY - box.top)) / g.rh) * g.yspan;
+        var vx = ar ? ar.vx : (((e.clientX - box.left) / stScale() - g.ML) / g.rw) * g.xspan;
+        var vy = ar ? ar.vy : ((g.MT + g.rh - (e.clientY - box.top) / stScale()) / g.rh) * g.yspan;
         if (stsDrag === "anchor") {
             // Anchor drag translates the line (clamped onto the table)
             stSaw.ax = Math.max(0, Math.min(g.xspan, vx));
@@ -3586,8 +3710,9 @@ $(document).ready(function () {
         var wb = wrap.getBoundingClientRect();
         var eb = el.getBoundingClientRect();
         stsEditKey = key;
-        var left = Math.max(0, Math.min(wb.width - 54, eb.left + eb.width / 2 - wb.left - 27));
-        var top = Math.max(0, Math.min(wb.height - 20, eb.top + eb.height / 2 - wb.top - 10));
+        var k = stScale();
+        var left = Math.max(0, Math.min(wb.width / k - 54, (eb.left + eb.width / 2 - wb.left) / k - 27));
+        var top = Math.max(0, Math.min(wb.height / k - 20, (eb.top + eb.height / 2 - wb.top) / k - 10));
         $inp.val(value).css({ left: left + "px", top: top + "px" }).show();
         $inp[0].focus();
         $inp[0].select();
@@ -3796,6 +3921,29 @@ $(document).ready(function () {
         showShopTool(null);
     });
 
+    // Full screen: toggle from the panel's expand button; Escape leaves
+    // (unless it belongs to a field being edited or an open dialog).
+    $(".ts-st-fullbtn").on("click", function () {
+        if (stFull.on) stFullExit();
+        else stFullEnter();
+    });
+    $(document).on("keydown", function (e) {
+        if (e.key !== "Escape" || !stFull.on || stAr.tool) return;
+        if ($(e.target).is("input, textarea, select")) return;
+        if ($(".ts-modal-backdrop:visible, .reveal-modal.open").length) return;
+        stFullExit();
+    });
+    $(window).on("resize", stFullFit);
+    if (window.ResizeObserver) {
+        var stFullRO = new ResizeObserver(function () {
+            if (!stFull.on) return;
+            var tool = stOpenTool();
+            var panel = tool && document.getElementById("st-panel-" + tool);
+            if (panel && panel.offsetHeight !== stFull.h) stFullFit();
+        });
+        $(".ts-st-panel").each(function () { stFullRO.observe(this); });
+    }
+
     // AR projection: enter from a panel's camera button, exit from the
     // same button (now docked in the rail), the stage's X, or Escape.
     $(".ts-st-arbtn").on("click", function () {
@@ -3845,8 +3993,8 @@ $(document).ready(function () {
             var rx = +rect.getAttribute("x"), ry = +rect.getAttribute("y");
             var rw = +rect.getAttribute("width"), rh = +rect.getAttribute("height");
             v = {
-                vx: ((e.clientX - box.left - rx) / rw) * xspan,
-                vy: ((ry + rh - (e.clientY - box.top)) / rh) * yspan,
+                vx: (((e.clientX - box.left) / stScale() - rx) / rw) * xspan,
+                vy: ((ry + rh - (e.clientY - box.top) / stScale()) / rh) * yspan,
             };
         }
         var tx = Math.max(0, Math.min(xspan, v.vx));

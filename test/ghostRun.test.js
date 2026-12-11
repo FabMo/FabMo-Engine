@@ -58,6 +58,18 @@ describe("ghost-run Z lift", function () {
         expect(rt.transforms.move.apply).toBe(false);
     });
 
+    test("survives a macro call in the file", function () {
+        withTransforms({ apply: false, x: 0, y: 0, z: 0 });
+        var rt = { pendingZLift: 0.5, file_stack: [], program: [], emit_gcode: function () {} };
+        SBPRuntime.prototype._setupTransforms.call(rt); // the job file loads
+        SBPRuntime.prototype._pushFileStack.call(rt); // it calls a macro...
+        SBPRuntime.prototype._setupTransforms.call(rt); // ...which loads
+        // The macro itself (tool change, spindle start) runs unlifted.
+        expect(rt.transforms.move.apply).toBe(false);
+        SBPRuntime.prototype._popFileStack.call(rt); // back in the job file
+        expect(rt.transforms.move).toEqual({ apply: true, x: 0, y: 0, z: 0.5 });
+    });
+
     test("a normal run is untouched", function () {
         withTransforms({ apply: false, x: 0, y: 0, z: 0 });
         var rt = {};

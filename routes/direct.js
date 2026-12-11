@@ -147,7 +147,7 @@ var checkBounds = function (req, res, next) {
             y: config.driver.get("g55y"),
             z: config.driver.get("g55z"),
         };
-        var check = bounds.checkAgainstEnvelope(result.bounds, envelope, g55);
+        var check = bounds.checkAgainstEnvelope(result.bounds, envelope, g55, { zCeiling: bounds.zCeilingEnforced() });
         res.json({
             status: "success",
             data: {

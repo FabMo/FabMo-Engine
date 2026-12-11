@@ -178,7 +178,43 @@ function scanGCodeBounds(gcode) {
 // Compare bounds (work coords) against the soft-limit envelope (machine
 // coords) using the active G55 offset. Returns
 // { exceeds: bool, violations: [{axis, direction, overage}] }.
-function checkAgainstEnvelope(bounds, envelope, g55) {
+// The Z ceiling. Table-base Z 0 is where the homing macros (C2, C3) leave the
+// Z axis after finding its limit switch: just below the switch, whatever bit
+// is fitted. Nothing should be sent above it. That is only true when
+//   - an input is defined as the Z limit switch (machine.di<N>type "z_limit",
+//     or "xyz_limit" where one input serves all three axes, as on Desktops;
+//     older machines have none, and their table-base Z means nothing), and
+//   - table-base Z has been set from that switch since the engine started
+//     (&ZTABLEBASESET, which C2 and C3 set where they set table-base Z and a
+//     drive fault clears). Not &ZHOMED: that one says the Z ZERO is good for
+//     the fitted bit, and is cleared by every tool change.
+// Otherwise there is no Z limit at all. The envelope's zmax is not used.
+//   machineCfg - machine config (di<N>type keys)
+//   tempVars   - OpenSBP temp variables (ZTABLEBASESET)
+var Z_LIMIT_TYPES = { z_limit: true, xyz_limit: true };
+
+function zCeilingActive(machineCfg, tempVars) {
+    if (!machineCfg || !tempVars) return false;
+    var homed = tempVars.ZTABLEBASESET;
+    if (!(homed === true || String(homed).toLowerCase() === "true")) return false;
+    for (var key in machineCfg) {
+        if (/^di\d+type$/.test(key) && Z_LIMIT_TYPES[String(machineCfg[key]).toLowerCase()]) return true;
+    }
+    return false;
+}
+
+// zCeilingActive for the running machine.
+function zCeilingEnforced() {
+    var config = require("../config");
+    var sbp = config.opensbp && config.opensbp._cache;
+    return zCeilingActive(config.machine && config.machine._cache, sbp && sbp.tempVariables);
+}
+
+// A file may touch the ceiling; rounding in a post-processor should not flag it.
+var Z_CEILING_SLOP = 0.0005;
+
+//   opts.zCeiling - true to check Z against its ceiling (zCeilingEnforced())
+function checkAgainstEnvelope(bounds, envelope, g55, opts) {
     var violations = [];
     if (!bounds || !envelope) return { exceeds: false, violations: violations };
     ["x", "y"].forEach(function (a) {
@@ -196,11 +232,16 @@ function checkAgainstEnvelope(bounds, envelope, g55) {
         }
     });
 
-    // Z is deliberately not checked (Nov 2026). The Z soft limits (ceiling at
-    // machine_z = 0, file span vs. envelope.zmin travel) were not effective
-    // protection; the physical Z limit switch is. Disabled until a more
-    // useful Z implementation is designed. Keep-out zone Z gating
-    // (checkAgainstZones) is separate and unaffected.
+    // Z has one soft limit, the ceiling (see zCeilingActive). There is no Z
+    // min check: how low a file may go depends on bit length and material
+    // thickness, which most files do not state.
+    var bMaxZ = bounds.max.z;
+    if (opts && opts.zCeiling && typeof bMaxZ === "number") {
+        var offZ = g55 && typeof g55.z === "number" ? g55.z : 0;
+        if (bMaxZ + offZ > Z_CEILING_SLOP) {
+            violations.push({ axis: "z", direction: "max", overage: bMaxZ + offZ });
+        }
+    }
 
     return { exceeds: violations.length > 0, violations: violations };
 }
@@ -390,6 +431,8 @@ function checkAgainstZones(jobBounds, zones, g55, startPos) {
 
 exports.scanGCodeBounds = scanGCodeBounds;
 exports.checkAgainstEnvelope = checkAgainstEnvelope;
+exports.zCeilingActive = zCeilingActive;
+exports.zCeilingEnforced = zCeilingEnforced;
 exports.checkAgainstZones = checkAgainstZones;
 exports.computeFileBounds = computeFileBounds;
 exports.computeStringBounds = computeStringBounds;

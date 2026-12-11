@@ -96,9 +96,10 @@
                   <a id="update-notes-toggle" style="font-size:0.85em; cursor:pointer; color:#31708f;"><span id="update-notes-arrow">&#9656;</span> <span data-i18n="config.software.whats_new">What's new in this update</span></a>
                   <div id="update-notes" style="display:none; margin-top:4px; padding:6px 10px; border-left:3px solid #c8c8c8; background:#f7f7f7; font-size:0.85em; line-height:1.4; max-height:220px; overflow-y:auto;"></div>
                 </div>
-                <!-- Only shows when Install is clicked while the tool is offline. -->
+                <!-- Shows when Install is clicked while the tool is offline, or when
+                     the tool's own download fails. -->
                 <div id="update-offline-flow" style="display:none; margin-top:10px;">
-                  <p data-i18n="config.software.update_offline_explain" style="font-size:0.9em; margin-bottom:6px;">This tool has no internet connection, but your browser does. Download the update file with your browser, then drop it below.</p>
+                  <p id="update-offline-explain" data-i18n="config.software.update_offline_explain" style="font-size:0.9em; margin-bottom:6px;">This tool has no internet connection, but your browser does. Download the update file with your browser, then drop it below.</p>
                   <a id="btn-download-fmp" class="button radius small" data-i18n="config.software.update_download_step">1. Download the update file</a>
                   <div id="fmp-dropzone" data-i18n="config.software.update_drop_step" style="border:2px dashed #9a9a9a; border-radius:6px; padding:16px; text-align:center; cursor:pointer; color:#666;">2. Then drop the downloaded file here (or click to choose it)</div>
                   <input type="file" id="fmp-file-input" accept=".fmp,.fmu" style="display:none;">
@@ -818,6 +819,8 @@
                     <option value="a_limit">A Limit</option>
                     <option value="b_limit">B Limit</option>
                     <option value="c_limit">C Limit</option>
+                    <option value="xy_limit">X and Y Limit (shared)</option>
+                    <option value="xyz_limit">X, Y and Z Limit (shared)</option>
                     <option value="zzero_plate">Z-Zero Plate</option>
                     <option value="toolbar_present">Tool Bar Present</option>
                     <option value="toolbar_up">Tool Bar Up</option>
@@ -876,6 +879,8 @@
                     <option value="a_limit">A Limit</option>
                     <option value="b_limit">B Limit</option>
                     <option value="c_limit">C Limit</option>
+                    <option value="xy_limit">X and Y Limit (shared)</option>
+                    <option value="xyz_limit">X, Y and Z Limit (shared)</option>
                     <option value="zzero_plate">Z-Zero Plate</option>
                     <option value="toolbar_present">Tool Bar Present</option>
                     <option value="toolbar_up">Tool Bar Up</option>
@@ -934,6 +939,8 @@
                     <option value="a_limit">A Limit</option>
                     <option value="b_limit">B Limit</option>
                     <option value="c_limit">C Limit</option>
+                    <option value="xy_limit">X and Y Limit (shared)</option>
+                    <option value="xyz_limit">X, Y and Z Limit (shared)</option>
                     <option value="zzero_plate">Z-Zero Plate</option>
                     <option value="toolbar_present">Tool Bar Present</option>
                     <option value="toolbar_up">Tool Bar Up</option>
@@ -992,6 +999,8 @@
                     <option value="a_limit">A Limit</option>
                     <option value="b_limit">B Limit</option>
                     <option value="c_limit">C Limit</option>
+                    <option value="xy_limit">X and Y Limit (shared)</option>
+                    <option value="xyz_limit">X, Y and Z Limit (shared)</option>
                     <option value="zzero_plate">Z-Zero Plate</option>
                     <option value="toolbar_present">Tool Bar Present</option>
                     <option value="toolbar_up">Tool Bar Up</option>
@@ -1050,6 +1059,8 @@
                     <option value="a_limit">A Limit</option>
                     <option value="b_limit">B Limit</option>
                     <option value="c_limit">C Limit</option>
+                    <option value="xy_limit">X and Y Limit (shared)</option>
+                    <option value="xyz_limit">X, Y and Z Limit (shared)</option>
                     <option value="zzero_plate">Z-Zero Plate</option>
                     <option value="toolbar_present">Tool Bar Present</option>
                     <option value="toolbar_up">Tool Bar Up</option>
@@ -1108,6 +1119,8 @@
                     <option value="a_limit">A Limit</option>
                     <option value="b_limit">B Limit</option>
                     <option value="c_limit">C Limit</option>
+                    <option value="xy_limit">X and Y Limit (shared)</option>
+                    <option value="xyz_limit">X, Y and Z Limit (shared)</option>
                     <option value="zzero_plate">Z-Zero Plate</option>
                     <option value="toolbar_present">Tool Bar Present</option>
                     <option value="toolbar_up">Tool Bar Up</option>
@@ -1166,6 +1179,8 @@
                     <option value="a_limit">A Limit</option>
                     <option value="b_limit">B Limit</option>
                     <option value="c_limit">C Limit</option>
+                    <option value="xy_limit">X and Y Limit (shared)</option>
+                    <option value="xyz_limit">X, Y and Z Limit (shared)</option>
                     <option value="zzero_plate">Z-Zero Plate</option>
                     <option value="toolbar_present">Tool Bar Present</option>
                     <option value="toolbar_up">Tool Bar Up</option>
@@ -1224,6 +1239,8 @@
                     <option value="a_limit">A Limit</option>
                     <option value="b_limit">B Limit</option>
                     <option value="c_limit">C Limit</option>
+                    <option value="xy_limit">X and Y Limit (shared)</option>
+                    <option value="xyz_limit">X, Y and Z Limit (shared)</option>
                     <option value="zzero_plate">Z-Zero Plate</option>
                     <option value="toolbar_present">Tool Bar Present</option>
                     <option value="toolbar_up">Tool Bar Up</option>
@@ -1282,6 +1299,8 @@
                     <option value="a_limit">A Limit</option>
                     <option value="b_limit">B Limit</option>
                     <option value="c_limit">C Limit</option>
+                    <option value="xy_limit">X and Y Limit (shared)</option>
+                    <option value="xyz_limit">X, Y and Z Limit (shared)</option>
                     <option value="zzero_plate">Z-Zero Plate</option>
                     <option value="toolbar_present">Tool Bar Present</option>
                     <option value="toolbar_up">Tool Bar Up</option>
@@ -1340,6 +1359,8 @@
                     <option value="a_limit">A Limit</option>
                     <option value="b_limit">B Limit</option>
                     <option value="c_limit">C Limit</option>
+                    <option value="xy_limit">X and Y Limit (shared)</option>
+                    <option value="xyz_limit">X, Y and Z Limit (shared)</option>
                     <option value="zzero_plate">Z-Zero Plate</option>
                     <option value="toolbar_present">Tool Bar Present</option>
                     <option value="toolbar_up">Tool Bar Up</option>
@@ -1398,6 +1419,8 @@
                     <option value="a_limit">A Limit</option>
                     <option value="b_limit">B Limit</option>
                     <option value="c_limit">C Limit</option>
+                    <option value="xy_limit">X and Y Limit (shared)</option>
+                    <option value="xyz_limit">X, Y and Z Limit (shared)</option>
                     <option value="zzero_plate">Z-Zero Plate</option>
                     <option value="toolbar_present">Tool Bar Present</option>
                     <option value="toolbar_up">Tool Bar Up</option>
@@ -1456,6 +1479,8 @@
                     <option value="a_limit">A Limit</option>
                     <option value="b_limit">B Limit</option>
                     <option value="c_limit">C Limit</option>
+                    <option value="xy_limit">X and Y Limit (shared)</option>
+                    <option value="xyz_limit">X, Y and Z Limit (shared)</option>
                     <option value="zzero_plate">Z-Zero Plate</option>
                     <option value="toolbar_present">Tool Bar Present</option>
                     <option value="toolbar_up">Tool Bar Up</option>
@@ -2431,6 +2456,81 @@
             </div>
 
               <!-- "Enforce Software Limits" moved to the Safety fieldset. -->
+          </fieldset>
+
+          <fieldset id="accessories">
+            <legend data-i18n="config.accessories.legend">Accessories</legend>
+            <p class="acc-lead" data-i18n="config.accessories.lead">Tell FabMo what is fitted to this machine. Switching one on does not add the hardware; it sets FabMo up to use it.</p>
+            <div class="acc-grid">
+              <div class="acc-card acc-off" id="acc-indexer" data-acc="indexer">
+                <span class="acc-badge"></span>
+                <div class="acc-top">
+                  <div>
+                    <div class="acc-name" data-i18n="config.accessories.indexer_name">Rotary indexer</div>
+                    <div class="acc-what" data-i18n="config.accessories.indexer_what">Turns round work under the bit</div>
+                  </div>
+                </div>
+                <label class="acc-fit"><input type="checkbox" class="acc-switch"> <span class="acc-fit-label">Not fitted</span></label>
+                <div class="acc-body" style="display:none">
+                  <div class="acc-row"><span data-i18n="config.accessories.driven_by">Driven by</span>
+                    <select class="acc-axis">
+                      <option value="b" data-i18n="config.accessories.axis_b">B axis</option>
+                      <option value="a" data-i18n="config.accessories.axis_a">A axis</option>
+                    </select>
+                  </div>
+                  <div class="acc-shared" data-i18n="config.accessories.shared_note">The indexer and the knife each need their own axis. Choosing the other's axis swaps them.</div>
+                  <ul class="acc-checks"></ul>
+                  <div class="acc-gain"><b class="acc-gain-label">When ready:</b> <span data-i18n="config.accessories.indexer_gain">the previewer draws indexer files wrapped around the work.</span></div>
+                </div>
+              </div>
+              <div class="acc-card acc-off" id="acc-knife" data-acc="knife">
+                <span class="acc-badge"></span>
+                <div class="acc-top">
+                  <div>
+                    <div class="acc-name" data-i18n="config.accessories.knife_name">Tangential knife</div>
+                    <div class="acc-what" data-i18n="config.accessories.knife_what">Steered blade for vinyl, card and foam</div>
+                  </div>
+                </div>
+                <label class="acc-fit"><input type="checkbox" class="acc-switch"> <span class="acc-fit-label">Not fitted</span></label>
+                <div class="acc-body" style="display:none">
+                  <div class="acc-row"><span data-i18n="config.accessories.steered_by">Steered by</span>
+                    <select class="acc-axis">
+                      <option value="b" data-i18n="config.accessories.axis_b">B axis</option>
+                      <option value="a" data-i18n="config.accessories.axis_a">A axis</option>
+                    </select>
+                  </div>
+                  <div class="acc-shared" data-i18n="config.accessories.shared_note">The indexer and the knife each need their own axis. Choosing the other's axis swaps them.</div>
+                  <ul class="acc-checks"></ul>
+                  <div class="acc-gain"><b class="acc-gain-label">When ready:</b> <span data-i18n="config.accessories.knife_gain">the previewer draws knife files flat, not as indexer work.</span></div>
+                </div>
+              </div>
+              <div class="acc-card acc-off" id="acc-five_axis" data-acc="five_axis">
+                <span class="acc-badge"></span>
+                <div class="acc-top">
+                  <div>
+                    <div class="acc-name" data-i18n="config.accessories.five_axis_name">5-axis head</div>
+                    <div class="acc-what" data-i18n="config.accessories.five_axis_what">Turret on A and tilt on B</div>
+                  </div>
+                </div>
+                <label class="acc-fit"><input type="checkbox" class="acc-switch"> <span class="acc-fit-label">Not fitted</span></label>
+                <div class="acc-note" data-i18n="config.accessories.five_axis_note">Uses both A and B, so it replaces an indexer or knife.</div>
+                <div class="acc-body" style="display:none">
+                  <ul class="acc-checks"></ul>
+                  <div class="acc-gain"><b class="acc-gain-label">When ready:</b> <span data-i18n="config.accessories.five_axis_gain">the previewer draws files with the turning, tilting head.</span></div>
+                </div>
+              </div>
+              <div class="acc-card acc-off" id="acc-atc" data-acc="atc">
+                <span class="acc-badge"></span>
+                <div class="acc-top">
+                  <div>
+                    <div class="acc-name" data-i18n="config.accessories.atc_name">Automatic tool changer</div>
+                    <div class="acc-what" data-i18n="config.accessories.atc_what">Tool bar and powered-drawbar spindle</div>
+                  </div>
+                </div>
+                <div class="acc-fit"><span class="acc-fit-label">Not fitted</span></div>
+                <div class="acc-note" data-i18n="config.accessories.atc_note">Comes with the machine: it is set by the machine's profile and cannot be switched on here.</div>
+              </div>
+            </div>
           </fieldset>
 
           <!-- Machine Features UI hidden for now — machine.features.* flags

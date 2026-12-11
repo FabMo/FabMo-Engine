@@ -1,4 +1,9 @@
 {
+  "di3type": "xyz_limit",
+  "homing": {
+    "first_axis": "y",
+    "center_first_axis": 1
+  },
   "features": {
     "atc": true
   },

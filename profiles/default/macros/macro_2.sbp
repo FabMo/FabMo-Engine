@@ -4,6 +4,7 @@
 ' Name: Z-ZERO
 ' Description: Set Z-Zero with Zeroing Plate; after changing cutter
 ' 2026/2/12 - Refactored (th)
+' 2026/12/8 - With a Z prox: plate first, then up to the prox; finishes at the top
 
 ' === Initialize ===
 ' make sure Standard Macro Variables have been read from Macro 201 
@@ -18,10 +19,15 @@ $ATC.type := 0                                                        ' Set ATC.
 ' === Main Program =============
     &zHOMED = false
     ZZ    ' Set current Z location to 0.00 as a known starting point
-    IF $sb_hasZProx = 1 THEN GOSUB backOffProx_if_needed
+    GOSUB backOffProx_if_needed                                       ' Check all three switches, as Macro 3 does
     GOSUB check_plate_clearance
-    IF $sb_hasZProx = 1 THEN GOSUB first_home_z_toProx
-    GOSUB find_z_zero_plate
+    GOSUB find_z_zero_plate                                           ' Down to the plate first ...
+    IF $sb_hasZProx = 1 THEN GOTO zero_from_prox                      ' ... then, with a Z prox, up to it: measures the cutter and leaves Z at the top, out of the way
+    GOSUB set_z_at_plate
+    GOTO zero_done
+    zero_from_prox:
+    GOSUB home_z_toProx_and_set
+    zero_done:
     GOSUB finish
     &zHOMED = true
 END
@@ -29,38 +35,41 @@ END
 
 
 ' --- Primary Subroutines ---
-first_home_z_toProx:                                                 ' Table Base Z-zero is at the top; we're confirming its location here 
-	PZ, %(3) + %machine.envelope.zmax, $sb_searchSpeedUU[&u].z, $sb_proxNum.z    ' PZ "probes" for a switch or contact in the Z axis
-    ZZ                                                               ' Reset working zero to support next move
-    JZ, (-1 * $sb_homeOffUU[&u].z)                                   ' Pull back from prox to location that will be true zero
-    &target_ck = $sb_homeOffUU[&u].z + $sb_oochUU[&u]	             ' New target for detecting error; just past prox
-    PZ, &target_ck, $sb_slowSearchSpeedUU[&u].z, $sb_proxNum.z       ' Slowly probe for prox in final accurate check
-    IF %(3) == &target_ck THEN GOSUB fail_missed_target	             ' Look at current Z location to see if we went past the target
-    ZZ                                                               ' If OK, reset working zero again to do the pullback
-    JZ, (-1 * $sb_homeOffUU[&u].z)
-    ZZ                                                               ' And SET LOCAL ZERO
-    IF $ATC.Type = 0 THEN GOTO SET_TABLE_BASE                        ' If not an ATC then also Set Table Base Zero
-      GOTO NO_RESET
-
-    SET_TABLE_BASE:  
-      VA,,,,,,,,,0,,,                                                ' SET TABLE BASE ZERO for Z Axis (if not ATC)
-    NO_RESET:
-      RETURN                                                         ' (for ATC we leave here with offset to a local Z of 0)
-
-find_z_zero_plate:                                                   ' Now probe to MEASURE OFFSET FOR THIS CUTTER to surface of table or material
-	PZ, (%(3) - %machine.envelope.zmax), $sb_searchSpeedUU[&u].zzero, $sb_zZeroNum    ' (THUS, probe to Z=0[+ plate thickness]; per position of plate)
+find_z_zero_plate:                                                   ' Probe for the Z zero plate (surface of table or material, + plate thickness)
+	PZ, (%(3) - %machine.envelope.zmax), $sb_searchSpeedUU[&u].zzero, $sb_zZeroNum
     &target_ck = %(3)                                                ' Get position after probe
     JZ, (&target_ck + $sb_zPlateOffUU[&u])                           ' Back off after first contact with the Z zero plate
     &target_ck = &target_ck - $sb_oochUU[&u] 
     PZ, &target_ck, $sb_slowSearchSpeedUU[&u].z, $sb_zZeroNum        ' Probe again, more carefully
     IF %(3) == &target_ck THEN GOSUB fail_missed_target
-    &target_ck = %(3)                                                ' Get the accurate distance to Z zero plate 
-    $sb_current_cutter_ZoffsetUU[] = &target_ck - $sb_zPlateThickUU[&u]    ' RECORD as persistent variable: offset of this cutter to the material
+    &plate_z = %(3)                                                  ' Accurate location of the Z zero plate (from where we started)
+    RETURN
 
-    SET_Z:    
-        JZ, ($sb_current_cutter_ZoffsetUU[&u] + $sb_zPlateOffUU[&u] + $sb_zPlateThickUU[&u]) ' Pull up by offset
-        VA,,,($sb_zPlateOffUU[&u] + $sb_zPlateThickUU[&u])                                   ' Correct the local Z to the offset
-        RETURN
+set_z_at_plate:                                                      ' No Z prox: zero from the plate alone and stay just above it
+    $sb_current_cutter_ZoffsetUU[] = &plate_z - $sb_zPlateThickUU[&u]
+    JZ, (&plate_z + $sb_zPlateOffUU[&u])                             ' Pull up off the plate
+    VA,,,($sb_zPlateOffUU[&u] + $sb_zPlateThickUU[&u])               ' Correct the local Z to the offset
+    RETURN
+
+home_z_toProx_and_set:                                               ' Table Base Z-zero is at the top; confirm its location and MEASURE OFFSET FOR THIS CUTTER from it
+	PZ, %(3) + %machine.envelope.zmax, $sb_searchSpeedUU[&u].z, $sb_proxNum.z    ' PZ "probes" for a switch or contact in the Z axis
+    &plate_z = &plate_z - %(3)                                       ' Plate is now located from the first prox contact
+    ZZ                                                               ' Reset working zero to support next move
+    JZ, (-1 * $sb_homeOffUU[&u].z)                                   ' Pull back from prox to location that will be true zero
+    &target_ck = $sb_homeOffUU[&u].z + $sb_oochUU[&u]	             ' New target for detecting error; just past prox
+    PZ, &target_ck, $sb_slowSearchSpeedUU[&u].z, $sb_proxNum.z       ' Slowly probe for prox in final accurate check
+    IF %(3) == &target_ck THEN GOSUB fail_missed_target	             ' Look at current Z location to see if we went past the target
+    &plate_z = &plate_z - %(3) + $sb_homeOffUU[&u].z                 ' Plate is now located from Home (the pullback from the accurate prox contact)
+    ZZ                                                               ' If OK, reset working zero again to do the pullback
+    JZ, (-1 * $sb_homeOffUU[&u].z)                                   ' Now at Home, at the top
+    $sb_current_cutter_ZoffsetUU[] = &plate_z - $sb_zPlateThickUU[&u]    ' RECORD as persistent variable: offset of this cutter to the material
+    IF $ATC.Type = 0 THEN GOTO SET_TABLE_BASE                        ' If not an ATC then also Set Table Base Zero
+      VA,,,(-1 * $sb_current_cutter_ZoffsetUU[&u])                   ' SET LOCAL Z for this cutter (for ATC, Table Base is left alone)
+      RETURN
+    SET_TABLE_BASE:  
+      VA,,,(-1 * $sb_current_cutter_ZoffsetUU[&u]),,,,,,0            ' SET LOCAL Z for this cutter and TABLE BASE ZERO for Z Axis
+      &zTableBaseSet = true                                          ' Table Base Z now known from the switch: engine enforces the Z ceiling
+      RETURN
 
 finish:
 	DIALOG "Remember to Remove Clip! The following value will be used for Cutter Offset in Homing:  " + $sb_current_cutter_ZoffsetUU[&u] + " (vs " + &last_cutter_offset + " last)", OKTEXT="Continue ..."
@@ -69,21 +78,27 @@ END
 
 
 ' --- Checks and Errors ---
-	backOffProx_if_needed:
-	    IF %($sb_proxCk.z) == 1 THEN GOSUB try_backOffProx_z
+	backOffProx_if_needed:                                            ' The tool may have been left on any switch (e.g. parked with the Keypad for a tool change)
+	    IF %($sb_proxCk.z) == 1 THEN MZ, -1 * &backOff_Dist             ' Z: the switch is at the top, so down is always away from it
+	    &onXYprox = 0                                                   ' X and Y have switches at BOTH ends of travel: which way is "off" is not known here,
+	    IF %($sb_proxCk.x) == 1 THEN &onXYprox = 1                      ' so the tool is never moved automatically -- the operator moves it off with the Keypad
+	    IF %($sb_proxCk.y) == 1 THEN &onXYprox = 1
+	    IF &onXYprox == 1 THEN GOSUB move_off_xy_prox
+	    IF %($sb_proxCk.z) == 1 THEN GOTO fail_on_prox
+	    IF %($sb_proxCk.x) == 1 THEN GOTO fail_on_prox
+	    IF %($sb_proxCk.y) == 1 THEN GOTO fail_on_prox
 	    RETURN
 	
-	try_backOffProx_z:
-		MZ, -1 * &backOff_Dist
-	    IF %($sb_proxCk.z) == 1 THEN GOTO fail_on_prox
-	    RETURN    
+	move_off_xy_prox:
+	    SK, "The tool is on an X or Y limit switch. Move it off the switch (keeping the bit above the Z-Zero plate), then Close to continue Z-Zeroing."
+	    RETURN
 	
 	check_plate_clearance:
 	    IF %($sb_zZeroCk) == 1 THEN GOTO fail_on_plate
 		RETURN
 	
 	fail_on_prox:
-		PAUSE "Z prox switch is already triggered. Cannot clear the tool. Possibly on other axis prox switch?Move Off and Retry."
+		PAUSE "A limit switch (X, Y or Z) is still triggered. Cannot Z-Zero. Move Off and Retry."
 		END
 	
 	fail_on_plate:
