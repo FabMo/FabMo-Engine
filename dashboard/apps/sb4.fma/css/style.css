@@ -749,20 +749,18 @@
     padding: 0;
 }
 
-/* "Retrieve Last": a small button at the right end of the preview line */
-#fi-modal .fi-preview {
+/* The bottom row: the Run / Close buttons at the left, "Retrieve Last" at the right */
+#fi-modal .fi-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-}
-
-#fi-modal .fi-preview code {
-    flex: 1 1 auto;
-    overflow-x: auto;
+    justify-content: space-between;
+    gap: 6px 10px;
 }
 
 #fi-modal .fi-last {
     flex: 0 0 auto;
-    margin-left: 10px;
+    margin-left: auto;
     padding: 1px 8px;
     font-family: inherit;
     font-size: 0.8rem;
