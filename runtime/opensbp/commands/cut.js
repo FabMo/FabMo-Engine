@@ -614,17 +614,17 @@ exports.interpolate_circle = function (
 //			- Spiral plunge with multiple passes
 //			- Pocketing
 //			- Pocketing with multiple passes
-//			- Rotation around the starting point
-//          - Define by center start point
+//			- * NOT IMPLEMENTED:Rotation around the starting point
+//          - * NOT IMPLEMENTED: Plunge axis
 //
 exports.CR = function (args) {
     // Cut a rectangle, per the OpenSBP Command Reference:
     //   CR, lenX, lenY, [O]ut-[I]n-[T]rue, direction, start corner, plunge, repetitions,
     //       pocket (2 = outside-in, 3 = inside-out), plunge from Z zero (1 = yes)
     // Tabbing (the SB3 value 1 for the pocket parameter) is not available in FabMo; any
-    // value other than 2 or 3 cuts the outline only. Rotation, spiral plunge and a center
-    // start point are not part of this command (an earlier version carried half-finished
-    // code for them, copied from the circle commands, that could never be reached).
+    // value other than 2 or 3 cuts the outline only. 
+    // **Spiral plunge is not currently part of this command -- could be implemented in the future
+    // **Rotation around starting point and Plunge axis choice are not implemented -- could be implemented in the future
     var n = 0.0;
     var CRstartX = this.cmd_posx;
     var CRstartY = this.cmd_posy;
@@ -659,6 +659,11 @@ exports.CR = function (args) {
 
     var feedrateXY = this.movespeed_xy * 60;
     var feedrateZ = this.movespeed_xy * 60;
+
+    // default to a square if the Y length is not specified
+    if (lenY === 0 || lenY === undefined) {
+        lenY = lenX;
+    }
 
     // Set order and directions based on starting corner
     if (stCorner == 1) {

@@ -600,6 +600,9 @@ SBPRuntime.prototype._loadConfig = function () {
     this.maxjerk_c = settings.c_maxjerk;
     this.safeZpullUp = settings.safeZpullUp;
     this.limits_on = config.machine.get("limits_on");  // ← add this line
+    // Software (file) limit checking: stays undefined unless SF changes it in this run
+    // (then SV stores it, see _saveDriverSettings).
+    this.softlimits_on = undefined;
     // Junction time and chordal tolerance live in the driver config. These stay undefined
     // unless VR changes them in this run (then SV stores them, see _saveDriverSettings).
     this.jt = undefined;
@@ -673,6 +676,19 @@ SBPRuntime.prototype._saveDriverSettings = async function (callback) {
             }.bind(this));
             if (this.machine) {
                 this.machine.limitsOverride = null;
+            }
+        }
+
+        // softlimits_on changed by SF in this run: store it in machine config. Once stored, the
+        // override has nothing left to do: clear it so file end does not put the old value back.
+        if (this.softlimits_on !== undefined) {
+            await new Promise(function (resolve, reject) {
+                config.machine.update({ softlimits_on: this.softlimits_on }, function (err) {
+                    if (err) { reject(err); } else { resolve(); }
+                });
+            }.bind(this));
+            if (this.machine) {
+                this.machine.softLimitsOverride = null;
             }
         }
 
@@ -939,7 +955,7 @@ SBPRuntime.prototype._update = function () {
 //      args - A list of the arguments that were provided with the command by the user (as strings)
 // Parameter types in sb3_commands.json whose values must evaluate to a number.
 // Option lists (opt), check boxes (ck), strings and the odd legacy types are not checked here.
-var NUMERIC_PARAM_TYPES = /^(dist|distm|distma|distmb|dista|distb|distr|distra|sng|int)$/;
+var NUMERIC_PARAM_TYPES = /^(dist|distm|distmz|distma|distmb|distmc|dista|distb|distr|distra|sng|int)$/;
 
 SBPRuntime.prototype._evaluateArguments = function (command, args) {
     // Scrub the argument list:  extend to the correct length, mark undefined values as undefined
@@ -1051,6 +1067,17 @@ SBPRuntime.prototype._breaksStack = function (cmd) {
                 var f = this[name];
                 if (f && f.length > 1) {
                     return true;
+                }
+            }
+            // VS does not break the stack when it changes move speeds only (its handler
+            // takes no callback, for exactly that reason). A VS that gives a jog speed
+            // (places 7-12) must: jog speeds are G2 settings, and G2 acts on a setting
+            // ahead of moves still queued, so the machine has to finish them first.
+            if (name === "VS") {
+                for (var vs_i = 6; vs_i < cmd.args.length; vs_i++) {
+                    if (cmd.args[vs_i] !== "" && cmd.args[vs_i] !== undefined) {
+                        return true;
+                    }
                 }
             }
             // An SO command targeting an output configured with "Notify for
@@ -3727,7 +3754,9 @@ SBPRuntime.prototype.evaluateSystemVariable = function (v) {
     // Handle traditional numeric system variables (e.g., %(71))
     var n = this._eval(v.expr);
     var def = sysvars[n];
-    if (def && (def.runtime || def.config)) {
+    // An entry marked "code" is worked out in the switch below, even if it also names a config
+    // value (which is then only there to tell the Fill-In sheet where the current value is).
+    if (def && !def.code && (def.runtime || def.config)) {
         if (def.runtime && this[def.runtime] !== undefined) {
             return this[def.runtime];
         }
@@ -3735,6 +3764,10 @@ SBPRuntime.prototype.evaluateSystemVariable = function (v) {
         var stored = config[path[0]].get(path[1]);
         for (var j = 2; j < path.length; j++) {
             stored = stored === undefined || stored === null ? undefined : stored[path[j]];
+        }
+        // On/off settings are 1/0 in OpenSBP, however they are stored
+        if (typeof stored === "boolean") {
+            return stored ? 1 : 0;
         }
         return stored;
     }
@@ -3769,6 +3802,11 @@ SBPRuntime.prototype.evaluateSystemVariable = function (v) {
 
         case 46: // Limit switches on/off: as set by VN in this run, else the stored setting
             return (this.limits_on !== undefined ? this.limits_on : config.machine.get("limits_on")) ? 1 : 0;
+
+        case 48: // Software limit checking on/off: as set by SF in this run, else the stored setting
+            return (this.softlimits_on !== undefined ? this.softlimits_on : config.machine.get("softlimits_on"))
+                ? 1
+                : 0;
 
         case 51: // Note that these all fall through to the last
         case 52:

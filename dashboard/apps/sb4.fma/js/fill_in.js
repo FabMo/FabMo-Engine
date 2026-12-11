@@ -14,7 +14,10 @@
  *                     parameter keeps its (empty) place in the command
  *   opts              a choice: shown as a drop-down list
  *   default,          the starting value (for a choice, the first item of
- *   default_desc      the list); also shown in its own column beside the field
+ *   default_desc      the list); also shown in its own column beside the field.
+ *                     For a parameter with a system variable the default shown
+ *                     is the value this tool's profile shipped with, where the
+ *                     profile has one (fiProfile below)
  *   range             shown as a note after the default (information only:
  *                     it is not enforced)
  *   sysvar            the parameter's system variable: where its current
@@ -46,6 +49,18 @@ var fiEnterDown = false; // ENTER went down in a field (see the key handlers bel
 var fiSysvars = {};
 $.getJSON("/opensbp/sysvars", function (data) {
     fiSysvars = data || {};
+});
+
+// What this tool's profile shipped with, for the system variables kept in the
+// config tree (/opensbp/sysvars/defaults): { units: "in", values: { n: value } }.
+// It is the "default" shown for a parameter that has a system variable -- the
+// tool's own original setting, in place of the one general figure in the
+// command table.
+var fiProfile = { units: "in", values: {} };
+$.getJSON("/opensbp/sysvars/defaults", function (data) {
+    if (data && data.values) {
+        fiProfile = data;
+    }
 });
 
 // The list's entry for a parameter ({} if it has none).
@@ -116,12 +131,40 @@ function fiLinear(def, config) {
 }
 
 // The default, as shown beside a field: "default 75", "default 1 = Limits ON".
-function fiDefault(p, scale) {
+// "profile" is the profile's own value for the parameter, already in the
+// current units, when there is one; it is shown in place of the table's.
+function fiDefault(p, scale, profile) {
+    var text, desc;
+    if (fiHasText(profile)) {
+        text = String(profile);
+        desc = String(p.default).trim() === text ? p.default_desc : "";
+        (p.opts || []).forEach(function (o) {
+            if (String(o.value) === text) {
+                desc = o.desc;
+            }
+        });
+        return window.t("sb4.fillin.default") + " " + text + (desc ? " = " + desc : "");
+    }
     if (!fiHasText(p.default)) {
         return "";
     }
-    var text = window.t("sb4.fillin.default") + " " + fiScaled(String(p.default).trim(), scale || 1);
+    text = window.t("sb4.fillin.default") + " " + fiScaled(String(p.default).trim(), scale || 1);
     return p.default_desc ? text + " = " + p.default_desc : text;
+}
+
+// The profile's value for a parameter, put into the current units ("" if the
+// profile has none). Lengths, speeds and jerks are converted when the profile
+// is in the other unit system.
+function fiProfileValue(p, def, config) {
+    var val = fiProfile.values[p.sysvar];
+    if (val === undefined || val === null || !def.config) {
+        return "";
+    }
+    var units = config && config.machine && config.machine.units;
+    if (typeof val === "number" && fiLinear(def, config) && units && units !== fiProfile.units) {
+        val = Number((val * (units === "mm" ? 25.4 : 1 / 25.4)).toPrecision(4));
+    }
+    return String(val);
 }
 
 // The allowed range, as shown beside a field. For information: not enforced.
@@ -144,8 +187,8 @@ function fiRange(p, scale) {
 
 // Fill the notes cell of a row: the default in its own column, then the range.
 // The cell is left empty when there is neither.
-function fiFillNote($note, p, scale) {
-    var dflt = fiDefault(p, scale);
+function fiFillNote($note, p, scale, profile) {
+    var dflt = fiDefault(p, scale, profile);
     var range = fiRange(p, scale);
     $note.empty();
     if (dflt || range) {
@@ -188,9 +231,9 @@ function fiBuildRows(command) {
 
         if (choices) {
             $field = $("<select></select>");
-            if (fiSetting) {
-                $field.append($("<option></option>").val("").text(window.t("sb4.fillin.no_change")));
-            } else if (!fiHasText(p.default)) {
+            if (fiSetting || !fiHasText(p.default)) {
+                // For a setting this blank is only a place holder until the
+                // current value arrives (fiShowCurrent then takes it away).
                 $field.append($("<option></option>").val("").text(""));
             }
             choices.forEach(function (c) {
@@ -214,6 +257,7 @@ function fiBuildRows(command) {
         );
     });
 
+    fiShowLastButton();
     fiShowCurrent(command);
 }
 
@@ -253,8 +297,9 @@ function fiShowCurrent(command) {
             if (!$f.length) {
                 return;
             }
-            if (mm && fiLinear(def, config)) {
-                fiFillNote($("#fi_" + (i + 1) + "_note"), p, 25.4);
+            var profile = fiProfileValue(p, def, config);
+            if (profile !== "" || (mm && fiLinear(def, config))) {
+                fiFillNote($("#fi_" + (i + 1) + "_note"), p, mm && fiLinear(def, config) ? 25.4 : 1, profile);
             }
             var val = def.config ? lookup(config, def.config) : lookup(status, def.status);
             if (val === undefined || val === null || typeof val === "object") {
@@ -265,6 +310,26 @@ function fiShowCurrent(command) {
             }
             if ($f.val() !== $f.attr("data-initial")) {
                 return; // already being edited
+            }
+            if (typeof val === "boolean") {
+                val = val ? 1 : 0; // on/off settings are 1/0 in OpenSBP
+            }
+            if (def.config === "machine.units") {
+                val = val === "mm" ? 1 : 0; // as system variable 25 reports it (SU)
+            }
+            if ($f.is("select")) {
+                // A choice shows the current value itself, not "(no change)"
+                var has = $f.find("option").filter(function () {
+                    return this.value === String(val);
+                }).length;
+                if (!has) {
+                    $f.append($("<option></option>").val(String(val)).text(String(val)));
+                }
+                $f.find("option")
+                    .filter(function () {
+                        return this.value === "";
+                    })
+                    .remove();
             }
             $f.val(String(val)).attr("data-initial", String(val));
         });
@@ -305,6 +370,78 @@ function fiAssemble() {
         vals.pop();
     }
     return vals.length ? fiCmd + ", " + vals.join(", ") : fiCmd;
+}
+
+// RETRIEVE LAST: the parameters a command was last run with from this Console.
+// Kept in the browser (localStorage), one entry per command, written by sendCmd
+// (sb_app.js) for every command it sends -- from a sheet or typed.
+var FI_LAST_KEY = "fabmo_sb4_fi_last";
+
+function fiLastAll() {
+    try {
+        return JSON.parse(localStorage.getItem(FI_LAST_KEY) || "{}") || {};
+    } catch (e) {
+        return {};
+    }
+}
+
+// Remember a command line as sent ("CC, 5, T, 1"). Only commands that have a
+// sheet are kept, and only when at least one parameter was given.
+function fiRememberLast(line) {
+    var m = /^\s*([A-Za-z][A-Za-z0-9#])\s*,(.*)$/.exec(String(line || "").split("\n")[0]);
+    if (!m) {
+        return;
+    }
+    var command = m[1].toUpperCase();
+    var vals = m[2].split(",").map(function (v) {
+        return $.trim(v);
+    });
+    var given = vals.some(function (v) {
+        return v !== "";
+    });
+    if (!given || !fiParams(command).length) {
+        return;
+    }
+    try {
+        var all = fiLastAll();
+        all[command] = vals;
+        localStorage.setItem(FI_LAST_KEY, JSON.stringify(all));
+    } catch (e) {
+        // storage not available (private mode, ...): there is just no "last"
+    }
+}
+
+// Show the button only when the open command has something to retrieve.
+function fiShowLastButton() {
+    $("#fi_last").toggle(!!(fiCmd && fiLastAll()[fiCmd]));
+}
+
+// Write the last-used parameters onto the pad. A parameter that was left out
+// last time is not touched, so the rest of the pad stays as it is.
+function fiRetrieveLast() {
+    var vals = fiCmd && fiLastAll()[fiCmd];
+    if (!vals) {
+        return;
+    }
+    $("#fi-modal .fi-field").each(function () {
+        var $f = $(this);
+        var v = vals[Number($f.attr("data-idx"))];
+        if (v === undefined || v === "") {
+            return;
+        }
+        if ($f.is("select")) {
+            var has = $f.find("option").filter(function () {
+                return this.value.toUpperCase() === v.toUpperCase();
+            });
+            if (has.length) {
+                v = has.first().val();
+            } else {
+                $f.append($("<option></option>").val(v).text(v));
+            }
+        }
+        $f.val(v);
+    });
+    fiSync();
 }
 
 // Put the pad's command on the Command Line and in the sheet's preview line,
@@ -355,6 +492,32 @@ $(document).ready(function () {
             // onto the Command Line again.
             $(this).blur();
             $("#btn_ok_run").click();
+        }
+    });
+    // RETRIEVE LAST: the button; ALT-L anywhere on the sheet; and plain L while the
+    // keyboard is on the Command Line, which with a sheet open only mirrors the pad.
+    // (Plain L is left alone in the pad's own fields, where it may be part of a value.)
+    $("#fi_last").on("click", function (e) {
+        e.preventDefault();
+        fiRetrieveLast();
+    });
+    function fiLastKey(e) {
+        var isL = e.key === "l" || e.key === "L";
+        if (!isL || !fiCmd || e.ctrlKey || e.metaKey || !$("#fi_last").is(":visible")) {
+            return false;
+        }
+        return e.altKey || e.target.id === "cmd-input";
+    }
+    $(document).on("keydown", "#fi-modal, #cmd-input", function (e) {
+        if (fiLastKey(e)) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            fiRetrieveLast();
+        }
+    });
+    $(document).on("keyup", "#cmd-input", function (e) {
+        if (fiLastKey(e)) {
+            e.stopImmediatePropagation();
         }
     });
     $("#fi-modal form").on("submit", function (e) {
