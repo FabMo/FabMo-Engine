@@ -697,7 +697,7 @@
                 <img id="sb-logo" src="./assets/image6b_transparent.png">
             </div>
             <div class="sb4-footer-text">
-                <p data-i18n="sb4.hints.shortcuts">[ ESC backs out; 'K' opens Keypad; F11 (or right-click) exits fullscreen ]</p>
+                <p data-i18n="sb4.hints.shortcuts">[ ESC backs out; 'K' opens Keypad; 'U' opens Calculator; F11 (or right-click) exits fullscreen ]</p>
                 <p><span data-i18n="sb4.workflow.tooltip_checklist_prefix">Click to download a detailed workflow</span> <span class="tooltiplink" id="ck-list" data-i18n="sb4.workflow.checklist">Checklist</span></p>
                 <p id="copyright"><span data-i18n="sb4.footer.copyright">&copy; Copyright ShopBot Tools 2026.</span></p>
             </div>
@@ -963,13 +963,16 @@
                 <div id="fill_in_table"><div class="fi-listing"></div></div>
             </div>
 
-            <div class="fi-preview" id="fi_preview_row"><code id="fi_preview"></code><a class="fi-last" id="fi_last" role="button" tabindex="0" style="display:none" data-i18n-title="sb4.fillin.retrieve_last_tooltip" title="Fill in the parameters this command was last run with (L)" data-i18n-html="sb4.fillin.retrieve_last">Retrieve <u>L</u>ast</a></div>
+            <div class="fi-preview" id="fi_preview_row"><code id="fi_preview"></code></div>
 
+            <div class="fi-actions">
             <ul class="button-group">
                 <li><a class="secondary button fi-button" role="button" id="btn_ok_run" tabindex="0" style="background-color:green; color:white" data-i18n="sb4.fillin.ok_run">OK-RUN</a></li>
                 <li><a class="secondary button fi-button" role="button" id="btn_adv_file" data-i18n-title="sb4.fillin.advanced_tooltip" title="handle in Job Manager; Queue, Preview, Edit, Scale, etc.." data-i18n="sb4.fillin.advanced">Advanced Functions</a></li>
                 <li><a class="secondary button fi-button" role="button" id="btn_cmd_quit" data-i18n="sb4.fillin.close">Close</a></li>
             </ul>
+                <a class="fi-last" id="fi_last" role="button" tabindex="0" style="display:none" data-i18n-title="sb4.fillin.retrieve_last_tooltip" title="Fill in the parameters this command was last run with (L)" data-i18n-html="sb4.fillin.retrieve_last">Retrieve <u>L</u>ast</a>
+            </div>
         </div>
       </form>
 

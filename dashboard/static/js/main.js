@@ -3325,7 +3325,8 @@ $(".icon_sign_out").on("click", function (e) {
 });
 
 // ========================================================================================= CALCULATOR
-// Lightweight calculator modal driven by the sidebar Calculator icon. Backed
+// Lightweight calculator modal driven by the sidebar Calculator icon, and by
+// the single-key "U" shortcut (events.js), which clicks that icon. Backed
 // by POST /eval, which uses the OpenSBP parser + evaluator — so expressions
 // can include the full math library (SIN, SQRT, ROUND, ...), constants (PI),
 // MOD, and references to live variables ($persistent, &temp, %(N), %config.path).
@@ -3345,6 +3346,16 @@ $(".icon_sign_out").on("click", function (e) {
     function closeCalculator() {
         $(".calc-modal").hide();
         $(".calc-modal-dim").hide();
+        // Hand the keyboard back to the app, so that after the "U" shortcut
+        // typing carries on where it was (the Console's command line, ...).
+        try {
+            var appFrame = document.getElementById("app-iframe");
+            if (appFrame && appFrame.contentWindow) {
+                appFrame.contentWindow.focus();
+            }
+        } catch (e) {
+            // no app loaded: nothing to hand back to
+        }
     }
     function insertAtCursor(textarea, insertion) {
         var start = textarea.selectionStart, end = textarea.selectionEnd;

@@ -90,11 +90,27 @@ function postSbpAction(action) {
 function sb4IsTypingTarget(el) {
     if (!el || el === document.body) { return false; }
     if (el.id === "cmd-input" || el.id === "insert-input") { return false; }
+    if (el.id === "file_txt_area") { return false; }     // the file window is display only
     var tag = (el.tagName || "").toLowerCase();
     return tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable === true;
 }
 function sb4TypingElsewhere() {
     return sb4IsTypingTarget(document.activeElement);
+}
+
+// Working in a Shop Tool: an open shop tool panel (or its camera view) keeps
+// the keyboard for as long as the user is pressing things inside it - its
+// buttons and drawings as well as its fields - so the command line does not
+// take focus back half way through setting up a cut. The last press decides:
+// one inside the open tool engages this, one anywhere else (or ESC) ends it.
+// The flag is set on the way down (init_setActions.js), ahead of the focus
+// change the press causes.
+var sb4ShopToolEngaged = false;
+function sb4InShopTool(el) {
+    return $(el).closest(".ts-st-panel, #st-ar-stage").filter(":visible").length > 0;
+}
+function sb4ShopToolBusy() {
+    return sb4ShopToolEngaged && $(".ts-st-panel:visible, #st-ar-stage:visible").length > 0;
 }
 
 // Try and Keep Focus in the Command Input Box; except when it should not be
@@ -108,6 +124,9 @@ function setSafeCmdFocus(site) {     // too easy to walk on Manual Keypad (not s
         return;
     }
     if (sb4TypingElsewhere()) {
+        return;
+    }
+    if (sb4ShopToolBusy()) {
         return;
     }
     if ($(".ts-modal-backdrop:visible").length) {

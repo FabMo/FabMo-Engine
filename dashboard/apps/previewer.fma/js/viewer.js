@@ -1452,7 +1452,22 @@ module.exports = function(container) {
     self.setMetric(self.isMetric());
     self.path.metric = (self.isMetric());
     updateUnitLabels();
-    if (status) {self.path.position = [status.posx, status.posy, status.posz]};
+    if (status) {self.setStartPosition([status.posx, status.posy, status.posz])};
+  }
+
+  // The tool's current work location: where the path (and the cone) starts.
+  // Given at start-up and again whenever the machine is idle, so a move made
+  // with the Keypad after the preview was opened is picked up. See path.js.
+  self.setStartPosition = function (position) {
+    if (!position || !self.path) return;
+    var p = [];
+    for (var i = 0; i < 3; i++) {
+      if (typeof position[i] !== 'number' || !isFinite(position[i])) return;
+      p.push(position[i]);
+    }
+    var was = self.path.startPosition;
+    if (was && was[0] === p[0] && was[1] === p[1] && was[2] === p[2]) return;
+    self.path.setStartPosition(p);
   }
 
 
@@ -1565,8 +1580,10 @@ module.exports = function(container) {
       }
       t = moves[best].timeNearest(position);
 
-      // Off-path motion: the entry jog (the preview's path starts at
-      // 0,0,0, but the real tool rapids in from wherever it was parked)
+      // Off-path motion: an entry jog from somewhere other than where
+      // the preview's path starts (the path starts where the tool was
+      // when last seen idle, which is normally right, but another job or
+      // a first move that could not be re-aimed can leave it out of date)
       // or a keypad reposition during a feedhold. There is nothing on
       // the path to project onto, so track reality: park the path state
       // where it is and put the cone on the reported position. As the
@@ -2041,6 +2058,12 @@ module.exports = function(container) {
     progress: pathProgress,
     partial: pathPartial,
     position: updatePosition,
+    duration: function (duration) {
+      // The first move was re-aimed at the tool's location (path.js); the
+      // timeline's length follows. Not setTimelineDuration(): that would
+      // also drop the slider's zoom.
+      if (self.gui) self.gui.timelineDuration = duration;
+    },
     update: self.refresh,
     materialUpdate: function(start, end, isArcSegment) {
       if (!self.material) return;

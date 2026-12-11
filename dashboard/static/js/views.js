@@ -123,6 +123,30 @@ define(function (require) {
         show: function () {
             $(this.el).css("visibility", "visible");
             this.is_visible = true;
+            this.giveFocus();
+        },
+        // Hand the keyboard to the app that has just been shown. The click
+        // on the menu (or the ESC) that brought the app up leaves focus in
+        // the dashboard's own document, and an app that lives on its
+        // keyboard - the Console's command line - stays dead until the
+        // user clicks into it. Not while the user is in a dashboard field,
+        // or a dashboard dialog or the Keypad is up and wants the keyboard.
+        giveFocus: function () {
+            var active = document.activeElement;
+            if (active && $(active).is("input, textarea, select, [contenteditable]") && $(active).is(":visible")) {
+                return;
+            }
+            if ($(".newModal").is(":visible") || $(".manual-drive-modal").is(":visible")) {
+                return;
+            }
+            try {
+                if (this.iframe && this.iframe[0] && this.iframe[0].contentWindow) {
+                    this.iframe[0].focus();
+                    this.iframe[0].contentWindow.focus();
+                }
+            } catch (e) {
+                // detached frame: nothing to hand focus to
+            }
         },
         hide: function (arg) {
             $(this.el).css("visibility", "hidden");
