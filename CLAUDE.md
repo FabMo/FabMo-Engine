@@ -117,6 +117,17 @@ Rules that must stay true:
 - State reaches the dashboard by `machine.emit("change", "support")`. No
   client polling.
 
+## Tool finder
+
+`find_my_tool.js` posts the tool's name and private IPv4 addresses to the
+finder service on labs (`https://labs.shopbottools.com/find`, repo
+`fabmo-tool-finder`) every five minutes and when its addresses change, so the
+"find my tool" page can list it for people behind the same public address.
+Engine config `find_my_tool` ("on"/"off"; General tab, "Tool Finder") turns it
+off; `find_my_tool_url` points it at a test copy. Only private addresses may be
+sent, never 192.168.44.1 / 192.168.42.1 or a tunnel address. The page probes
+`GET /network/identity`, which must stay reachable without sign-in.
+
 ## Status pipeline (G2 → browser) — the classic silent failure
 
 ```

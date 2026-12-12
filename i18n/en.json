@@ -256,6 +256,10 @@
         },
         "general": {
             "legend": "General Settings",
+            "find_my_tool": "Tool Finder",
+            "find_my_tool_tooltip": "When on, the tool reports its name and local network address to<br>labs.shopbottools.com so the \"find my tool\" page there can list it<br>for people on the same network. Nothing else is sent.<br>",
+            "find_my_tool_on": "On",
+            "find_my_tool_off": "Off",
             "machine_name": "Machine Name",
             "machine_name_tooltip": "The name of your tool. Displayed on the dashboard, used as the WiFi AP name, and as the Avahi .local hostname (e.g. MyTool.local).<br>To change the Machine Name go to the FabMo-Updater's \"Settings\" panel (Software section &rarr; \"Advanced\" button, then \"Settings\").",
             "machine_profile": "Machine Profile",
