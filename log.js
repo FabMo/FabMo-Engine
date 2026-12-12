@@ -104,6 +104,36 @@ FlightRecorder.prototype.record = function(channel, dir, data) {
   })
 }
 
+// Record a note from the engine itself, in line with the G2 traffic.
+// Notes have dir 'note' and channel 'E'; they are not G2 data and a replayer
+// should skip them.
+// tag  - what kind of note this is
+// text - the note
+// A note that follows another note with the same tag replaces it instead of
+// adding a record, so something that repeats while the tool sits idle (the
+// heartbeat) cannot push the real traffic out of the ring. The first time is
+// kept in 'since'.
+FlightRecorder.prototype.note = function(tag, text) {
+  var t = new Date().getTime();
+  var last = this.getLatest();
+  if(last && last.dir === 'note' && last.tag === tag) {
+    last.time = t;
+    last.data = text;
+    return;
+  }
+  if(this.records.length >= FLIGHT_RECORDER_MAX_RECORDS) {
+    this.records.shift();
+  }
+  this.records.push({
+    'time' : t,
+    'data' : text,
+    'dir' : 'note',
+    'channel' : 'E',
+    'tag' : tag,
+    'since' : t
+  })
+}
+
 // Return the most recently recorded record.
 FlightRecorder.prototype.getLatest = function() {
 	if(this.records.length === 0) { return null; }
@@ -116,15 +146,23 @@ var newRecords = []
 	if(this.records.length > 0) {
 		var startTime = this.records[0].time;
 		this.records.forEach(function(record) {
-			newRecords.push({
+			var out = {
 				't' : record.time-startTime,
 				'ch' : record.channel,
 				'dir' : record.dir,
 				'data' : record.data, /*new Buffer(record.data).toString('base64')*/
-			});
+			};
+			if(record.dir === 'note') {
+				out.tag = record.tag;
+				out.since = record.since-startTime;
+			}
+			newRecords.push(out);
 		}.bind(this));
 	}
   this.info.endTime = new Date().toISOString();
+  // Wall-clock time of the record at t=0, so every 't' can be turned into a
+  // time of day and matched against the engine log.
+  this.info.firstRecordTime = this.records.length > 0 ? new Date(this.records[0].time).toISOString() : null;
 	var flight = {
 		records : newRecords,
 	    info : this.info
@@ -225,8 +263,13 @@ Logger.prototype.write = function(level, msg) {
 			console.log(level + ': ' + msg+' ['+this.name+']');
 		}
 
-		// Circular log buffer that maintains the last LOG_BUFFER_SIZE messages
-		log_buffer.push(buffer_msg);
+		// Circular log buffer that maintains the last LOG_BUFFER_SIZE messages.
+		// Each line carries the time it was written (UTC). The saved logs and
+		// the diagnostic bundle are made from this buffer, and without a time
+		// on each line there is no way to line an engine event up with the
+		// G2 flight log, the kernel log, or what the operator saw. The console
+		// output is left alone: the system journal stamps that itself.
+		log_buffer.push(new Date().toISOString() + ' ' + buffer_msg);
 		while(log_buffer.length > LOG_BUFFER_SIZE) {
 			log_buffer.shift();
 		}
@@ -290,7 +333,7 @@ Logger.prototype.uncaught = function(err) {
 		console.log("UNCAUGHT EXCEPTION");
 		console.log(err.stack);
 	}
-	log_buffer.push("UNCAUGHT EXCEPTION");
+	log_buffer.push(new Date().toISOString() + " UNCAUGHT EXCEPTION");
 	log_buffer.push(err.stack);
 }
 
@@ -577,6 +620,14 @@ var saveCurrentFlightLog = function(source, callback) {
 	}
 };
 
+// Add an engine note to the flight recording (see FlightRecorder.note).
+var flightNote = function(tag, text) {
+	if(flightRecorder) {
+		flightRecorder.note(tag, text);
+	}
+};
+
+exports.flightNote = flightNote;
 exports.saveCurrentFlightLog = saveCurrentFlightLog;
 exports.getFlightLog = getFlightLog;
 exports.FlightRecorder = FlightRecorder;

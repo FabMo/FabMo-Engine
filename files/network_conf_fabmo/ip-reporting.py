@@ -57,11 +57,12 @@ class NetworkConfigApp:
         frame = tk.Frame(self.root)
         frame.pack(padx=10, pady=10)
         self.ip_var = tk.StringVar()
+        self.local_var = tk.StringVar()
 
         # Set the window position to top right corner
         screen_width = self.root.winfo_screenwidth()
         window_width = 500
-        window_height = 220
+        window_height = 245
         x_position = screen_width - window_width - 50
         self.root.geometry(f"{window_width}x{window_height}+{x_position}+100")         
 
@@ -70,7 +71,11 @@ class NetworkConfigApp:
         mode_label1.pack(pady=5)
 
         ip_label = tk.Label(frame, textvariable=self.ip_var, font=("Arial", 18))
-        ip_label.pack(pady=5)
+        ip_label.pack(pady=(5, 0))
+
+        # The tool's name on the network; works where the PC cannot use the IP address.
+        local_label = tk.Label(frame, textvariable=self.local_var, font=("Arial", 12))
+        local_label.pack(pady=(0, 5))
 
         mode_label2 = tk.Label(frame, text="- When switching wired connections wait 10 sec\n after disengaging before connecting new cable.", font=("Arial", 12))
         mode_label2.pack(pady=5)
@@ -115,6 +120,15 @@ class NetworkConfigApp:
 
     def update_avahi_hostname(self, name):
         hostname = self._sanitize_hostname(name)
+        self.local_var.set(f"or  http://{hostname}.local")
+        # Nothing to do if avahi already has this name: restarting it takes
+        # the tool off mDNS for a few seconds, and this runs at every start.
+        try:
+            with open('/etc/avahi/avahi-daemon.conf') as conf:
+                if re.search(rf'^host-name={re.escape(hostname)}\s*$', conf.read(), re.M):
+                    return
+        except OSError:
+            pass
         try:
             subprocess.run(
                 ['sudo', 'sed', '-i', f's|^host-name=.*|host-name={hostname}|', '/etc/avahi/avahi-daemon.conf'],
@@ -182,22 +196,27 @@ class NetworkConfigApp:
             syslog.syslog(f"Failed to write WiFi information to {file_path}: {e }")
 
     def change_ssid(self, new_ssid):
+        # Record the name in the access point's profile (and hostapd.conf).
+        #
+        # The access point is NOT taken down and brought back up here any more.
+        # It shares the one radio with a joined wifi network, so every bounce
+        # also disturbed that network, and this ran on every change of the
+        # name worked out below -- that is, on every flicker of the Ethernet
+        # or wifi state. The engine decides when the access point is on the
+        # air (network/linux/raspberry-pi/ap_policy.js) and gives it the
+        # current name when it brings it up.
         ap_connection_name = "wlan0_ap"  # Replace with your actual connection name
         cmd_modify = f"nmcli con modify {ap_connection_name} 802-11-wireless.ssid {new_ssid}"
-        cmd_down = f"nmcli con down {ap_connection_name}"
-        cmd_up = f"nmcli con up {ap_connection_name}"
         # Also keep hostapd.conf in sync so standalone hostapd broadcasts the same SSID
         cmd_hostapd_ssid = f"sed -i \"s|^ssid=.*|ssid={new_ssid}|\" /etc/hostapd/hostapd.conf"
         try:
             subprocess.run(cmd_modify, shell=True, check=True)
             subprocess.run(cmd_hostapd_ssid, shell=True, check=False)  # non-fatal
-            subprocess.run(cmd_down, shell=True, check=True)
-            subprocess.run(cmd_up, shell=True, check=True)
-            syslog.syslog(f"###=> Changing AP Name; NewName={new_ssid}")
-            print(f"###=> Changing AP Name; NewName={new_ssid}")
+            syslog.syslog(f"AP name recorded as {new_ssid}")
+            print(f"AP name recorded as {new_ssid}")
         except subprocess.CalledProcessError as e:
-            syslog.syslog(f"###=> Error changing AP Name: {e}")
-            print(f"###=> Error changing AP Name: {e}")
+            syslog.syslog(f"Failed to record AP name: {e}")
+            print(f"Failed to record AP name: {e}")
 
     # -------------------------------------------------------------  Main Loop
     def update_ip_display(self):

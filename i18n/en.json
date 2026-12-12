@@ -196,6 +196,10 @@
             "title": "Stop Input Activated!",
             "message": "Please release any Stop Input before continuing."
         },
+        "resume_refused": {
+            "drive_fault": "Resume was not accepted: the drive fault is still active. Clear the fault at the drive, then press Resume again.",
+            "stop_input": "Resume was not accepted: a Stop Input is still active. Release it, then press Resume again."
+        },
         "logout": {
             "title": "Log Out?",
             "message": "Are you sure you want to sign out of this machine?"
@@ -256,6 +260,10 @@
         },
         "general": {
             "legend": "General Settings",
+            "find_my_tool": "Tool Finder",
+            "find_my_tool_tooltip": "When on, the tool reports its name and local network address to<br>labs.shopbottools.com so the \"find my tool\" page there can list it<br>for people on the same network. Nothing else is sent.<br>",
+            "find_my_tool_on": "On",
+            "find_my_tool_off": "Off",
             "machine_name": "Machine Name",
             "machine_name_tooltip": "The name of your tool. Displayed on the dashboard, used as the WiFi AP name, and as the Avahi .local hostname (e.g. MyTool.local).<br>To change the Machine Name go to the FabMo-Updater's \"Settings\" panel (Software section &rarr; \"Advanced\" button, then \"Settings\").",
             "machine_profile": "Machine Profile",
@@ -1406,7 +1414,7 @@
             "wifi_label": "Wifi:",
             "ap_mode_label": "AP Mode:",
             "toggle_wifi_power_tooltip": "Toggle Wifi Power",
-            "toggle_ap_mode_tooltip": "Toggle AP Mode Presence"
+            "toggle_ap_mode_tooltip": "AP Mode is the tool's own wifi network. It is used only when no other network is connected."
         },
         "status": {
             "on": "ON",
@@ -1449,8 +1457,8 @@
             "connect_success_description": "<p>Access your tool on Wifi network:<br>  &nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp{name} at IP:  {address}<p>",
             "remove_ethernet_description": "To remove a LAN or direct PC interface; disconnect the Ethernet cable from your tool. Always allow 10 seconds before reconnecting another cable.",
             "disconnect_wifi_title": "Disconnect and forget this Wifi Interface ?",
-            "turn_off_ap_title": "Turn Off AP (Access Point) Mode ?",
-            "start_ap_title": "Start AP (Access Point) Mode ?",
+            "turn_off_ap_title": "Turn Off AP (Access Point) Mode ? It will not come on by itself, even with no other network connected.",
+            "start_ap_title": "Start AP (Access Point) Mode now ? It stays on until the tool restarts. After that it comes on only when no other network is connected.",
             "turn_off_wifi_title": "Turn Off Wifi ?",
             "turn_off_wifi_warning": "<p>WARNING! This action also turns off AP Mode and IP address display. All Wifi Access will be eliminated!<br><p>",
             "turn_on_wifi_title": "Turn On Wifi ?"

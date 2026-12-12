@@ -947,6 +947,17 @@ Engine.prototype.start = function (callback) {
                 callback(null);
             },
 
+            // Tell the tool finder on labs where this tool is, so people on the
+            // same network can find it from a web page (see find_my_tool.js).
+            function start_find_my_tool(callback) {
+                try {
+                    require("./find_my_tool").start();
+                } catch (e) {
+                    log.warn("Tool finder check-in not started: " + e.message);
+                }
+                callback(null);
+            },
+
             // Start the USB-drive manager to track whether there is a USB drive inserted;
             // ... presence or absence will be used to set the search location for job file loading.
             function start_usb_drive_manager(callback) {
@@ -1189,6 +1200,12 @@ Engine.prototype.start = function (callback) {
                     res.header("Access-Control-Allow-Origin", "*");
                     res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
                     res.header("Access-Control-Allow-Headers", "Content-Type, X-Requested-With, Authorization");
+                    // A page on a public site (the tool finder on labs) asking a
+                    // browser to reach this tool on the local network: Chrome's
+                    // preflight asks for this, and refuses the request without it.
+                    if (req.header("Access-Control-Request-Private-Network")) {
+                        res.header("Access-Control-Allow-Private-Network", "true");
+                    }
                     return next();
                 });
                 // Respond to CORS preflight requests from the updater (port+1); headers already set by crossOrigin middleware
