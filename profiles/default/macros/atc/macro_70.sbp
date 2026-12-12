@@ -178,11 +178,13 @@ $smallBackOffUU[] = 0.15
 $bigBackOffUU[] = 2.0
 
 'Inputs
+' ($ToolBar_Sensor is the tool bar input, normally 9 on the PRS5 ATC; $ToolBar_Status is the
+'  system variable that reads it, 50 + the input number. Macro 671 waits on it for the bar to lift.)
 $ZZero_Sensor = 1    'EXPOSE
 $X_Prox = 2			 'EXPOSE
 $Y_Prox = 3			 'EXPOSE
 $Z_Prox = 5			 'EXPOSE
-$ToolBar_Sensor = 12  'EXPOSE
+$ToolBar_Sensor = 9  'EXPOSE
 $Tool_Sensor = 7     'EXPOSE 
 $DrawBar_Sensor = 8  'EXPOSE
 
@@ -190,7 +192,7 @@ $ZZero_Status = 51   'EXPOSE
 $X_Prox_Status = 53  'EXPOSE
 $Y_Prox_Status = 53  'EXPOSE
 $Z_Prox_Status = 53  'EXPOSE
-$ToolBar_Status = 62  'EXPOSE
+$ToolBar_Status = 59  'EXPOSE
 $Tool_Sensor_Status = 57  'EXPOSE
 $Drawbar_Sensor_Status = 58  'EXPOSE
 
