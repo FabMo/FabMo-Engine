@@ -4,9 +4,47 @@
 ' ATC Calibration; records location of all the tool clips.
 ' Brian Owen
 
+' Checkpoints -------------------------------------------------------------------
+' A calibration that stops part way (a probe misses, the clip falls off, a motor
+' faults, someone quits) does not have to start over.
+'   - A probe that fails on a clip is offered again on the spot.
+'   - If the file ends anyway, the next run offers to pick up where this one
+'     stopped. Clips already measured are already stored in $toolsUU and are
+'     not measured again.
+' The checkpoint lives in these &c674_ variables. They are not saved to disk:
+' they last until FabMo restarts (or an SL command clears them).
+'   &c674_stage   0 = nothing to resume
+'                 1 = clip height measured; stylus (drill rod) not yet set up
+'                 2 = measuring clips; &c674_done of &c674_count are finished
+'                 3 = all clips measured; Z zero plate location still to set
+'   &c674_mX/mY/mZ  where probing of the next clip starts, in machine
+'                 coordinates (location + working offset), so the point is
+'                 still right after the machine has been homed again
+'   &c674_stylus  stylus tip to clip base, measured on the first clip
+'   &c674_fail    why the last probe failed (0 = it did not)
+
 ' Main =========================================================================
 CN,75
 &u = %(25) 
+VN,0																			' >> Turn off limit switches for the whole calibration (set again after homing, which may turn them back on)
+
+&c674_stage := 0
+&c674_u := &u
+IF &c674_u != &u THEN &c674_stage = 0											' >> Units changed since the checkpoint: its numbers no longer apply
+IF &c674_stage == 0 THEN GOTO FRESH_START
+
+' --- A calibration was interrupted: offer to continue it ---
+&c674_next = &c674_done + 1
+&c674_msg = "a calibration was interrupted with " + &c674_done + " of " + &c674_count + " clips measured. Continue it from clip #" + &c674_next + "?"
+IF &c674_stage == 1 THEN &c674_msg = "a calibration was interrupted after the clip height was measured, before any clip was located. Continue it from there?"
+IF &c674_stage == 3 THEN &c674_msg = "a calibration was interrupted with all " + &c674_count + " clips measured; only the Z Zero Plate location was left. Continue it from there?"
+&last_YN = "YES"
+DIALOG "ATC Calibration: " + &c674_msg + " <br>(Answer No to start over. Only continue if the drill rod has not been moved in its collet.)", OKTEXT="Continue ...", INPUT="&last_YN"	' >> The message must start with text: a line that starts with a variable is read as "ask for this variable"
+IF &last_YN == "YES" THEN GOTO RESUME
+&c674_stage = 0
+
+FRESH_START:
+&c674_done = 0
 SO, $ToolBar,0																	' >> Tool Bar will lower if up.
 C3																				' >> Home machine in XYZ first. 
 VN,0																			' >> Turn off limit switches
@@ -15,6 +53,7 @@ JS, $xyJogUU[&u], $zJogUU[&u]   																' >> Set Jog speeds
 PAUSE "How many positions exist on your toolbar" &count							' >> Maybe user does not want to use all 7 positions...so give them a choice.
 $ATC.numClips = &count															' >> Update ATC settings based on user selection	
 $ATC.numClips = $ATC.numClips * 1
+&c674_count = $ATC.numClips
 PAUSE "Insert an empty tool holder in the spindle (no collet or nut)... (M-0051)"
 PAUSE "...Insert an empty tool holder upside down in the #1 clip (no collet or nut)... (M-0052)"
 
@@ -30,26 +69,17 @@ PAUSE "Place one end of the calibration clip on the pull stud on tool holder in 
 IF %($sb_zZeroCk) == 1 THEN GOSUB CONTACT_TRIGGERED_ERROR						' >> We're about to lower the empty tool holder to touch the inverted tool holder in the clip. If input 1 is already triggered then we have a problem
 &check = %(3) - %(106)															' >> Calculate max Z travel for probe move
 PZ, &check,  $xySlowUU[&u], $sb_zZeroNum 												' >> Try to touch tool holders together
-'IF &Debug = 1 THEN PAUSE "Press OK"
-'IF %(3) <= &check THEN MZ,%(3) + $smallBackOff									' >> If we didn't make contact -- let's back off just in case the problem was a lack of electical continuity and we've crashed
 IF %(3) <= &check THEN GOSUB CONTACT_ERROR										' >> Exit on error
 
 'Set Clip Height
-&Z_clipbase = %(3) - $ATC_holderHeightUU[&u] + %(9)											' >> If we succeeded in making contact, we record the current position for use later
+&c674_Zclipbase = %(3) - $ATC_holderHeightUU[&u] + %(9)											' >> If we succeeded in making contact, we record the current position for use later
 JZ, %(3) + $smallBackOffUU[&u]  														' >> Back off to break contact
-'JY,%(2) + $ToolBar_Probe_Offset													' >> Shift over in the Y to prepare for user to insert tool holder with drill rod
-&start_X = %(1)																	' >> Record X start position
-&start_Y = %(2)																	' >> Record Y start position
-&start_Z = %(3)																	' >> Record Z start position
-&alignment_height = %(3) - $ATC_holderAlignmentHeightUU[&u] - $smallBackOffUU[&u]			' >> Calculate correct z position for plunge
-
-'IF &Debug = 1 THEN PAUSE "Press OK"
-'IF %(2) >= &check THEN MY,%(2) - $smallBackOff									' >> If we went too far without contact -- first back off in case we crashed
-'IF %(2) >= &check THEN GOSUB CONTACT_ERROR										' >> Then exit on error.
 
 JZ, %(3) + $safe_liftUU[&u] 															' >> Safe Lift in the Z for user to insert tool holder with drill rod
 JY, %(2) - 2 * $holder_radiusUU[&u]													' >> Safe move in the Y for user to insert tool holder with drill rod
+&c674_stage = 1																	' >> CHECKPOINT: clip height is known
 
+STYLUS_SETUP:
 PAUSE "Insert a Drill rod into collet and tighten into spindle tool holder... (M-0056)"
 
 PAUSE "Make sure grounding clip is on drill rod and calibration clip is on bottom of tool holder #1. (M-0057)"
@@ -58,24 +88,29 @@ PAUSE "Use the keypad to lower the stylus tip approx. 1/4in below the top edge o
 
 SK
 
-&toolIdx = 1
-&first = 1
+' --- Measure the clips, one at a time ---
+&toolIdx = &c674_done + 1
 NEXT_HOLDER:
+&c674_mX = %(1) + %(7)															' >> CHECKPOINT: where probing of this clip starts,
+&c674_mY = %(2) + %(8)															'    kept in machine coordinates
+&c674_mZ = %(3) + %(9)
+&c674_stage = 2
 
+&c674_fail = 0
 GOSUB FIND_HOLDER
+IF &c674_fail != 0 THEN GOTO HOLDER_FAILED
 
-IF &first == 1 THEN GOSUB SET_STYLUS_OFFSET
-
-'&center_X = (&center_X - $sb_homeOff_X * $unitMultiplier) / $unitMultiplier		' >> Convert variable values to inches for storage
-'&center_Y = (&center_Y - $sb_homeOff_Y * $unitMultiplier) / $unitMultiplier		' >> Convert variable values to inches for storage
-&thisZ = &Z_top_surface + &stylus_offset							
+&Z_top_machine = &Z_top_surface + %(9)
+IF &c674_done == 0 THEN GOSUB SET_STYLUS_OFFSET									' >> First clip measured: fixes stylus tip to clip base for all the others
+&thisZ = &Z_top_machine + &c674_stylus
 
 $toolsUU[&toolIdx][].X = &center_X + $sb_homeOffUU[&u].x + %(7)										' >> Record X location of clip based on current position
 $toolsUU[&toolIdx][].Y = &center_Y + $sb_homeOffUU[&u].y + %(8)								' >> Record Y location of clip based on current position
 $toolsUU[&toolIdx][].Z = &thisZ														' >> Record Z location of clip (always the same)
 $toolsUU[&toolIdx][].H = -5															' >> Populate bit length
+&c674_done = &toolIdx															' >> CHECKPOINT: this clip is finished and stored
 &toolIdx = &toolIdx + 1															' >> Increment tool index
-IF &toolIdx > $ATC.numClips THEN GOTO FINISHED									' >> If we've done all the clips we planned to do -- head for the exit.
+IF &toolIdx > &c674_count THEN GOTO FINISHED									' >> If we've done all the clips we planned to do -- head for the exit.
 
 PAUSE "OK, we are ready to calibrate the next holder. Please move the grounding clip to the next pull stud. (M-0059)"
 
@@ -85,15 +120,62 @@ JY,%(2) + $ToolBar_Probe_OffsetUU[&u]													' >> Shift over in the Y to pr
 JZ, &start_Z
 
 GOTO NEXT_HOLDER
- 																		' >> Set up index that will be incremented while recording values for each tool
-'TOOL_POS_LOOP:	
+
+' --- A probe on this clip failed: offer to try the same clip again ---
+HOLDER_FAILED:
+GOSUB LIFT_TO_TRAVEL															' >> Lift clear of the holders (no higher than the macro already travels)
+&c674_msg = "Clip #" + &toolIdx + ": the stylus did not make contact."
+IF &c674_fail == 2 THEN &c674_msg = "Clip #" + &toolIdx + ": the Z Zero input was already on before probing (stylus or clip touching something?)."
+&last_YN = "YES"
+DIALOG "ATC Calibration: " + &c674_msg + " <br>" + &c674_done + " clip(s) are already saved. Check the grounding clip, the calibration clip and the holder, then answer Yes to try this clip again, or No to stop.", OKTEXT="Continue ...", INPUT="&last_YN"
+IF &last_YN == "YES" THEN GOTO RETRY_HOLDER
+PAUSE "Calibration stopped. Run it again to continue from this clip; the clips already measured are kept."
+END
+
+RETRY_HOLDER:
+GOSUB GO_TO_START
+GOSUB OFFER_KEYPAD
+GOTO NEXT_HOLDER
+
+' --- Continue an interrupted calibration (a new run of this macro) ---
+RESUME:
+' Home again only if the machine has lost its position. A motor (driver) fault
+' marks it as not homed; a missed probe or a quit does not.
+&xyHOMED := "false"
+&zHOMED := "false"
+&c674_xyOK = 0																	' >> (the flag may hold the word or the value, so test for both)
+IF &xyHOMED == "true" THEN &c674_xyOK = 1
+IF &xyHOMED == true THEN &c674_xyOK = 1
+&c674_zOK = 0
+IF &zHOMED == "true" THEN &c674_zOK = 1
+IF &zHOMED == true THEN &c674_zOK = 1
+IF &c674_xyOK + &c674_zOK == 2 THEN GOTO RESUME_READY
+PAUSE "The machine has to home again before continuing. The tool bar will lower first. Make sure the stylus is clear of the tool holders, then click OK."
+SO, $ToolBar,0																	' >> Tool Bar will lower if up.
+C3																				' >> Home machine in XYZ
+
+RESUME_READY:
+VN,0																			' >> Turn off limit switches
+SF,0																			' >> Turn off table limits
+JS, $xyJogUU[&u], $zJogUU[&u]   																' >> Set Jog speeds
+SO, $ToolBar,1 																	' >> Tool Bar will raise up.
+IF &c674_stage == 1 THEN GOTO STYLUS_SETUP										' >> The stylus is placed by hand with the keypad from here, as in a first run
+IF &c674_stage == 3 THEN GOTO SET_PLATE
+&c674_next = &c674_done + 1
+PAUSE "The stylus will now return to the start point for clip #" + &c674_next + ". Make sure the grounding clip is on that clip's pull stud and the calibration clip is still on the drill rod, then click OK."
+GOSUB GO_TO_START
+GOSUB OFFER_KEYPAD
+&toolIdx = &c674_done + 1
+GOTO NEXT_HOLDER
 
 FINISHED:
+&c674_stage = 3																	' >> CHECKPOINT: every clip is measured and stored
 
  JZ, %(3) + $safe_liftUU[&u]
  
  JX, %(1) - ($holder_radiusUU[&u] * 4)
- 
+
+SET_PLATE:
  PAUSE "The keypad will now open. Please center the drill rod in the Center of the pressure Sensitive Z Zero Plate. This will Set the location for the Tool length Measurements"
 
  SK "Please center the drill rod in the Center of the pressure Sensitive Z Zero Plate"
@@ -106,6 +188,7 @@ CONTINUE:
 
 $atcUU[].zZero_X = %(1)	+ $sb_homeOffUU[&u].x + %(7)							' >> Store X location of fixed Z Zero plate (always the same)
 $atcUU[].zZero_Y = %(2) + $sb_homeOffUU[&u].y + %(8)							' >> Store Y location of fixed Z Zero plate (always the same)
+&c674_stage = 0																	' >> Finished: nothing left to resume
 SO, $ToolBar,0																	' >> Tool Bar will lower
 PAUSE "Calibration complete (M-0151)"											' >> Display success message
 PAUSE "The Spindle will now lift up and Jog Home"								' >> Display message to notify user that the machine will jog home
@@ -125,10 +208,39 @@ END
 RETURN
 
 SET_STYLUS_OFFSET:
-    &stylus_offset = &Z_clipbase - &Z_top_surface
-	&first = 0
+    &c674_stylus = &c674_Zclipbase - &Z_top_machine
 return
 
+' Return the stylus to where probing of the next clip starts (the checkpoint).
+' Lifts first if it is below travel height, and never moves down until it is
+' over the start point.
+GO_TO_START:
+    GOSUB LIFT_TO_TRAVEL
+    J2, &c674_mX - %(7), &c674_mY - %(8)
+    JZ, &c674_mZ - %(9)
+return
+
+' Raise the stylus to travel height: one safe lift above the probing start
+' height, which clears the tops of the holders. Does nothing if it is already
+' that high (after homing it is at the top of its travel, and limits are off).
+LIFT_TO_TRAVEL:
+    &c674_travelZ = &c674_mZ - %(9) + $safe_liftUU[&u]
+    IF %(3) < &c674_travelZ THEN JZ, &c674_travelZ
+return
+
+' The start point may be what was wrong (or the tool bar may have been
+' disturbed), so let the user adjust it by hand before probing again.
+OFFER_KEYPAD:
+    &last_YN = "NO"
+    DIALOG "The stylus is at the start point for this clip: tip about 1/4in below the top edge of the holder, just before it. Adjust its position with the keypad?", OKTEXT="Continue ...", INPUT="&last_YN"
+    IF &last_YN != "YES" THEN GOTO OFFER_KEYPAD_DONE
+    SK "Place the stylus tip approx. 1/4in below the top edge of the tool holder, just before it. Press ESC when finished."
+  OFFER_KEYPAD_DONE:
+return
+
+' Locate one tool holder. On a failed probe sets &c674_fail (1 = no contact,
+' 2 = contact already closed) and returns; the caller decides what to do.
+' A probe that stops within 0.005 of its target counts as no contact.
 FIND_HOLDER:
     
     &start_X = %(1)
@@ -137,7 +249,7 @@ FIND_HOLDER:
 	
     &target_ck = %(2) + $nextYUU[&u]
     PY,%(2) + $nextYUU[&u],  $sb_SlowSearchSpeedUU[&u].xy, $sb_zZeroNum
-	IF %(2) == &target_ck THEN GOTO FAILED_EXIT
+	IF ABS(%(2) - &target_ck) < 0.005 THEN GOTO FIND_FAILED
 
   FOUND_EDGE:
     &yEdge = %(2)
@@ -146,10 +258,14 @@ FIND_HOLDER:
     JZ, %(3) + $safe_liftUU[&u]
 	MY, &yEdge + $stylus_diaUU[&u]
 	'Then find the Holder height   
-    if %(51) = 1 then GoTo CLOSED_EXIT
-    &target_ck = %(3) - $safe_liftUU[&u]
-      PZ, (-1 * $safe_liftUU[&u]), $sb_SlowSearchSpeedUU[&u].z, $sb_zZeroNum
-      IF %(3) == &target_ck THEN GOTO FAILED_EXIT
+    if %(51) = 1 then GoTo FIND_CLOSED
+    ' Probe down no further than the height the stylus started at beside the
+    ' holder. The top face is above that, so reaching it means no contact.
+    ' (This used to probe to Z = -safe_lift and compare against a different
+    ' number, so a miss here was never noticed and the stylus kept going down.)
+    &target_ck = &start_Z
+      PZ, &start_Z, $sb_SlowSearchSpeedUU[&u].z, $sb_zZeroNum
+      IF ABS(%(3) - &target_ck) < 0.005 THEN GOTO FIND_FAILED
 
   TOPZ:
     &Z_top_surface = %(3)
@@ -160,6 +276,7 @@ FIND_HOLDER:
 	MZ, %(3) - 2 * $thClearanceUU[&u]
    
 	GoSub CENTER_IN_XY
+	IF &c674_fail != 0 THEN GOTO FIND_DONE
 
     ' lift to clear lip and then move to position for next holder
     MZ, %(3) + $safe_liftUU[&u]
@@ -167,25 +284,34 @@ FIND_HOLDER:
 	MZ, &Z_top_surface - $thClearanceUU[&u]
 	&nextHolderY = %(2) + $nextYUU[&u]
 
+  FIND_DONE:
+  return
+
+  FIND_FAILED:
+    &c674_fail = 1
+  return
+
+  FIND_CLOSED:
+    &c674_fail = 2
   return
 
 CENTER_IN_XY:
     'Set up Speeds, etc
     
     'Move left and right to get end points of a chord; X center-point is at 1/2 this distance
-    if %(51) = 1 then GoTo CLOSED_EXIT
+    if %(51) = 1 then GoTo CENTER_CLOSED
     
     &target_ck = %(1) - $holder_radiusUU[&u] * 1.5
     PX,(%(1) - 1.5 * $holder_radiusUU[&u]), $sb_SlowSearchSpeedUU[&u].xy, $sb_zZeroNum
-    IF %(1) == &target_ck THEN GOTO FAILED_EXIT
+    IF ABS(%(1) - &target_ck) < 0.005 THEN GOTO CENTER_FAILED
 
     HIT_LEFT:
       &leftstart = %(1)
       MX, &start_X
-    if %(51) = 1 then GoTo CLOSED_EXIT
+    if %(51) = 1 then GoTo CENTER_CLOSED
     &target_ck = %(1) + $holder_radiusUU[&u] * 1.5
     PX,(%(1) + 1.5 * $holder_radiusUU[&u]), $sb_SlowSearchSpeedUU[&u].xy, $sb_zZeroNum
-    IF %(1) == &target_ck THEN GOTO FAILED_EXIT
+    IF ABS(%(1) - &target_ck) < 0.005 THEN GOTO CENTER_FAILED
 
 	HIT_RIGHT:
       &rightstart = %(1)
@@ -193,18 +319,18 @@ CENTER_IN_XY:
       MX, &center_X
 
     'Move up and down to get end points of another chord; Y center-point is at 1/2 this distance
-    if %(51) = 1 then GoTo CLOSED_EXIT
+    if %(51) = 1 then GoTo CENTER_CLOSED
     &target_ck = %(2) - $holder_radiusUU[&u] * 1.5
     PY,(%(2) - 1.5 * $holder_radiusUU[&u]), $sb_SlowSearchSpeedUU[&u].xy, $sb_zZeroNum
-	IF %(2) == &target_ck THEN GOTO FAILED_EXIT
+	IF ABS(%(2) - &target_ck) < 0.005 THEN GOTO CENTER_FAILED
 
     HIT_BOTTOM:
       &bottomstart = %(2)
       MY, &start_Y
-    if %(51) = 1 then GoTo CLOSED_EXIT
+    if %(51) = 1 then GoTo CENTER_CLOSED
     &target_ck = %(2) + $holder_radiusUU[&u] * 1.5
     PY,(%(2) + 1.5 * $holder_radiusUU[&u]), $sb_SlowSearchSpeedUU[&u].xy, $sb_zZeroNum
-    IF %(2) == &target_ck THEN GOTO FAILED_EXIT
+    IF ABS(%(2) - &target_ck) < 0.005 THEN GOTO CENTER_FAILED
 
     HIT_TOP:
       &topstart = %(2)
@@ -213,18 +339,18 @@ CENTER_IN_XY:
 	  
 
     'Move left and right to get end points of a chord; X center-point is at 1/2 this distance
-    if %(51) = 1 then GoTo CLOSED_EXIT
+    if %(51) = 1 then GoTo CENTER_CLOSED
     &target_ck = %(1) - $holder_radiusUU[&u] * 1.5
     PX,(%(1) - 1.5 * $holder_radiusUU[&u]), $sb_SlowSearchSpeedUU[&u].xy, $sb_zZeroNum
-    IF %(1) == &target_ck THEN GOTO FAILED_EXIT
+    IF ABS(%(1) - &target_ck) < 0.005 THEN GOTO CENTER_FAILED
 
     HIT_LEFT2:
       &leftstart = %(1)
       MX, &start_X
-    if %(51) = 1 then GoTo CLOSED_EXIT
+    if %(51) = 1 then GoTo CENTER_CLOSED
     &target_ck = %(1) + $holder_radiusUU[&u] * 1.5
     PX,(%(1) + 1.5 * $holder_radiusUU[&u]), $sb_SlowSearchSpeedUU[&u].xy, $sb_zZeroNum
-    IF %(1) == &target_ck THEN GOTO FAILED_EXIT
+    IF ABS(%(1) - &target_ck) < 0.005 THEN GOTO CENTER_FAILED
     
     HIT_RIGHT2:
       &rightstart = %(1)
@@ -234,8 +360,11 @@ CENTER_IN_XY:
 
 	'VS, &startspeed_XY, &startspeed_Z     REM BY GC 
   return
-  
-FAILED_EXIT:
-closed_exit:
-JZ, %(3) + $safe_liftUU[&u]
-END
+
+  CENTER_FAILED:
+    &c674_fail = 1
+  return
+
+  CENTER_CLOSED:
+    &c674_fail = 2
+  return
