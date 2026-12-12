@@ -182,22 +182,27 @@ class NetworkConfigApp:
             syslog.syslog(f"Failed to write WiFi information to {file_path}: {e }")
 
     def change_ssid(self, new_ssid):
+        # Record the name in the access point's profile (and hostapd.conf).
+        #
+        # The access point is NOT taken down and brought back up here any more.
+        # It shares the one radio with a joined wifi network, so every bounce
+        # also disturbed that network, and this ran on every change of the
+        # name worked out below -- that is, on every flicker of the Ethernet
+        # or wifi state. The engine decides when the access point is on the
+        # air (network/linux/raspberry-pi/ap_policy.js) and gives it the
+        # current name when it brings it up.
         ap_connection_name = "wlan0_ap"  # Replace with your actual connection name
         cmd_modify = f"nmcli con modify {ap_connection_name} 802-11-wireless.ssid {new_ssid}"
-        cmd_down = f"nmcli con down {ap_connection_name}"
-        cmd_up = f"nmcli con up {ap_connection_name}"
         # Also keep hostapd.conf in sync so standalone hostapd broadcasts the same SSID
         cmd_hostapd_ssid = f"sed -i \"s|^ssid=.*|ssid={new_ssid}|\" /etc/hostapd/hostapd.conf"
         try:
             subprocess.run(cmd_modify, shell=True, check=True)
             subprocess.run(cmd_hostapd_ssid, shell=True, check=False)  # non-fatal
-            subprocess.run(cmd_down, shell=True, check=True)
-            subprocess.run(cmd_up, shell=True, check=True)
-            syslog.syslog(f"###=> Changing AP Name; NewName={new_ssid}")
-            print(f"###=> Changing AP Name; NewName={new_ssid}")
+            syslog.syslog(f"AP name recorded as {new_ssid}")
+            print(f"AP name recorded as {new_ssid}")
         except subprocess.CalledProcessError as e:
-            syslog.syslog(f"###=> Error changing AP Name: {e}")
-            print(f"###=> Error changing AP Name: {e}")
+            syslog.syslog(f"Failed to record AP name: {e}")
+            print(f"Failed to record AP name: {e}")
 
     # -------------------------------------------------------------  Main Loop
     def update_ip_display(self):

@@ -13,8 +13,15 @@ var ifconfig = require("wireless-tools/ifconfig");
 var iwconfig = require("wireless-tools/iwconfig");
 
 const commands = require("./commands.js");
+const apPolicy = require("./ap_policy.js");
 
 var NETWORK_HEALTH_RETRIES = 8;
+// How often the network state is looked at (address history, and whether the
+// access point should be up - see ap_policy.js).
+var AP_CHECK_INTERVAL = 10000;
+// A wifi scan is run only when the list of networks is asked for, and no more
+// often than this.
+var WIFI_SCAN_MIN_INTERVAL = 10000;
 
 var RaspberryPiNetworkManager = function () {
     this.mode = "unknown";
@@ -162,7 +169,9 @@ RaspberryPiNetworkManager.prototype.getLocalAddresses = function () {
 // (A list of wifi networks that are visible to this client)
 //   callback - Called with the network list or with an error if error
 RaspberryPiNetworkManager.prototype.getNetworks = function (callback) {
-    exec("nmcli -t -f IN-USE,BSSID,SSID,SIGNAL,SECURITY dev wifi", (err, stdout, stderr) => {
+    // "--rescan no": list what the last scan found. Left to itself nmcli starts
+    // a scan of its own whenever the list is more than 30 s old.
+    exec("nmcli -t -f IN-USE,BSSID,SSID,SIGNAL,SECURITY dev wifi list --rescan no", (err, stdout, stderr) => {
         if (err) {
             callback(err);
             return;
@@ -251,7 +260,7 @@ RaspberryPiNetworkManager.prototype.checkWifiHealth = function () {
 
     // Check if wlan0 exists and get current SSID from system
     if (interfaces.wlan0) {
-        exec("nmcli -t -f active,ssid dev wifi | grep '^yes' | cut -d: -f2", (err, stdout) => {
+        exec("nmcli -t -f active,ssid dev wifi list --rescan no | grep '^yes' | cut -d: -f2", (err, stdout) => {
             if (!err && stdout.trim()) {
                 const fullOutput = stdout.trim();
                 const currentSSID = fullOutput.split("\n")[0]; // Get only the first line (WiFi SSID)
@@ -388,10 +397,13 @@ RaspberryPiNetworkManager.prototype._unjoinAP = function (callback) {
     commands.stopAP((err) => {
         if (err) {
             log.error("Failed to stop AP mode:", err);
-            return callback(err);
+            return callback ? callback(err) : undefined;
         }
         log.info("AP mode stopped successfully.");
         //this.takeDown("wlan0_ap", callback); // Ensure this does not conflict with stopAP
+        if (callback) {
+            callback(null);
+        }
     });
 };
 
@@ -400,8 +412,8 @@ RaspberryPiNetworkManager.prototype._unjoinAP = function (callback) {
 RaspberryPiNetworkManager.prototype._joinAP = function (callback) {
     // eslint-disable-next-line no-unused-vars
     commands.startAP((err, result) => {
-        if (err) {
-            return callback(err);
+        if (callback) {
+            callback(err || null);
         }
     });
 };
@@ -451,28 +463,93 @@ RaspberryPiNetworkManager.prototype.init = function () {
         });
     }
 
+    // The access point is a fallback (see ap_policy.js): it is not started
+    // here. The check below brings it up once the tool has been without
+    // Ethernet and without a joined wifi network for a few checks, and takes
+    // it down again when either is there.
     if (apModeEnabled) {
-        log.info("AP mode is enabled. Starting AP...");
-        this._joinAP((err) => {
-            if (err) {
-                log.error("Failed to start AP mode on boot:", err);
-            } else {
-                log.info("AP mode started successfully on boot.");
-            }
-        });
+        log.info("AP mode is allowed: it will come up only if no other network is connected.");
     } else {
-        log.info("AP mode is disabled. Not starting AP on boot.");
+        log.info("AP mode is turned off. It will not be started.");
     }
+    this._apState = apPolicy.newState();
+    this._apHeld = false; // set when the user asks for the access point explicitly
+    this._apBusy = false;
+    commands.apNoAutoconnect((err) => {
+        if (err) {
+            log.debug("Could not turn off autoconnect on wlan0_ap (no such profile yet?): " + err.message);
+        }
+    });
 
+    // Wifi scans are NOT run from this timer any more. A scan pulls the one
+    // radio off its channel, and one every 10 seconds, for as long as the
+    // engine ran, was a steady disturbance to a joined network and to the
+    // access point. The list is refreshed when someone asks for it (see
+    // getAvailableWifiNetworks).
     setInterval(() => {
-        this.returnWifiNetworks();
         this.checkWifiHealth();
-    }, 10000);
+        this._checkApPolicy();
+    }, AP_CHECK_INTERVAL);
+};
+
+// One pass of the access-point fallback policy: look at what is connected,
+// ask ap_policy what to do, and do it.
+RaspberryPiNetworkManager.prototype._checkApPolicy = function () {
+    if (this._apBusy) {
+        return;
+    }
+    var wifi = (config.engine.get("network") || {}).wifi || {};
+    var settings = { allowed: wifi.enabled !== false, held: !!this._apHeld };
+    commands.deviceStates((err, states, carrier) => {
+        if (err) {
+            return; // NetworkManager not answering; try again next time
+        }
+        var seen = apPolicy.readDeviceStates(states, carrier);
+        var action = apPolicy.decide(this._apState, settings, seen);
+        if (!action) {
+            return;
+        }
+        this._apBusy = true;
+        var done = (actionErr) => {
+            this._apBusy = false;
+            if (actionErr) {
+                // Normal right after power-on, before NetworkManager has seen
+                // the interface. The next check tries again.
+                log.warn("Access point: could not bring it " + action + " (" + (actionErr.message || actionErr) + ")");
+            }
+        };
+        if (action === "up") {
+            log.info(
+                settings.held
+                    ? "Access point: starting it (asked for from the network settings)."
+                    : "Access point: no Ethernet and no joined wifi network - starting it so the tool can be reached."
+            );
+            commands.startAP(done, { keepSetting: true });
+        } else {
+            log.info(
+                settings.allowed
+                    ? "Access point: " +
+                          (seen.ethernet ? "Ethernet" : "a wifi network") +
+                          " is connected - taking it down."
+                    : "Access point: turned off in the network settings - taking it down."
+            );
+            commands.apDown(done);
+        }
+    });
 };
 
 // Get a list of the available wifi networks.  (The "scan results")
 //   callback - Called with list of wifi networks or error if error
+//   The list handed back is the one from the last scan. If that is more than
+//   WIFI_SCAN_MIN_INTERVAL old a new scan is started, and its results are
+//   there for the next call (the network settings page asks repeatedly while
+//   it is open). Nothing scans while nobody is asking.
 RaspberryPiNetworkManager.prototype.getAvailableWifiNetworks = function (callback) {
+    var now = Date.now();
+    if (!this._lastWifiScan || now - this._lastWifiScan >= WIFI_SCAN_MIN_INTERVAL) {
+        this._lastWifiScan = now;
+        this.returnWifiNetworks();
+    }
     callback(null, this.networks);
 };
 
@@ -528,8 +605,12 @@ RaspberryPiNetworkManager.prototype.isWifiOn = function (callback) {
 };
 
 // Enable AP mode
+// An explicit request from the network settings: the access point comes up now
+// and is held up, whatever else is connected, until it is turned off or the
+// engine restarts. After a restart it is a fallback again.
 RaspberryPiNetworkManager.prototype.enableWifiHotspot = function (callback) {
     log.info("Turning ON AP mode...");
+    this._apHeld = true;
     this._joinAP((err) => {
         if (!err) {
             log.info("AP mode enabled successfully.");
@@ -540,6 +621,7 @@ RaspberryPiNetworkManager.prototype.enableWifiHotspot = function (callback) {
 
 RaspberryPiNetworkManager.prototype.disableWifiHotspot = function (callback) {
     log.info("Turning OFF AP mode...");
+    this._apHeld = false;
     this._unjoinAP((err) => {
         if (!err) {
             log.info("AP mode disabled successfully.");
