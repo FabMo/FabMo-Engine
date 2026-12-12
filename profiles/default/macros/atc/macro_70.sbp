@@ -178,11 +178,14 @@ $smallBackOffUU[] = 0.15
 $bigBackOffUU[] = 2.0
 
 'Inputs
+' ($ToolBar_Up_Sensor is the input that turns on when the tool bar has finished lifting;
+'  macro 671 waits on $ToolBar_Up_Status before lowering a tool into a clip.)
 $ZZero_Sensor = 1    'EXPOSE
 $X_Prox = 2			 'EXPOSE
 $Y_Prox = 3			 'EXPOSE
 $Z_Prox = 5			 'EXPOSE
 $ToolBar_Sensor = 12  'EXPOSE
+$ToolBar_Up_Sensor = 9  'EXPOSE
 $Tool_Sensor = 7     'EXPOSE 
 $DrawBar_Sensor = 8  'EXPOSE
 
@@ -191,6 +194,7 @@ $X_Prox_Status = 53  'EXPOSE
 $Y_Prox_Status = 53  'EXPOSE
 $Z_Prox_Status = 53  'EXPOSE
 $ToolBar_Status = 62  'EXPOSE
+$ToolBar_Up_Status = $ToolBar_Up_Sensor + 50  'EXPOSE
 $Tool_Sensor_Status = 57  'EXPOSE
 $Drawbar_Sensor_Status = 58  'EXPOSE
 
