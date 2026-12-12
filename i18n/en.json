@@ -325,8 +325,17 @@
             "status_report_interval": "Status Report Interval",
             "status_report_interval_tooltip": "The minimum interval between tool status reports.<br>A larger number here means position and status displays <br>will not update as frequently [range 100 - 500].<br>",
             "diagnostics": "Support Diagnostics",
-            "diagnostics_tooltip": "Downloads a zip file containing the tool's recent logs, <br>motion-system communication records, and system health <br>snapshots (including any captured around a disconnect). <br>Send this file to tech support when asked. <br>",
-            "download_diagnostics": "Download Diagnostic Logs"
+            "diagnostics_tooltip": "Sends ShopBot support a zip file containing the tool's <br>recent logs, motion-system communication records, and <br>system health snapshots (including any captured around <br>a disconnect). If it cannot be sent from here, the file <br>is downloaded for you to email. <br>",
+            "send_diagnostics": "Send Logs to ShopBot Support",
+            "download_diagnostics": "Download",
+            "diag_name": "Your name",
+            "diag_email": "Your email, so support can reply",
+            "diag_note": "What happened?",
+            "diag_send": "Send",
+            "diag_cancel": "Cancel",
+            "sending": "Sending…",
+            "send_ok": "Sent to ShopBot support.",
+            "send_failed": "Could not send from here. The file has been downloaded instead: please email it to {address}."
         },
         "software": {
             "legend": "Software",

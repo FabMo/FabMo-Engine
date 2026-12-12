@@ -128,6 +128,17 @@ off; `find_my_tool_url` points it at a test copy. Only private addresses may be
 sent, never 192.168.44.1 / 192.168.42.1 or a tunnel address. The page probes
 `GET /network/identity`, which must stay reachable without sign-in.
 
+## Sending diagnostic logs
+
+General tab → Logging → "Send Logs to ShopBot Support"
+(`configuration.fma/js/send_diagnostics.js`). `POST /log/bundle/send` builds
+the same zip as `GET /log/bundle` and uploads it (`support_inbox.js`) to the
+inbox service on labs (`https://labs.shopbottools.com/support-inbox`, repo
+`fabmo-support-inbox`), which emails it to support@shopbottools.com. If the
+tool cannot reach labs the route answers `sent: false` with a `relay_url` and
+the browser uploads the zip itself; if that fails too the zip is downloaded.
+Engine config `support_inbox_url` points it at a test copy.
+
 ## Status pipeline (G2 → browser) — the classic silent failure
 
 ```

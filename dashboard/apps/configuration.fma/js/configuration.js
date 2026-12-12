@@ -9,6 +9,7 @@ var Fabmo = require('../../../static/js/libs/fabmo.js');
 require('../../../static/js/libs/i18n.js');   // installs window.t / window.i18nReady / window.i18nApply
 var fabmo = new Fabmo;
 require('./remote_support.js')(fabmo);   // remote-support controls (General tab, Software)
+require('./send_diagnostics.js')(fabmo);  // send / download diagnostic logs (General tab, Logging)
 var Accessories = require('./accessories.js');   // Machine tab > Accessories
 
 // Having ABC operate differently than XYZ and G2 makes this axis overloaded with special cases
@@ -238,13 +239,9 @@ var configData = null;
 // button, #btn-open-updater). #btn-update is wired in the "Update
 // notification" module at the bottom of this file.
 
-// Download the support diagnostic bundle (logs + G2 flight recordings +
-// system snapshots, zipped server-side by GET /log/bundle). Opened via the
-// parent window because the sandboxed app iframe can't trigger downloads.
-$('#btn-download-diagnostics').click(function(evt) {
-    evt.preventDefault();
-    fabmo.navigate('/log/bundle', { target: '_blank' });
-});
+// The support diagnostic bundle (logs + G2 flight recordings + system
+// snapshots, zipped server-side): send it to ShopBot support, or download
+// it. See js/send_diagnostics.js.
 
 $('#update-input').change(function(evt) {
     var files = [];
