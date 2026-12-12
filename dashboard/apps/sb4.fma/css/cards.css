@@ -941,7 +941,8 @@ body.ts-editing .ts-card { outline: 1px dashed #94b8d4; outline-offset: 2px; }
     cursor: pointer;
 }
 .ts-tc-mode-btn:first-of-type { border-radius: 5px 0 0 5px; }
-.ts-tc-mode-btn:last-of-type { border-radius: 0 5px 5px 0; border-left: 0; }
+.ts-tc-mode-btn:last-of-type { border-radius: 0 5px 5px 0; }
+.ts-tc-mode-btn + .ts-tc-mode-btn { border-left: 0; }
 .ts-tc-mode-btn.active { background: #2980b9; border-color: #2471a3; color: #fff; cursor: default; }
 .ts-tc-mode-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .ts-tc-mode-btn.active:disabled { opacity: 0.75; }

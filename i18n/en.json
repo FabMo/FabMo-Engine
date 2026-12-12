@@ -1652,7 +1652,10 @@
             "mode_auto": "Automatic",
             "mode_auto_title": "Tool changes use the tool changer",
             "mode_manual": "Manual",
-            "mode_manual_title": "Tool changes prompt you to change the bit by hand"
+            "mode_manual_title": "Tool changes prompt you to change the bit by hand",
+            "mode_semi": "Semi-Auto",
+            "mode_semi_title": "You put tools in by hand; Z is set from each tool's measured length. The tool bar stays down.",
+            "rack_semi_note": "semi-automatic - tap a tool, then put it in by hand when asked"
         },
         "app_settings": {
             "title": "App Settings",
@@ -1713,7 +1716,11 @@
             "auto_title": "Automatic Tool Change",
             "to_auto_loaded": "Switch back to the tool changer? It will assume Tool {tool} is in the spindle. If the spindle holds anything else, take it out by hand first.",
             "to_auto_empty": "Switch back to the tool changer? It will assume the spindle is empty. If there is a bit in the spindle, take it out by hand first.",
-            "auto_ok": "Switch to Automatic"
+            "auto_ok": "Switch to Automatic",
+            "semi_title": "Semi-Automatic Tool Change",
+            "to_semi_loaded": "Switch to semi-automatic tool change? You will put tools in and take them out by hand, and Z will be set from each tool's measured length. The tool bar will not be raised. It will assume Tool {tool} is in the spindle now.",
+            "to_semi_empty": "Switch to semi-automatic tool change? You will put tools in and take them out by hand, and Z will be set from each tool's measured length. The tool bar will not be raised. It will assume the spindle is empty now.",
+            "semi_ok": "Switch to Semi-Auto"
         },
         "tool_change": {
             "title": "Tool Change",

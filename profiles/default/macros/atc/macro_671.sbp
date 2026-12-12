@@ -21,9 +21,16 @@
     
 ' MAIN ==================================================================================================
     &AtNow = "Toolchange Start"
-    SO, $ToolBar,1                                              	  ' >> Raise Toolbar
+    ' Semi-automatic ($ATC.Manual = 2, set from the Console's Tools card): tools go in and out
+    ' of the spindle by hand, Z is still set from each tool's stored length, and the tool bar
+    ' is not raised or used. For when the tool bar is off the machine or should stay down.
+    $ATC.Manual := 0
+    &semiAuto = 0
+    IF $ATC.Manual == 2 THEN &semiAuto = 1
+    IF &semiAuto == 0 THEN SO, $ToolBar,1                             ' >> Raise Toolbar
 
     IF &tool == $ATC.ToolIn THEN GOSUB Same_Tool                      ' >> No toolchange needed, exit ASAP
+    IF &semiAuto == 1 THEN GOSUB SemiAuto_Change                      ' >> Change by hand; ends the file
     'PAUSE "Checking if tool in is above num clips"
     IF $ATC.ToolIN > $ATC.NumClips THEN GOSUB ManualStash_Tool        ' >> Current tool needs to be manually removed
     'PAUSE "Checking toolbar status"
@@ -102,9 +109,21 @@ GrabTool: '  REMOVE A TOOL FROM ITS CLIP
         RETURN
         
 ' Manual Subroutines -----------------------------------------------------------------------------------
+' Semi-automatic change: the tool in the spindle comes out by hand, the next goes in by hand,
+' and Z is set from the tool table. Never returns: every path ends the file.
+SemiAuto_Change:
+  GOSUB ManualStash_Tool                                             ' >> Does nothing if the spindle is already empty
+  IF &tool == 0 THEN GOTO SemiAuto_Empty                             ' >> Asked for an empty spindle: nothing to put in
+  GOSUB ManualGrab_Tool                                              ' >> Sets Z for the new tool and finishes the tool change
+  SemiAuto_Empty:
+  &AtNow = "Finished"
+  END
+
 ManualStash_Tool:
   IF $ATC.ToolIN == 0 THEN RETURN                                    ' >> Skip this if there is no tool in the spindle
   &AtNow = "Before Manual Dropoff"
+  &INDEX = $ATC.ToolIn                                               ' >> Load the length of the tool coming OUT, as StashTool does. Without this the
+  GOSUB GET_TOOL_DATA                                                '    Z offset below was worked out from another tool's length (tool 0 on entry).
   J2, $manual_changeUU[&u].x - %(7), $manual_changeUU[&u].y - %(8)               ' >> Jog to the user's desired location for manual toolchanges
   &TRY = 0                                                           ' >> Reset our "try" counter for user removal
   GOSUB MAN_CHECK_TOOL_OUT                                           ' >> Check to see if they've removed the tool.
