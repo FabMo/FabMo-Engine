@@ -7,18 +7,22 @@
 ' Main =========================================================================================
 START:
 	&ALL_TOOLS = 0																				' >> This variable will be set to "1" if the user elects to measure all tools in the toolbar
-	&MANUAL_MEASUREMENT = 0																		' >> This variable will be set to "1" if the user selects a tool that is not on the toolbar (or the toolbar is unplugged)
+	&MANUAL_MEASUREMENT = 0																		' >> This variable will be set to "1" when the Console's Tools card is set to manual tool change
+	$ATC.Manual := 0																			' >> 1 = change tools by hand on an ATC machine (Console Tools card)
 	&VALID_TOOL = 0																				' >> This variable will be set to "1" if the user selects a valid tool number
 	GOSUB CHOOSE_TOOL																			' >> Send to subroutine to prompt for tool selection
 	IF &VALID_TOOL = 0 THEN PAUSE "Tool selection invalid. Please choose a valid tool number"	' >> If selection is invalid, warn user...
 	IF &VALID_TOOL = 0 THEN GOSUB CHOOSE_TOOL													' >> ...and let them try again
 	IF &VALID_TOOL = 0 THEN GOSUB INVALID_TOOL													' >> If selection is still invalid; exit routine
+	IF $ATC.Manual != 1 THEN GOTO PREPARE_FOR_MEASUREMENT
+	IF &ALL_TOOLS == 1 THEN GOTO ALL_TOOLS_IN_MANUAL											' >> Measuring every tool means fetching each from the tool bar, which manual mode does not use
 
 PREPARE_FOR_MEASUREMENT:
 	IF &ALL_TOOLS > $ATC.NumClips THEN GOTO FINISHED											' >> The &ALL_TOOLS variable is incremented by 1 each time we go through this routine. Once we have measured all tools in toolbar, we're done.
 	IF &ALL_TOOLS > 0 THEN &tool = &ALL_TOOLS													' >> If we're measuring all tools, we assign the incremeted value of &ALL_TOOLS to the &tool variable before calling a tool change.
 	IF &ALL_TOOLS > 0 THEN &ALL_TOOLS = &ALL_TOOLS + 1											' >> If we're measuring all tools, increment the value of &ALL_TOOLS for the next go-round.						'
-	CN,671																							' >> Call toolchange
+	IF $ATC.Manual == 1 THEN GOSUB MANUAL_TOOL													' >> Manual mode: the tool is put in by hand; the tool bar is not used
+	IF $ATC.Manual != 1 THEN CN,671																' >> Call toolchange
 	MS,,$zSlowUU[&u]																					' >> Set Z speed low so as to not damage the bit
     SF, 0  																						' >> Deactivate software limits
 	VN, 0       																				' >> Turn off limit switches
@@ -27,15 +31,13 @@ PREPARE_FOR_MEASUREMENT:
 	IF %(3) >= &check THEN GOSUB Z_PROX_FAILURE													' >> If we got to our check value without triggering limit, then we've failed -- exit with error.
 	VA,,,$sb_homeOffUU[&u].z																					' >> After successful probe, reset z values
    	JZ, 0																		' >> Back off limit switch
-	IF $ATC.ToolIn > $ATC.NumClips THEN GOSUB MANUAL_POSITION									' >> If we're measuring an "off toolbar" tool, go to the manual measurement subroutine
-	IF $ATC.ToolIn <= $ATC.NumClips THEN GOSUB AUTO_POSITION									' >> If we're measuring an "on toolbar" tool, go to the normal auto measurement subroutine
-	IF %($Toolbar_Status) == 1 THEN GOSUB MANUAL_POSITION										' >> If toolbar is unplugged, auto-measure will kick us back here and we'll be sent to manual measurement
+	' Manual measurement (a movable Z Zero plate, placed by the user) is used only when the
+	' Console's Tools card is set to manual tool change. Otherwise every tool, on the tool bar
+	' or not, is measured on the fixed Z Zero plate. The tool bar sensor is not consulted.
+	IF $ATC.Manual == 1 THEN GOSUB MANUAL_POSITION												' >> Manual mode: the user places the tool over a movable plate
+	IF $ATC.Manual != 1 THEN GOSUB AUTO_POSITION												' >> Otherwise go to the fixed Z Zero plate
 
 	'MEASURE_BIT
-    JZ, -1 * %(9) - $sb_homeOffUU[&u].z															' >> Lift to maximum safe height
-    JY, $atcUU[&u].zZero_Y - %(8) - $sb_homeOffUU[&u].y               ' For safety, do the Y move first; location data is for permanent physical location, 
-                                                                      ' ... so current TableBase 0 from prox needs to be subtracted
-    JX, $atcUU[&u].zZero_X - %(7) - $sb_homeOffUU[&u].x               ' Then the X move to the Z Zero plate
 	&check = %(3) - %(106)																		' >> Determine maxium range of Z motion for probe of z zero plate
 	PZ, &check, $zSlowUU[&u], $sb_zZeroNum 															' >> Probe Z Zero plate
 	IF %(3) <= &check THEN GOTO CONTACT_ERROR													' >> If we reached target value then we've failed. Exit with error.
@@ -65,10 +67,14 @@ MANUAL_POSITION:
 	RETURN
 
 AUTO_POSITION:
-    IF %($ToolBar_Status) == 0 THEN RETURN                            ' If the toolbar is unplugged, send us back to be routed to manual tool measurement
+    JZ, -1 * %(9) - $sb_homeOffUU[&u].z															' >> Lift to maximum safe height
     JY, $atcUU[&u].zZero_Y - %(8) - $sb_homeOffUU[&u].y               ' For safety, do the Y move first; location data is for permanent physical location, 
                                                                       ' ... so current TableBase 0 from prox needs to be subtracted
-    JX, $atcUU[&u].zZero_X - %(7) - $sb_homeOffUU[&u].x               ' Then the X move to the Z Zero plate															' >> Then the X move to the Z Zero plate
+    JX, $atcUU[&u].zZero_X - %(7) - $sb_homeOffUU[&u].x               ' Then the X move to the Z Zero plate
+	RETURN
+
+MANUAL_TOOL:
+	PAUSE "Manual tool change: put Tool #" + &tool + " in the spindle, then click OK."
 	RETURN
 
 CHOOSE_TOOL:
@@ -97,3 +103,7 @@ INVALID_TOOL:
 	PAUSE "Invalid tool number or no tool number, exiting routine."
 	END
 	RETURN
+
+ALL_TOOLS_IN_MANUAL:
+	PAUSE "Measuring all tools uses the tool bar. Set the Tools card back to automatic tool change, or measure one tool at a time."
+	END
