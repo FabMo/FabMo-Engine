@@ -23,6 +23,11 @@ var log = require("./log").logger("diagnostics");
 
 var CMD_TIMEOUT_MS = 10000;
 
+// Kernel log lines that repeat without end on a tool whose wifi chip is in trouble
+// (brcmfmac scan failures, one pair a second). They carry no information after the first
+// and they push everything else out of a 200-line tail.
+var DMESG_NOISE = "brcmf_run_escan: error|brcmf_cfg80211_scan: scan error";
+
 // The commands captured in a snapshot, in display order.
 var SNAPSHOT_COMMANDS = [
     { title: "Date / uptime", cmd: "date -u '+%Y-%m-%d %H:%M:%S UTC'; uptime" },
@@ -54,7 +59,23 @@ var SNAPSHOT_COMMANDS = [
         title: "Config JSON integrity",
         cmd: "for f in /opt/fabmo/config/*.json; do if node -e \"JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'))\" \"$f\" 2>/dev/null; then echo \"OK   ${f##*/}\"; else echo \"BAD  ${f##*/}\"; fi; done",
     },
-    { title: "Kernel log tail (dmesg)", cmd: "dmesg --ctime 2>/dev/null | tail -n 200 || dmesg | tail -n 200" },
+    {
+        // USB, serial and network-link events, picked out of the whole kernel log. On a tool
+        // whose wifi chip is misbehaving the plain tail below can be nothing but scan errors,
+        // and these are the lines that say whether a device or a link actually dropped.
+        title: "USB / serial / network link events (kernel log, last 80)",
+        cmd: "(dmesg --ctime 2>/dev/null || dmesg) | grep -iE 'usb [0-9]|usb[0-9]|xhci|cdc_acm|ttyACM|ttyUSB|eth[0-9].*link|link is (up|down)|carrier|wlan[0-9]|tailscale' | tail -n 80",
+    },
+    {
+        // The Broadcom wifi driver can log a scan error every second for hours. Counted here,
+        // and left out of the tail below, so the tail still shows everything else.
+        title: "Repeating wifi scan errors in the kernel log (count; left out of the tail below)",
+        cmd: "(dmesg 2>/dev/null) | grep -cE '" + DMESG_NOISE + "'",
+    },
+    {
+        title: "Kernel log tail (dmesg)",
+        cmd: "(dmesg --ctime 2>/dev/null || dmesg) | grep -vE '" + DMESG_NOISE + "' | tail -n 200",
+    },
 ];
 
 // Decode the vcgencmd get_throttled bitmask into English. The sticky bits

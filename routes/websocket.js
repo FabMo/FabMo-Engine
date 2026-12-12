@@ -129,8 +129,22 @@ var onPublicConnect = function (socket) {
     // decays) the motion renewal runs forever. The flag now clears only when
     // a live client issues a motion command (manual runtime executeCode).
 
-    socket.on("disconnect", function () {
-        log.debug("Client disconnected");
+    var connected_at = Date.now();
+    socket.on("disconnect", function (reason) {
+        // Logged at info, with the reason socket.io gives ("transport close",
+        // "ping timeout", "client namespace disconnect"...) and how long the
+        // connection lasted. A dashboard that drops and comes back used to
+        // leave only "connected" lines, so a network drop could not be told
+        // from a page reload, or timed.
+        log.info(
+            "Anonymous client at " +
+                client_address +
+                " disconnected (" +
+                reason +
+                ") after " +
+                Math.round((Date.now() - connected_at) / 1000) +
+                "s."
+        );
         //driver.status.clientDisconnected = true;  // Used only here for case of disconnect during Manual motion
         global.CLIENT_DISCONNECTED = true;
     });
@@ -158,8 +172,20 @@ var onPrivateConnect = function (socket) {
         socket.emit("user_change", data);
     };
     authentication.eventEmitter.on("user_change", user_change_listener);
-    socket.on("disconnect", function () {
+    var connected_at = Date.now();
+    socket.on("disconnect", function (reason) {
         authentication.eventEmitter.removeListener("user_change", user_change_listener);
+        log.info(
+            "Client #" +
+                userId +
+                " at " +
+                util.getClientAddress(socket.client.request) +
+                " disconnected (" +
+                reason +
+                ") after " +
+                Math.round((Date.now() - connected_at) / 1000) +
+                "s."
+        );
     });
 
     authentication.eventEmitter.on("user_kickout", function user_kickout_listener(user) {
