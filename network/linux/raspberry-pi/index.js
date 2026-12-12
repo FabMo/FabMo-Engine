@@ -57,6 +57,26 @@ function updateHostsFile(hostname, callback) {
     });
 }
 
+// Make avahi-daemon advertise <hostname>.local.
+// Does nothing when the name is already set: restarting avahi-daemon takes
+// the tool off mDNS for a few seconds, and this runs on every engine start.
+function setAvahiHostname(hostname, callback) {
+    var AVAHI_CONF = "/etc/avahi/avahi-daemon.conf";
+    fs.readFile(AVAHI_CONF, "utf8", function (readErr, content) {
+        var current = readErr ? null : /^host-name=(.*)$/m.exec(content);
+        if (current && current[1].trim() === hostname) {
+            return callback();
+        }
+        exec("sed -i 's|^host-name=.*|host-name=" + hostname + "|' " + AVAHI_CONF, function (sedErr) {
+            if (sedErr) log.warn("Could not update avahi-daemon.conf: " + sedErr.message);
+            exec("systemctl restart avahi-daemon", function (avahiErr) {
+                if (avahiErr) log.warn("Could not restart avahi-daemon: " + avahiErr.message);
+                callback();
+            });
+        });
+    });
+}
+
 RaspberryPiNetworkManager.prototype.set_serialnum = function (callback) {
     log.info("SETTING FabMo Serial Number from R-Pi for machine_id and SSID");
     // engine_id = RPi serial with zeros stripped; permanent hardware identifier.
@@ -98,12 +118,8 @@ RaspberryPiNetworkManager.prototype.set_serialnum = function (callback) {
                     log.info("Hostname set to " + initial_h);
                     updateHostsFile(initial_h, function () {
                         // Also re-apply avahi-daemon.conf so the .local name survives updates
-                        exec("sed -i 's|^host-name=.*|host-name=" + initial_h + "|' /etc/avahi/avahi-daemon.conf", function (sedErr) {
-                            if (sedErr) log.warn("Could not update avahi-daemon.conf on startup: " + sedErr.message);
-                            exec("systemctl restart avahi-daemon", function (avahiErr) {
-                                if (avahiErr) log.warn("Could not restart avahi-daemon on startup: " + avahiErr.message);
-                                callback(null, machine_id);
-                            });
+                        setAvahiHostname(initial_h, function () {
+                            callback(null, machine_id);
                         });
                     });
                 });
@@ -613,12 +629,8 @@ RaspberryPiNetworkManager.prototype.setIdentity = function (identity, callback) 
                         log.info("Hostname updated to " + h);
                         updateHostsFile(h, function () {
                             // Avahi uses its own host-name in avahi-daemon.conf; patch it directly
-                            exec("sed -i 's|^host-name=.*|host-name=" + h + "|' /etc/avahi/avahi-daemon.conf", function (sedErr) {
-                                if (sedErr) log.warn("Could not update avahi-daemon.conf: " + sedErr.message);
-                                exec("systemctl restart avahi-daemon", function (avahiErr) {
-                                    if (avahiErr) log.warn("Could not restart avahi-daemon: " + avahiErr.message);
-                                    callback(null);
-                                });
+                            setAvahiHostname(h, function () {
+                                callback(null);
                             });
                         });
                     });
