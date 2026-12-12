@@ -1397,7 +1397,7 @@
             "wifi_label": "Wifi:",
             "ap_mode_label": "AP Mode:",
             "toggle_wifi_power_tooltip": "Toggle Wifi Power",
-            "toggle_ap_mode_tooltip": "Toggle AP Mode Presence"
+            "toggle_ap_mode_tooltip": "AP Mode is the tool's own wifi network. It is used only when no other network is connected."
         },
         "status": {
             "on": "ON",
@@ -1440,8 +1440,8 @@
             "connect_success_description": "<p>Access your tool on Wifi network:<br>  &nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp{name} at IP:  {address}<p>",
             "remove_ethernet_description": "To remove a LAN or direct PC interface; disconnect the Ethernet cable from your tool. Always allow 10 seconds before reconnecting another cable.",
             "disconnect_wifi_title": "Disconnect and forget this Wifi Interface ?",
-            "turn_off_ap_title": "Turn Off AP (Access Point) Mode ?",
-            "start_ap_title": "Start AP (Access Point) Mode ?",
+            "turn_off_ap_title": "Turn Off AP (Access Point) Mode ? It will not come on by itself, even with no other network connected.",
+            "start_ap_title": "Start AP (Access Point) Mode now ? It stays on until the tool restarts. After that it comes on only when no other network is connected.",
             "turn_off_wifi_title": "Turn Off Wifi ?",
             "turn_off_wifi_warning": "<p>WARNING! This action also turns off AP Mode and IP address display. All Wifi Access will be eliminated!<br><p>",
             "turn_on_wifi_title": "Turn On Wifi ?"
