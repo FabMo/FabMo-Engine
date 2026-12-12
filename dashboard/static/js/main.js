@@ -1271,7 +1271,9 @@ engine.getVersion(function (err, version) {
                     showModalWhenTranslated(function () {
                         return {
                             title: window.t("status.drive_fault_alert.title"),
-                            message: window.t("status.drive_fault_alert.message"),
+                            message:
+                                window.t("status.drive_fault_alert.message") +
+                                resumeRefusedNote(status, "status.resume_refused.drive_fault"),
                             cancelText: window.t("actions.quit_button"),
                             cancel: function () {
                                 interlockDialog = false;
@@ -1294,7 +1296,9 @@ engine.getVersion(function (err, version) {
                     showModalWhenTranslated(function () {
                         return {
                             title: window.t("status.lock.title"),
-                            message: window.t("status.lock.message"),
+                            message:
+                                window.t("status.lock.message") +
+                                resumeRefusedNote(status, "status.resume_refused.stop_input"),
                             cancelText: window.t("actions.quit_button"),
                             cancel: function () {
                                 interlockDialog = false;
@@ -1315,6 +1319,16 @@ engine.getVersion(function (err, version) {
         },
     });
 });
+
+// A Resume the engine refused because the input is still active leaves the
+// machine in the same fault state, so the dialog just comes back. Add a line
+// saying why, or the press looks ignored.
+function resumeRefusedNote(status, key) {
+    if (!status || !status.resumeRefused) {
+        return "";
+    }
+    return "<br><br><strong>" + window.t(key) + "</strong>";
+}
 
 function getManualMoveSpeed(move) {
     var speed_ips = null;

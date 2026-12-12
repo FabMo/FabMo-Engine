@@ -31,6 +31,7 @@ var STAT_HOLDING = 6;
 var STAT_PROBE = 7;
 var STAT_CYCLING = 8;
 var STAT_HOMING = 9;
+var STAT_JOG = 10; // velocity-jog (jgv) cycle
 var STAT_INTERLOCK = 11;
 var STAT_SHUTDOWN = 12;
 var STAT_PANIC = 13;
@@ -1939,6 +1940,47 @@ G2.prototype.quit = function () {
     });
 };
 
+// Give up on a machining cycle whose ending stat:4 is not going to come.
+//
+// A cycle ends when G2 reports stat:4, and everything that waits for the end of
+// a cycle (the cycle context, and through it the runtime that opened it) waits
+// on that one report. If G2 never sends it, the runtime keeps its stream open
+// for good and every later request to start is refused until the engine is
+// restarted. Seen Dec 2026: a driver fault during a keypad jog, then a flush
+// and a kill, left G2 reporting stat:10 with nothing moving; no M30 ended it.
+//
+// This ends the cycle on the engine's side only. It tells the waiters the cycle
+// is over, exactly as a stat:4 would, and discards what was still queued for
+// it. It sends nothing to G2 and does not change this.status.stat, so the
+// status the dashboard shows is still what G2 last said.
+//
+// For a caller that has already tried to end the cycle properly and has
+// checked that G2 is not moving. Returns true if there was a cycle to abandon.
+G2.prototype.abandonCycle = function (reason) {
+    if (!this.context) {
+        return false;
+    }
+    log.error(
+        "Abandoning the machining cycle (" +
+            reason +
+            "): G2 is at stat:" +
+            this.status.stat +
+            " and never reported the end of the cycle"
+    );
+    this.gcode_queue.clear();
+    this.lineBuffer = [];
+    this.manual_hold = false;
+    this.pause_hold = false;
+    this.quit_pending = false;
+    this._statFromSolicitedRepeat = false;
+    this.emit("stat", STAT_END);
+    // The cycle context clears itself when its promise resolves; make sure of
+    // it here too, so a caller can start a new cycle straight away.
+    this.context = null;
+    this._primed = false;
+    return true;
+};
+
 // When the gcode runtime asks that an M30 be sent, send it. This is pulled out from the
 //  normal queuing and writing path because of a timing issue with the g2core that needs to be
 //  resolved. Right now, when the g2core runs out of gcode in the buffer, it seems like it
@@ -2568,6 +2610,7 @@ exports.STAT_HOLDING = STAT_HOLDING;
 exports.STAT_PROBE = STAT_PROBE;
 exports.STAT_CYCLING = STAT_CYCLING;
 exports.STAT_HOMING = STAT_HOMING;
+exports.STAT_JOG = STAT_JOG;
 exports.STAT_INTERLOCK = STAT_INTERLOCK;
 exports.STAT_SHUTDOWN = STAT_SHUTDOWN;
 exports.STAT_PANIC = STAT_PANIC;
@@ -2582,6 +2625,7 @@ G2.prototype.STAT_HOLDING = STAT_HOLDING;
 G2.prototype.STAT_PROBE = STAT_PROBE;
 G2.prototype.STAT_CYCLING = STAT_CYCLING;
 G2.prototype.STAT_HOMING = STAT_HOMING;
+G2.prototype.STAT_JOG = STAT_JOG;
 G2.prototype.STAT_INTERLOCK = STAT_INTERLOCK;
 G2.prototype.STAT_SHUTDOWN = STAT_SHUTDOWN;
 G2.prototype.STAT_PANIC = STAT_PANIC;

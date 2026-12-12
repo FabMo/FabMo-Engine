@@ -146,6 +146,11 @@ function Machine(control_path, callback) {
         inFeedHold: false,
         resumeFlag: false,
         quitFlag: false,
+        // Set when a Resume was refused because an input still blocks it:
+        // { reason: "driverFault" | "stop" | "limit" | "interlock", id }.
+        // The dashboard adds a line to the fault dialog so the press is not
+        // silently swallowed. Cleared when an action goes ahead.
+        resumeRefused: null,
         targetHit: false,
         lastState: null,
         clientDisconnected: false,
@@ -1417,6 +1422,14 @@ Machine.prototype.arm = function (action, timeout) {
             throw arm_obj["error_thrown"];
 
         case "abort_due_to_interlock":
+            if (action && action.type === "resume") {
+                // The operator pressed Resume and nothing will happen. Say so:
+                // without this the machine just re-enters the same fault state
+                // and the press looks ignored.
+                log.warn("Resume refused: the " + isInterlocked + " input is still active");
+                this._resumeRefusedId = (this._resumeRefusedId || 0) + 1;
+                this.status.resumeRefused = { reason: isInterlocked, id: this._resumeRefusedId };
+            }
             if (isInterlocked === "limit") {
                 this.setState(this, "limit");
             } else if (isInterlocked === "interlock") {
@@ -1428,11 +1441,13 @@ Machine.prototype.arm = function (action, timeout) {
             }
             return;
         case "fire":
+            this.status.resumeRefused = null;
             log.info("FIRING automatically since authorization is disabled.");
             recordPriorStateAndSetTimer(this, timeout, this.status.state);
             this.fire(true);
             return;
         case "set_state_and_emit":
+            this.status.resumeRefused = null;
             recordPriorStateAndSetTimer(this, timeout, this.status.state);
             this.setState(this, "armed");
             this.emit("status", this.status);
@@ -1906,6 +1921,9 @@ Machine.prototype.setState = function (source, newstate, stateinfo) {
     var details_newstate = newstate;
     this.fireButtonDebounce = false;
     if (source === this || source === this.current_runtime) {
+        if (newstate === "idle" || newstate === "running") {
+            this.status.resumeRefused = null;
+        }
         // Set the info field
         // status.info.id is the info field id - it helps the dash with display of dialogs
         if (stateinfo) {
