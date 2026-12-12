@@ -285,6 +285,11 @@ G2.prototype._resetInternalState = function () {
     this.manual_hold = false;
     this.pause_hold = false;
 
+    // Heartbeat bookkeeping (flight-log notes only)
+    this._probesAnswered = 0;
+    this._probeSentAt = 0;
+    this._probeWriteError = null;
+
     // Connection state — allow "SYSTEM READY" detection again
     this.connected = false;
     this._seen_ready = false;
@@ -1189,7 +1194,30 @@ G2.prototype._sendSilentProbe = function () {
     }
     this._silentProbePending = true;
     this._ignored_responses += 1;
-    this._serialPort.write(JSON.stringify({ sr: null }) + "\n", function () {});
+    // The probe and its reply stay out of the g2 log, but the flight log must
+    // show that a probe went out and whether it was answered: a heartbeat
+    // timeout is otherwise impossible to tell from a controller that was
+    // simply idle. The note is rewritten in place while the tool sits idle
+    // (see FlightRecorder.note), so it does not crowd out real traffic.
+    this._probeSentAt = Date.now();
+    this._noteHeartbeat("probe sent, no reply yet");
+    this._serialPort.write(
+        JSON.stringify({ sr: null }) + "\n",
+        function (err) {
+            if (err) {
+                this._probeWriteError = String(err);
+                this._noteHeartbeat("probe write failed: " + err);
+            }
+        }.bind(this)
+    );
+};
+
+// Keep the flight log's heartbeat note up to date.
+G2.prototype._noteHeartbeat = function (text) {
+    require("./log").flightNote(
+        "heartbeat",
+        "heartbeat: " + text + " (" + (this._probesAnswered || 0) + " probes answered since connect, stat=" + this.status.stat + ")"
+    );
 };
 
 // Stop the status poll timer and any pending response timeout
@@ -1223,7 +1251,26 @@ G2.prototype._onStatusPollTimeout = function () {
     log.error("║ G2 Status (stat):    " + (this.status.stat || 'unknown'));
     log.error("║ In Cycle Context:    " + (this.context ? "YES" : "NO"));
     log.error("║ Status Poll Pending: " + this._statusPollPending);
+    log.error(
+        "║ Probe sent:          " +
+            (this._probeSentAt ? Date.now() - this._probeSentAt + " ms ago" : "unknown") +
+            (this._probeWriteError ? " (write failed: " + this._probeWriteError + ")" : "")
+    );
+    log.error("║ Probes answered:     " + (this._probesAnswered || 0) + " since connect");
     log.error("╚════════════════════════════════════════════════════════════════");
+    // A separate tag, so this is added to the flight log rather than
+    // replacing the heartbeat note before it.
+    require("./log").flightNote(
+        "heartbeat-timeout",
+        "heartbeat TIMEOUT: no reply to the probe sent " +
+            (this._probeSentAt ? Date.now() - this._probeSentAt : "?") +
+            " ms ago; last data from G2 " +
+            timeSinceLastData +
+            " ms ago; stat=" +
+            this.status.stat +
+            (this._probeWriteError ? "; probe write failed: " + this._probeWriteError : "") +
+            "; the engine is closing the port"
+    );
 
     this.stopStatusPoll();
     try {
@@ -1444,6 +1491,11 @@ G2.prototype.onData = function (data) {
                 var isSilentProbeResponse = !!(this._silentProbePending && obj && obj.r && obj.r.sr);
                 if (isSilentProbeResponse) {
                     this._silentProbePending = false;
+                    this._probesAnswered = (this._probesAnswered || 0) + 1;
+                    this._probeWriteError = null;
+                    this._noteHeartbeat(
+                        "last probe answered in " + (this._probeSentAt ? Date.now() - this._probeSentAt : "?") + " ms"
+                    );
                 } else {
                     log.g2("S", "in", json_string);
                 }

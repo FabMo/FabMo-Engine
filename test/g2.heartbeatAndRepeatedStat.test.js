@@ -126,3 +126,33 @@ describe("recognising the heartbeat's reply in the data stream", function () {
         expect(seen).toEqual([false, true]);
     });
 });
+
+describe("the heartbeat leaves a trace in the flight log", function () {
+    var log = require("../log");
+    function notes() {
+        return log.getFlightLog().records.filter(function (r) {
+            return r.dir === "note";
+        });
+    }
+
+    test("a probe and its reply are noted, as one record", function () {
+        var d = makeDriver(g2.STAT_END);
+        d._serialPort = { isOpen: true, write: function () {} };
+        d._sendSilentProbe();
+        expect(notes().pop().data).toMatch(/probe sent, no reply yet/);
+        var count = notes().length;
+        d.onData(Buffer.from('{"r":{"sr":{"stat":4}},"f":[1,0,10]}\n'));
+        expect(notes().length).toBe(count); // the reply rewrites the same note
+        expect(notes().pop().data).toMatch(/last probe answered in \d+ ms \(1 probes answered/);
+    });
+
+    test("a timeout is noted separately and says the port is being closed", function () {
+        var d = makeDriver(g2.STAT_END);
+        d._serialPort = { isOpen: true, write: function () {}, close: function () {} };
+        d._sendSilentProbe();
+        d._onStatusPollTimeout();
+        var last = notes().pop();
+        expect(last.tag).toBe("heartbeat-timeout");
+        expect(last.data).toMatch(/closing the port/);
+    });
+});
