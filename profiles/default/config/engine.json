@@ -39,5 +39,6 @@
             }
         }
     },
-    "language": "en"
+    "language": "en",
+    "find_my_tool": "on"
 }

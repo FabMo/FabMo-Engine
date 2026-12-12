@@ -195,6 +195,22 @@
             </div>
             <div class="large-4 columns">
               <div class="row collapse">
+                <label><span data-i18n="config.general.find_my_tool">Tool Finder</span> <span class="tooltip tooltip-left">i
+                  <span class="tooltiptext" data-i18n-html="config.general.find_my_tool_tooltip">
+                    When on, the tool reports its name and local network address to<br>
+                    labs.shopbottools.com so the "find my tool" page there can list it<br>
+                    for people on the same network. Nothing else is sent.<br>
+                  </span>
+                </span>
+                </label>
+                <select id="engine-find_my_tool" class="engine-input">
+                  <option value="on" data-i18n="config.general.find_my_tool_on">On</option>
+                  <option value="off" data-i18n="config.general.find_my_tool_off">Off</option>
+                </select>
+              </div>
+            </div>
+            <div class="large-4 columns">
+              <div class="row collapse">
                 <label data-tip=""><span data-i18n="config.general.distance_mode">Distance Mode</span> <span class="tooltip tooltip-left">i
                   <span class="tooltiptext" data-i18n-html="config.general.distance_mode_tooltip">
                     Absolute distance means the tool moves to specified coordinates.<br>
