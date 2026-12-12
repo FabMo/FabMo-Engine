@@ -27,9 +27,9 @@
     'PAUSE "Checking if tool in is above num clips"
     IF $ATC.ToolIN > $ATC.NumClips THEN GOSUB ManualStash_Tool        ' >> Current tool needs to be manually removed
     'PAUSE "Checking toolbar status"
-    'IF %(62) == 0 THEN GOSUB ManualStash_Tool            ' >> Toolbar is unplugged so we can't insert into toolbar
+    'IF %($ToolBar_Status) == 0 THEN GOSUB ManualStash_Tool            ' >> Toolbar is unplugged so we can't insert into toolbar
     IF &tool > $ATC.NumClips THEN GOSUB ManualGrab_Tool               ' >> Next tool must be manually inserted
-    'IF %(62) == 0 THEN GOSUB ManualGrab_Tool             ' >> Toolbar is unplugged so we can't grab from toolbar
+    'IF %($ToolBar_Status) == 0 THEN GOSUB ManualGrab_Tool             ' >> Toolbar is unplugged so we can't grab from toolbar
     IF $ATC.ToolIn > 0 THEN GOSUB StashTool                           ' >> Normal drop off of tool in toolbar
     IF $ATC.ToolIn == 0 THEN GOSUB GrabTool                           ' >> Normal pickup of tool from toolbar
     GOSUB FinishToolChange
@@ -48,7 +48,7 @@ StashTool: '  PUT A TOOL BACK INTO ITS CLIP
     	JY, &ty
         ToolbarLoop1:
     Pause 0.1
-   IF %($ToolBar_Up_Status) == 0 THEN GOTO ToolbarLoop1            ' >> Wait for the tool bar to finish lifting (input set in macro 70; was hard coded as %(62))
+   IF %($ToolBar_Status) == 0 THEN GOTO ToolbarLoop1            ' >> Wait for the tool bar to finish lifting (input set in macro 70; was hard coded as %(62))
         JZ, &tz                                                     ' >> Jog to Z height for intended clip 
     	JX, &tx + $atcUU[&u].clipSafe / 4                                 ' >> Move partway in ...
     	SO, $DrawBar_Out, 1                                             ' >> Open toolholder chuck
@@ -76,7 +76,7 @@ GrabTool: '  REMOVE A TOOL FROM ITS CLIP
         J2, &tx, &ty                                                ' >> ... move to the clip location 
         'ToolbarLoop2:
     Pause 0.1
-    'IF %($ToolBar_Up_Status) == 0 THEN GOTO ToolbarLoop2
+    'IF %($ToolBar_Status) == 0 THEN GOTO ToolbarLoop2
         JZ, &tz + $thClearanceUU[&u]                                      ' >> Get clear in Z then 
         SO, $DrawBar_Out,1                                              ' >> Open toolholder chuck
         PAUSE 1
@@ -293,8 +293,7 @@ BAR_NOT_CLOSE:
 ' -permanent variables---------------------------------------------------
 '   $Drawbar_Sensor_Status    - SysVar# for Drawbar_Sensor (50 + #8 on DT-MAX)
 '   $Tool_Sensor_Status       - SysVar# for Tool Presence Sensor (50 + #7 on DT-MAX)
-'   $ToolBar_Status           - SysVar# for Presence of ATC Bar and Clips (50 + #6 on DT-MAX)
-'   $ToolBar_Up_Status        - SysVar# for the tool bar "lifted" input (50 + #9 on PRS5 ATC)
+'   $ToolBar_Status           - SysVar# for the tool bar input (50 + #9 on PRS5 ATC; 50 + #6 on DT-MAX)
 '
 '   $thClearance              - (?)
 '   $smallBackOff             - (?)
