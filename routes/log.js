@@ -171,6 +171,65 @@ var clearLog = function (req, res, next) {
     next();
 };
 
+// Settings files that go into the diagnostic bundle under config/. Support
+// needs these to read a log: which inputs are Limit/Stop, whether limits are
+// on, the stored $variables, what G2 was last told. Deliberately a fixed
+// list: user.json (password hashes) and auth_secret never leave the tool.
+var BUNDLE_CONFIG_FILES = [
+    "machine.json",
+    "g2.json",
+    "opensbp.json",
+    "instance.json",
+    "macros_meta.json",
+    "engine.json",
+    "updater.json",
+];
+// Only these can hold credentials (engine password, saved wifi networks);
+// they go in only after redaction, never as raw text.
+var BUNDLE_CONFIG_REDACTED = { "engine.json": true, "updater.json": true };
+var SENSITIVE_KEY = /pass|secret|token|psk|credential|wifi_networks|^key$|_key$/i;
+
+// Copy of a settings object with anything that could be a credential replaced.
+function redactConfig(value) {
+    if (Array.isArray(value)) {
+        return value.map(redactConfig);
+    }
+    if (value && typeof value === "object") {
+        var out = {};
+        Object.keys(value).forEach(function (k) {
+            out[k] = SENSITIVE_KEY.test(k) ? "[removed]" : redactConfig(value[k]);
+        });
+        return out;
+    }
+    return value;
+}
+
+// Add the settings files to the zip. A file that is not valid JSON goes in
+// as-is (that damage is itself the finding) unless it is one that can hold
+// credentials, which is then left out and noted.
+function addConfigToBundle(zip, configDir, skipped) {
+    BUNDLE_CONFIG_FILES.forEach(function (name) {
+        var text;
+        try {
+            text = fs.readFileSync(path.join(configDir, name), "utf8");
+        } catch (e) {
+            if (e.code !== "ENOENT") {
+                skipped.push("config/" + name + " (" + e.message + ")");
+            }
+            return;
+        }
+        if (BUNDLE_CONFIG_REDACTED[name]) {
+            try {
+                text = JSON.stringify(redactConfig(JSON.parse(text)), null, 2);
+            } catch (e) {
+                skipped.push("config/" + name + " (not valid JSON; left out because it can hold passwords)");
+                return;
+            }
+        }
+        zip.addFile("config/" + name, Buffer.from(text));
+    });
+}
+
 /**
  * @apiGroup Log
  * @api {get} /log/bundle Download diagnostic bundle
@@ -178,7 +237,8 @@ var clearLog = function (req, res, next) {
  *   problem (notably G2 disconnects): every file in the log directory —
  *   including the fabmo-g2-disconnect-* log/flight/system captures — plus
  *   the CURRENT in-memory log buffer and a fresh system snapshot taken at
- *   download time. The customer clicks one button in the config app and
+ *   download time, and the settings files under config/ (passwords,
+ *   saved wifi networks and the user list are left out). The customer clicks one button in the config app and
  *   emails the resulting file.
  */
 var getLogBundle = function (req, res, next) {
@@ -222,6 +282,20 @@ var getLogBundle = function (req, res, next) {
             } catch (e) {
                 skipped.push("power-events.txt (" + e.message + ")");
             }
+            // The settings the log was produced under (credentials removed).
+            try {
+                addConfigToBundle(zip, config.getDataDir("config"), skipped);
+            } catch (e) {
+                skipped.push("config/ (" + e.message + ")");
+            }
+            // Which machine profile this tool was assigned.
+            try {
+                zip.addFile("config/fabmo-def.json", fs.readFileSync("/fabmo-def/fabmo-def.json"));
+            } catch (e) {
+                if (e.code !== "ENOENT") {
+                    skipped.push("config/fabmo-def.json (" + e.message + ")");
+                }
+            }
             if (skipped.length) {
                 zip.addFile("bundle-warnings.txt", Buffer.from("Files skipped:\n" + skipped.join("\n")));
             }
@@ -260,3 +334,7 @@ module.exports = function (server) {
     server.get("/flight", getFlightLog);
     server.get("/log/bundle", getLogBundle);
 };
+
+// For tests.
+module.exports.redactConfig = redactConfig;
+module.exports.addConfigToBundle = addConfigToBundle;
