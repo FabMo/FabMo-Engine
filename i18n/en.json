@@ -196,6 +196,10 @@
             "title": "Stop Input Activated!",
             "message": "Please release any Stop Input before continuing."
         },
+        "resume_refused": {
+            "drive_fault": "Resume was not accepted: the drive fault is still active. Clear the fault at the drive, then press Resume again.",
+            "stop_input": "Resume was not accepted: a Stop Input is still active. Release it, then press Resume again."
+        },
         "logout": {
             "title": "Log Out?",
             "message": "Are you sure you want to sign out of this machine?"
