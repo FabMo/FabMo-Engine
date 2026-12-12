@@ -117,6 +117,17 @@ Rules that must stay true:
 - State reaches the dashboard by `machine.emit("change", "support")`. No
   client polling.
 
+## Sending diagnostic logs
+
+General tab → Logging → "Send Logs to ShopBot Support"
+(`configuration.fma/js/send_diagnostics.js`). `POST /log/bundle/send` builds
+the same zip as `GET /log/bundle` and uploads it (`support_inbox.js`) to the
+inbox service on labs (`https://labs.shopbottools.com/support-inbox`, repo
+`fabmo-support-inbox`), which emails it to support@shopbottools.com. If the
+tool cannot reach labs the route answers `sent: false` with a `relay_url` and
+the browser uploads the zip itself; if that fails too the zip is downloaded.
+Engine config `support_inbox_url` points it at a test copy.
+
 ## Status pipeline (G2 → browser) — the classic silent failure
 
 ```

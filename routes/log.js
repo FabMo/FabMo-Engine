@@ -181,11 +181,11 @@ var clearLog = function (req, res, next) {
  *   download time. The customer clicks one button in the config app and
  *   emails the resulting file.
  */
-var getLogBundle = function (req, res, next) {
+// Build the diagnostic zip. callback(err, {filename, buffer})
+function buildLogBundle(callback) {
     var AdmZip = require("adm-zip");
     var diagnostics = require("../diagnostics");
     var config = require("../config");
-    var routeLog = log.logger("routes");
 
     diagnostics.captureSystemSnapshot(function (snapErr, snapshotText) {
         try {
@@ -235,21 +235,89 @@ var getLogBundle = function (req, res, next) {
             }
             var stamp = new Date().toISOString().replace(/[:T]/g, "-").slice(0, 16);
             var filename = "fabmo-diagnostics-" + machineName + "-" + stamp + ".zip";
-            var buffer = zip.toBuffer();
-            routeLog.info("Serving diagnostic bundle " + filename + " (" + buffer.length + " bytes)");
-            res.writeHead(200, {
-                "Content-Type": "application/zip",
-                "Content-Disposition": 'attachment; filename="' + filename + '"',
-                "Content-Length": buffer.length,
-            });
-            res.write(buffer);
-            res.end();
-            next();
+            callback(null, { filename: filename, buffer: zip.toBuffer() });
         } catch (e) {
-            routeLog.error("Could not build diagnostic bundle: " + e.message);
-            res.json({ status: "error", message: "Could not build diagnostic bundle: " + e.message });
-            next();
+            callback(e);
         }
+    });
+}
+
+var getLogBundle = function (req, res, next) {
+    var routeLog = log.logger("routes");
+    buildLogBundle(function (err, bundle) {
+        if (err) {
+            routeLog.error("Could not build diagnostic bundle: " + err.message);
+            res.json({ status: "error", message: "Could not build diagnostic bundle: " + err.message });
+            return next();
+        }
+        routeLog.info("Serving diagnostic bundle " + bundle.filename + " (" + bundle.buffer.length + " bytes)");
+        res.writeHead(200, {
+            "Content-Type": "application/zip",
+            "Content-Disposition": 'attachment; filename="' + bundle.filename + '"',
+            "Content-Length": bundle.buffer.length,
+        });
+        res.write(bundle.buffer);
+        res.end();
+        next();
+    });
+};
+
+/**
+ * @apiGroup Log
+ * @api {post} /log/bundle/send Send the diagnostic bundle to ShopBot support
+ * @apiDescription Builds the same zip as GET /log/bundle and uploads it to the
+ *   support inbox on labs, which emails it to support. Body: {name, email,
+ *   note}, all optional. Always answers "success"; `data.sent` says whether
+ *   the tool got it there. When it did not (`sent: false`, typically no
+ *   internet on the tool's side), `data.relay_url` is where the browser can
+ *   upload the zip itself.
+ */
+var sendLogBundle = function (req, res, next) {
+    var config = require("../config");
+    var inbox = require("../support_inbox");
+    var routeLog = log.logger("routes");
+    var body = req.body && typeof req.body === "object" ? req.body : req.params || {};
+
+    buildLogBundle(function (err, bundle) {
+        if (err) {
+            routeLog.error("Could not build diagnostic bundle: " + err.message);
+            res.json({ status: "error", message: "Could not build diagnostic bundle: " + err.message });
+            return next();
+        }
+        var version = "";
+        try {
+            version = (require("../engine").version || {}).number || "";
+        } catch (e) {
+            // a nicety
+        }
+        var target;
+        try {
+            target = inbox.uploadUrl(config.engine.get("support_inbox_url"), {
+                machine: config.engine.get("machine_name"),
+                engine_id: config.engine.get("engine_id"),
+                version: version,
+                name: body.name,
+                email: body.email,
+                note: body.note,
+                filename: bundle.filename,
+            });
+        } catch (e) {
+            res.json({ status: "error", message: "Could not address the support inbox: " + e.message });
+            return next();
+        }
+        inbox.upload(target, bundle.buffer, function (sendErr) {
+            if (sendErr) {
+                routeLog.info("Diagnostic bundle not sent by the tool (" + sendErr.message + "); the browser may try");
+                res.json({
+                    status: "success",
+                    data: { sent: false, reason: sendErr.message, relay_url: target, filename: bundle.filename },
+                });
+            } else {
+                routeLog.info("Diagnostic bundle " + bundle.filename + " sent to ShopBot support");
+                res.json({ status: "success", data: { sent: true, filename: bundle.filename } });
+            }
+            next();
+        });
     });
 };
 
@@ -259,4 +327,5 @@ module.exports = function (server) {
     server.del("/log", clearLog);
     server.get("/flight", getFlightLog);
     server.get("/log/bundle", getLogBundle);
+    server.post("/log/bundle/send", sendLogBundle);
 };

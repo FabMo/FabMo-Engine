@@ -310,14 +310,31 @@
               <div class="row collapse">
                 <label><span data-i18n="config.logging.diagnostics">Support Diagnostics</span> <span class="tooltip tooltip-left">i
                   <span class="tooltiptext" data-i18n-html="config.logging.diagnostics_tooltip">
-                    Downloads a zip file containing the tool's recent logs, <br>
-                    motion-system communication records, and system health <br>
-                    snapshots (including any captured around a disconnect). <br>
-                    Send this file to tech support when asked. <br>
+                    Sends ShopBot support a zip file containing the tool's <br>
+                    recent logs, motion-system communication records, and <br>
+                    system health snapshots (including any captured around <br>
+                    a disconnect). If it cannot be sent from here, the file <br>
+                    is downloaded for you to email. <br>
                   </span>
                 </span>
                 </label>
-                <a id="btn-download-diagnostics" class="button radius small" data-i18n="config.logging.download_diagnostics">Download Diagnostic Logs</a>
+                <!-- js/send_diagnostics.js; engine routes/log.js -->
+                <a id="btn-send-diagnostics" class="button radius small" data-i18n="config.logging.send_diagnostics">Send Logs to ShopBot Support</a>
+                <a id="btn-download-diagnostics" class="button secondary radius small" data-i18n="config.logging.download_diagnostics">Download</a>
+                <div id="diag-form" style="display:none; margin-bottom:8px;">
+                  <input type="text" id="diag-name" maxlength="80" autocomplete="name"
+                         style="height:1.9rem; padding:2px 6px; margin:0 0 4px; font-size:0.85rem;"
+                         placeholder="Your name" data-i18n-placeholder="config.logging.diag_name">
+                  <input type="email" id="diag-email" maxlength="120" autocomplete="email"
+                         style="height:1.9rem; padding:2px 6px; margin:0 0 4px; font-size:0.85rem;"
+                         placeholder="Your email, so support can reply" data-i18n-placeholder="config.logging.diag_email">
+                  <textarea id="diag-note" maxlength="1500" rows="3"
+                            style="padding:4px 6px; margin:0 0 6px; font-size:0.85rem;"
+                            placeholder="What happened?" data-i18n-placeholder="config.logging.diag_note"></textarea>
+                  <a id="btn-diag-send-go" class="button radius tiny" data-i18n="config.logging.diag_send">Send</a>
+                  <a id="btn-diag-cancel" class="button secondary radius tiny" data-i18n="config.logging.diag_cancel">Cancel</a>
+                </div>
+                <div id="diag-msg" style="font-size:0.9em;"></div>
               </div>
             </div>
           </fieldset>
