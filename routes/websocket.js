@@ -118,9 +118,13 @@ function setupStatusBroadcasts(server) {
     // REMOVE the data_request broadcast here
 }
 
+var networkDiagnostics = require("../network_diagnostics");
+
 var onPublicConnect = function (socket) {
     var client_address = util.getClientAddress(socket.client.request);
     log.info("Anonymous client at " + client_address + " connected.");
+    // Times and reasons of browser connects and drops, for the diagnostic bundle.
+    networkDiagnostics.noteClient("connect", client_address);
     //    socket.emit("status", machine.status.clientDisconnected);
     // Deliberately NOT clearing CLIENT_DISCONNECTED here: a connect proves
     // nothing about the client that was driving. Clearing on connect opened
@@ -145,6 +149,7 @@ var onPublicConnect = function (socket) {
                 Math.round((Date.now() - connected_at) / 1000) +
                 "s."
         );
+        networkDiagnostics.noteClient("disconnect", client_address, reason);
         //driver.status.clientDisconnected = true;  // Used only here for case of disconnect during Manual motion
         global.CLIENT_DISCONNECTED = true;
     });

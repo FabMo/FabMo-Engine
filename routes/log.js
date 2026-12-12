@@ -309,7 +309,16 @@ function buildLogBundle(callback) {
             }
             var stamp = new Date().toISOString().replace(/[:T]/g, "-").slice(0, 16);
             var filename = "fabmo-diagnostics-" + machineName + "-" + stamp + ".zip";
-            callback(null, { filename: filename, buffer: zip.toBuffer() });
+            // Network state and history: link drops, wifi, DHCP mode, and when
+            // browsers connected and dropped (network_diagnostics.js).
+            require("../network_diagnostics").captureNetworkSnapshot(function (netErr, networkText) {
+                try {
+                    zip.addFile("network-snapshot.txt", Buffer.from(networkText || "network snapshot failed"));
+                    callback(null, { filename: filename, buffer: zip.toBuffer() });
+                } catch (e) {
+                    callback(e);
+                }
+            });
         } catch (e) {
             callback(e);
         }

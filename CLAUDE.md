@@ -139,6 +139,13 @@ tool cannot reach labs the route answers `sent: false` with a `relay_url` and
 the browser uploads the zip itself; if that fails too the zip is downloaded.
 Engine config `support_inbox_url` points it at a test copy.
 
+The bundle's `network-snapshot.txt` comes from `network_diagnostics.js`:
+Ethernet link-change count, wifi channel/signal/power saving, DHCP mode and
+leases, NetworkManager/wifi/kernel logs with times, and when browsers
+connected and dropped with socket.io's reason (`noteClient`, called from
+`routes/websocket.js`). It must not include wifi passwords, the list of
+visible or remembered networks, or full hardware addresses.
+
 ## Status pipeline (G2 → browser) — the classic silent failure
 
 ```
