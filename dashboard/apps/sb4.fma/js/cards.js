@@ -2058,6 +2058,20 @@ function atcManual() {
     return Number(atcVar("MANUAL", 0)) === 1;
 }
 
+// Tool change mode ($ATC.Manual): 0 automatic, 1 manual (above), 2
+// semi-automatic. In semi-automatic the tool changer's routine still runs,
+// so the tool row and measuring stay usable: tools go in and out by hand, Z
+// comes from the tool table, and the tool bar is not raised.
+function atcMode() {
+    var mode = Number(atcVar("MANUAL", 0));
+    return mode === 1 || mode === 2 ? mode : 0;
+}
+
+// Only the PRS5 ATC routine (macro 671, type 6) has the semi-automatic mode.
+function atcHasSemiAuto() {
+    return Number(atcVar("TYPE", 0)) === 6;
+}
+
 function showToolRow() {
     return !!TOOL_ROW_TYPES[atcType()];
 }
@@ -2073,6 +2087,7 @@ function renderHeader() {
     var type = atcType();
     var typeLabel = ATC_TYPE_LABELS[type] || window.t("tool_status.header.atc_type", { type: type });
     if (type && atcManual()) typeLabel += " · " + window.t("tool_status.tools.mode_manual");
+    if (type && atcMode() === 2) typeLabel += " · " + window.t("tool_status.tools.mode_semi");
     $("#atc-type-badge").text(typeLabel);
     var st = state.machineState || "—";
     $("#machine-state")
@@ -2199,9 +2214,10 @@ function renderToolRow() {
     var idle = isIdle();
     var manual = atcManual();
     var table = toolTable();
+    var mode = atcMode();
+    $("#tc-mode-semi").toggle(atcHasSemiAuto() || mode === 2);
     $("#tc-mode .ts-tc-mode-btn").each(function () {
-        var isManualBtn = $(this).attr("data-manual") === "1";
-        $(this).toggleClass("active", isManualBtn === manual).prop("disabled", !idle);
+        $(this).toggleClass("active", Number($(this).attr("data-mode")) === mode).prop("disabled", !idle);
     });
     var $rack = $("#rack").empty();
     for (var n = 1; n <= clips; n++) {
@@ -2230,6 +2246,8 @@ function renderToolRow() {
     $("#rack-note").text(
         manual
             ? window.t("tool_status.tools.rack_manual_note")
+            : mode === 2 && idle
+              ? window.t("tool_status.tools.rack_semi_note")
             : idle
               ? window.t("tool_status.tools.rack_idle_note")
               : window.t("tool_status.tools.rack_busy_note")
@@ -3145,17 +3163,20 @@ $(document).ready(function () {
     // Automatic / Manual tool change: sets $ATC.Manual, which the toolchange
     // dispatcher (macro 9) checks ahead of the ATC type.
     $("#tc-mode").on("click", ".ts-tc-mode-btn", function () {
-        var toManual = $(this).attr("data-manual") === "1";
-        if (!isIdle() || toManual === atcManual()) return;
+        var target = Number($(this).attr("data-mode"));
+        if (!isIdle() || target === atcMode()) return;
         var current = Number(atcVar("TOOLIN", 0));
-        var key = toManual ? "to_manual" : current >= 1 ? "to_auto_loaded" : "to_auto_empty";
+        // which wording: manual, semi-automatic, or back to the tool changer
+        var name = target === 1 ? "manual" : target === 2 ? "semi" : "auto";
+        var loaded = current >= 1 ? "loaded" : "empty";
+        var key = target === 1 ? "to_manual" : "to_" + name + "_" + loaded;
         fabmo.showModal({
-            title: window.t("tool_status.tc_mode." + (toManual ? "manual_title" : "auto_title")),
+            title: window.t("tool_status.tc_mode." + name + "_title"),
             message: window.t("tool_status.tc_mode." + key, { tool: current }),
-            okText: window.t("tool_status.tc_mode." + (toManual ? "manual_ok" : "auto_ok")),
+            okText: window.t("tool_status.tc_mode." + name + "_ok"),
             cancelText: window.t("tool_status.common.cancel"),
             ok: function () {
-                fabmo.setConfig({ opensbp: { variables: { ATC: { MANUAL: toManual ? 1 : 0 } } } }, function (err) {
+                fabmo.setConfig({ opensbp: { variables: { ATC: { MANUAL: target } } } }, function (err) {
                     if (err) return fabmo.notify("error", err.message || err);
                     refreshConfig();
                 });

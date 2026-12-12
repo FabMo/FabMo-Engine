@@ -25,6 +25,7 @@ IF $sb_standard_variables_PRESENT == 0 THEN GOSUB no_variables
 
 $sb_hasZProx := 1                                                 ' Same default as Macro 3
 $ATC.Manual := 0                                                  ' 1 = change tools by hand on an ATC machine (Console Tools card); $ATC.Type stays the hardware type
+                                                                  ' (2 = semi-automatic; that goes on to the ATC routine below, which does the hand change itself)
 
 IF $ATC.Manual == 1 THEN GOTO select_manual_change                ' ATC machine switched to manual tool change
 IF $ATC.Type = 0 THEN GOTO select_manual_change
