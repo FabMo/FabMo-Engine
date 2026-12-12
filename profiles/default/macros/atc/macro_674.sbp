@@ -26,6 +26,7 @@
 ' Main =========================================================================
 CN,75
 &u = %(25) 
+VN,0																			' >> Turn off limit switches for the whole calibration (set again after homing, which may turn them back on)
 
 &c674_stage := 0
 &c674_u := &u
