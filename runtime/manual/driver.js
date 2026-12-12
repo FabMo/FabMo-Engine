@@ -2118,8 +2118,23 @@ ManualDriver.prototype._startExitWatchdog = function () {
         }
         checks += 1;
         if (checks > EXIT_WATCHDOG_MAX_CHECKS) {
-            log.error("Manual exit watchdog: cycle never reached stat:4 (stat=" + stat + ") - giving up");
             cleanup();
+            // Nothing has ended the cycle. Left like this the keypad's stream
+            // stays open and every later keypad open is refused ("stream still
+            // active from previous session") until the engine is restarted.
+            // Unless G2 says it is moving, end the cycle on the engine's side
+            // so the machine returns to idle and the keypad can be opened
+            // again.
+            var inMotion =
+                stat === driver.STAT_RUNNING || stat === driver.STAT_PROBE || stat === driver.STAT_HOMING;
+            if (!inMotion && typeof driver.abandonCycle === "function") {
+                log.error(
+                    "Manual exit watchdog: cycle never reached stat:4 (stat=" + stat + ") - closing it on the engine side"
+                );
+                driver.abandonCycle("keypad exit never completed");
+            } else {
+                log.error("Manual exit watchdog: cycle never reached stat:4 (stat=" + stat + ") - giving up");
+            }
             return;
         }
         // Only nudge when the cycle is parked at stat:3 (the swallowed-M30
@@ -2141,6 +2156,20 @@ ManualDriver.prototype._startExitWatchdog = function () {
                 driver.discardStreamBacklog();
             }
             driver._write("%\n");
+        } else if (stat === driver.STAT_JOG) {
+            // G2 still reports a velocity-jog cycle although the keypad has
+            // stopped and left (seen after a driver-fault hold during a jog
+            // was flushed and killed: stat:10 with nothing moving). Tell the
+            // jog to stop once more and re-send the M30.
+            log.warn(
+                "Manual exit watchdog: G2 still reports a jog cycle (stat=" +
+                    stat +
+                    ") - stopping the jog and re-sending M30 (attempt " +
+                    checks +
+                    ")"
+            );
+            driver._write('{"jgvx":0,"jgvy":0,"jgvz":0,"jgva":0,"jgvb":0,"jgvc":0}\n');
+            driver._write("M30\n");
         }
         timer = setTimeout(check, EXIT_WATCHDOG_INTERVAL);
     };
