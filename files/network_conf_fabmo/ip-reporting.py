@@ -57,11 +57,12 @@ class NetworkConfigApp:
         frame = tk.Frame(self.root)
         frame.pack(padx=10, pady=10)
         self.ip_var = tk.StringVar()
+        self.local_var = tk.StringVar()
 
         # Set the window position to top right corner
         screen_width = self.root.winfo_screenwidth()
         window_width = 500
-        window_height = 220
+        window_height = 245
         x_position = screen_width - window_width - 50
         self.root.geometry(f"{window_width}x{window_height}+{x_position}+100")         
 
@@ -70,7 +71,11 @@ class NetworkConfigApp:
         mode_label1.pack(pady=5)
 
         ip_label = tk.Label(frame, textvariable=self.ip_var, font=("Arial", 18))
-        ip_label.pack(pady=5)
+        ip_label.pack(pady=(5, 0))
+
+        # The tool's name on the network; works where the PC cannot use the IP address.
+        local_label = tk.Label(frame, textvariable=self.local_var, font=("Arial", 12))
+        local_label.pack(pady=(0, 5))
 
         mode_label2 = tk.Label(frame, text="- When switching wired connections wait 10 sec\n after disengaging before connecting new cable.", font=("Arial", 12))
         mode_label2.pack(pady=5)
@@ -115,6 +120,15 @@ class NetworkConfigApp:
 
     def update_avahi_hostname(self, name):
         hostname = self._sanitize_hostname(name)
+        self.local_var.set(f"or  http://{hostname}.local")
+        # Nothing to do if avahi already has this name: restarting it takes
+        # the tool off mDNS for a few seconds, and this runs at every start.
+        try:
+            with open('/etc/avahi/avahi-daemon.conf') as conf:
+                if re.search(rf'^host-name={re.escape(hostname)}\s*$', conf.read(), re.M):
+                    return
+        except OSError:
+            pass
         try:
             subprocess.run(
                 ['sudo', 'sed', '-i', f's|^host-name=.*|host-name={hostname}|', '/etc/avahi/avahi-daemon.conf'],
