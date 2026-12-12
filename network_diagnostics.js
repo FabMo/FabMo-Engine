@@ -118,19 +118,21 @@ var NETWORK_COMMANDS = [
     {
         // The counts are the quick read; the tail below gives the times.
         title: "Kernel network events this boot (counts)",
-        cmd: "journalctl -k -b --no-pager 2>/dev/null | grep -E 'eth0|brcmf|wlan' | sed -E 's/^.*kernel: //; s/\\[[ 0-9.]+\\] //; s/[0-9a-f]{2}(:[0-9a-f]{2}){5}/MAC/g' | sort | uniq -c | sort -rn | head -n 25",
+        cmd: "journalctl -k -b --no-pager 2>/dev/null | grep -a -E 'eth0|brcmf|wlan' | sed -E 's/^.*kernel: //; s/\\[[ 0-9.]+\\] //; s/[0-9a-f]{2}(:[0-9a-f]{2}){5}/MAC/g' | sort | uniq -c | sort -rn | head -n 25",
     },
     {
         title: "Kernel network events this boot (last 150, with times)",
-        cmd: "journalctl -k -b --no-pager -o short-iso 2>/dev/null | grep -E 'eth0|brcmf|wlan' | grep -vE 'brcmf_run_escan: error|scan error' | tail -n 150",
+        cmd: "journalctl -k -b --no-pager -o short-iso 2>/dev/null | grep -a -E 'eth0|brcmf|wlan' | grep -a -vE 'brcmf_run_escan: error|scan error' | tail -n 150",
     },
     { title: "NetworkManager log (last 150)", cmd: J + "-u NetworkManager -n 150 2>&1" },
     { title: "wpa_supplicant log (last 80)", cmd: J + "-u wpa_supplicant -n 80 2>&1" },
     { title: "dnsmasq log (last 60)", cmd: J + "-u dnsmasq -n 60 2>&1" },
     {
         title: "Ethernet mode monitor (network_monitor.log, last 80 non-blank)",
-        // tail first: this log is never rotated and can be hundreds of MB
-        cmd: "ls -la /var/log/network_monitor.log 2>&1 | awk '{print $5\" bytes, last written \"$6\" \"$7\" \"$8}'; tail -n 600 /var/log/network_monitor.log 2>/dev/null | grep -v ' - $' | tail -n 80",
+        // tail first: this log is never rotated and can be hundreds of MB.
+        // grep -a: a power cut leaves a run of zero bytes in the file, and
+        // without -a grep calls it binary and prints nothing after that point.
+        cmd: "ls -la /var/log/network_monitor.log 2>&1 | awk '{print $5\" bytes, last written \"$6\" \"$7\" \"$8}'; echo \"zero-byte runs in the last 20000 lines (each is a power cut while logging): $(tail -n 20000 /var/log/network_monitor.log 2>/dev/null | LC_ALL=C grep -c -a -P '\\x00')\"; tail -n 600 /var/log/network_monitor.log 2>/dev/null | tr -d '\\000' | grep -a -v ' - $' | tail -n 80",
     },
 ];
 
