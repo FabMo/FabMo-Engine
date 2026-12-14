@@ -177,6 +177,15 @@ The pattern for a push is `machine.emit("change", "<topic>")` as in
   (ATC macros, Console app cards), `$TOOL_IN`, `&CURRENT_TOOL` (diagnostics).
   Reconciliation is a tracked issue; don't rename in passing.
 - Macro 201 runs before the first file and initializes persistent variables.
+- `SC` (working coordinates and offsets): `SC,0` table base, `SC,1` user
+  zero, `SC,N` (2+) an entry of the offset table as the base; `SC,N,1` adds
+  an entry on top, `SC,N,0` takes it off. Table and state are
+  `machine.coordinates`; rules in `runtime/work_offsets.js`. G2 only ever
+  gets the total, in G55, so everything that reads `g55*` as the work offset
+  keeps working. Zeroing writes G55 directly; the next `SC` (or `ST`) credits
+  the difference to the base in force (`settle`). No editor UI yet, and the
+  preview/bounds check of a file that switches `SC` part-way is drawn in the
+  frame the file started in.
 - Tool-change macros: 9 (manual), 71/72/75 (ATC, dtatc profile).
 
 ## Apps

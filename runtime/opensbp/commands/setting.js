@@ -1,5 +1,8 @@
 var log = require("../../../log").logger("sbp");
 var config = require("../../../config");
+var u = require("../../../util");
+var workOffsets = require("../../work_offsets");
+var offsets = require("./location").offsets;
 
 /* SETTINGS */
 
@@ -10,32 +13,104 @@ exports.SA = function (args, callback) {
     callback();
 };
 
-// Set Active coordinate system (not erasing either)
+// Set the working Coordinate system, or add / take off an offset
+//   args[0]: 0 = table base, 1 = user zero, 2 and up = an entry in the offset table
+//   args[1]: empty = make it the working coordinate system (dropping any added offsets)
+//            1 = add the offset to the current working coordinates, 0 = take it off
+// The table and what is in force are machine.coordinates; the rules are in
+// runtime/work_offsets.js. G2 is given the total as its G55 offset, the same
+// way the zeroing commands set it, so it stays in force after the file and
+// through macro calls until another SC changes it.
 exports.SC = function (args, callback) {
-    try {
-        switch (args[0]) {
-            case 0:
-                var cs = "G54";
-                break;
-            case 1:
-                cs = "G55";
-                break;
-            default:
-                throw new Error("Invalid coordinate system specified: " + args[0]);
-        }
-        this.emit_gcode(cs);
-        this.coordinateSystem = cs;
-    } catch (e) {
-        return callback(e);
-    }
-    this.cmd_posx = null;
-    this.cmd_posy = null;
-    this.cmd_posz = null;
-    this.cmd_posa = null;
-    this.cmd_posb = null;
-    this.cmd_posc = null;
+    var fail = function (msg) {
+        log.error(msg);
+        setImmediate(
+            function () {
+                this._abort(new Error(msg));
+                callback();
+            }.bind(this)
+        );
+    }.bind(this);
 
-    callback();
+    var AXES = workOffsets.AXES;
+    var stored = config.machine && typeof config.machine.get === "function" ? config.machine.get("coordinates") : null;
+
+    if (!this.machine) {
+        // Headless simulation (preview, bounds check): nothing is stored or
+        // sent. The position the file is at is carried into the new
+        // coordinates so the moves that follow start from the right place.
+        var sim = this._simCoordinates || workOffsets.normalize(stored);
+        var simNext;
+        try {
+            simNext = workOffsets.select(sim, args[0], args[1]);
+        } catch (e) {
+            return fail(e.message);
+        }
+        var was = workOffsets.total(sim);
+        var now = workOffsets.total(simNext);
+        AXES.forEach(
+            function (ax) {
+                var shift = was[ax] - now[ax];
+                ["cmd_pos" + ax, "pos" + ax].forEach(
+                    function (key) {
+                        if (typeof this[key] === "number") this[key] += shift;
+                    }.bind(this)
+                );
+            }.bind(this)
+        );
+        this._simCoordinates = simNext;
+        return callback();
+    }
+
+    // Zeroing since the last SC went straight into G55: credit it to the
+    // base in force before changing anything.
+    var g55 = {};
+    AXES.forEach(function (ax) {
+        g55[ax] = config.driver.get("g55" + ax) || 0;
+    });
+    var next;
+    try {
+        next = workOffsets.select(workOffsets.settle(stored, g55), args[0], args[1]);
+    } catch (e) {
+        return fail(e.message);
+    }
+    var total = workOffsets.total(next);
+
+    var store = function () {
+        config.machine.update({ coordinates: next }, function (err) {
+            if (err) return fail("SC: could not store the coordinate system: " + (err.message || err));
+            callback();
+        });
+    };
+
+    var unchanged = AXES.every(function (ax) {
+        return Math.abs(total[ax] - g55[ax]) < 0.000005;
+    });
+    if (unchanged) return store();
+
+    this.driver.get(
+        "mpo",
+        function (err, MPO) {
+            if (err || !MPO) return fail("SC: could not read the machine position.");
+            // Same units as the offsets function in location.js: mpo is always mm.
+            var conv = config.machine.get("units") === "in" ? 0.039370079 : 1;
+            var modes = config.driver.getMany(["aam", "bam", "cam"]) || {};
+            var convBy = {
+                x: conv,
+                y: conv,
+                z: conv,
+                a: u.isLinearAxisMode(modes.aam) ? conv : 1,
+                b: u.isLinearAxisMode(modes.bam) ? conv : 1,
+                c: u.isLinearAxisMode(modes.cam) ? conv : 1,
+            };
+            // offsets() takes the position each axis should read and works
+            // G55 out from it; give it the position that yields our total.
+            var readings = AXES.map(function (ax) {
+                return (Number(MPO[ax]) || 0) * convBy[ax] - total[ax];
+            });
+            offsets.call(this, readings, store);
+        }.bind(this)
+    );
 };
 
 // Set File (software) limit checking on/off
@@ -104,6 +179,10 @@ exports.ST = function (args, callback) {
             if (err) {
                 return callback(err);
             }
+            var g55Before = {};
+            workOffsets.AXES.forEach(function (ax) {
+                g55Before[ax] = config.driver.get("g55" + ax) || 0;
+            });
             var stObj = {};
             stObj.g55x = 0.0;
             stObj.g55y = 0.0;
@@ -113,6 +192,10 @@ exports.ST = function (args, callback) {
             stObj.g55c = 0.0;
             try {
                 await config.driver.setManyWrapper(stObj);
+                // ST is table base with no offsets, as SC,0. What was in
+                // force keeps its values for the next SC that selects it.
+                var coords = workOffsets.select(workOffsets.settle(config.machine.get("coordinates"), g55Before), 0);
+                await config.machine.setManyWrapper({ coordinates: coords });
                 this.cmd_posx = this.posx = stObj.g55x;
                 this.cmd_posy = this.posy = stObj.g55y;
                 this.cmd_posz = this.posz = stObj.g55z;

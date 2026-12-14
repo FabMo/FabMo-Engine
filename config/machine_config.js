@@ -27,6 +27,7 @@ var config = require("../config");
 var Config = require("./config").Config;
 var log = require("../log").logger("machine_config");
 var u = require("../util");
+var workOffsets = require("../runtime/work_offsets");
 
 var MachineConfig = function () {
     Config.call(this, "machine");
@@ -102,6 +103,11 @@ MachineConfig.prototype.init = function (machine, callback) {
             // /config would silently drop it.
             if (this._cache && this._cache.keepout) {
                 this._cache.keepout = normalizeKeepout(this._cache.keepout);
+            }
+            // Working coordinates and the offset table for SC (see
+            // runtime/work_offsets.js). Seeded for installs that predate it.
+            if (this._cache) {
+                this._cache.coordinates = workOffsets.normalize(this._cache.coordinates);
             }
             // Seed per-axis table sizes (envelope.xsize/ysize/zsize).
             // min/max are soft limits and include overtravel, so max - min
@@ -392,6 +398,7 @@ MachineConfig.prototype.update = function (data, callback, force) {
     // Stringify BEFORE extending -- get() returns a reference into the
     // cache, so the object itself mutates in place during extend.
     var old_features = JSON.stringify(this.get("features") || {});
+    var coordinatesSupplied = false;
     try {
         // keepout holds an ARRAY of user-drawn zones, which util.extend
         // can't handle: it only updates keys that already exist, so new
@@ -401,6 +408,14 @@ MachineConfig.prototype.update = function (data, callback, force) {
             this._cache.keepout = normalizeKeepout(data.keepout);
             data = Object.assign({}, data);
             delete data.keepout;
+        }
+        // coordinates holds arrays too (the offset table, the added
+        // offsets): replaced whole for the same reason.
+        if (data && Object.prototype.hasOwnProperty.call(data, "coordinates")) {
+            this._cache.coordinates = workOffsets.normalize(data.coordinates);
+            data = Object.assign({}, data);
+            delete data.coordinates;
+            coordinatesSupplied = true;
         }
         u.extend(this._cache, data, force);
         this._normalizeOutputNotify();
@@ -504,6 +519,15 @@ MachineConfig.prototype.update = function (data, callback, force) {
             axisModes = config.driver.getMany(["aam", "bam", "cam"]) || {};
         } catch (e) {
             log.warn("Axis modes unavailable for unit change; leaving A/B/C keypad values alone. (" + e.message + ")");
+        }
+        // The user zero and the offset table are in machine units, like
+        // G2's g55 values.
+        if (!coordinatesSupplied && this._cache.coordinates) {
+            this._cache.coordinates = workOffsets.convert(this._cache.coordinates, conv, {
+                a: u.isLinearAxisMode(axisModes.aam),
+                b: u.isLinearAxisMode(axisModes.bam),
+                c: u.isLinearAxisMode(axisModes.cam),
+            });
         }
         var manualKeys = [];
         ["a", "b"].forEach(function (axis) {

@@ -20,6 +20,12 @@
         "laser" : false,
         "knife" : false
     },
+    "coordinates" : {
+        "base" : 1,
+        "added" : [],
+        "user" : { "x" : 0, "y" : 0, "z" : 0, "a" : 0, "b" : 0, "c" : 0 },
+        "offsets" : []
+    },
     "homing" : {
         "first_axis" : "y",
         "center_first_axis" : 0

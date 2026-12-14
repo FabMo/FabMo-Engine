@@ -17,23 +17,22 @@
       "params": [
          {
             "name": "Coordinate System",
-            "desc": "The coordinate system to set as the current coordinate system.",
+            "desc": "0 = Table Base Coordinates, 1 = User Coordinates, 2 and up = an offset set up on this tool. Alone, it becomes the working coordinate system and any added offsets are dropped.",
             "abrev": "coord",
             "typeext": 0,
             "default": "1",
             "default_desc": "User Coordinates",
-            "opts": [
-               {
-                  "value": 0,
-                  "desc": "Table Base Coordinates"
-               },
-               {
-                  "value": 1,
-                  "desc": "User Coordinates"
-               }
-            ],
             "sysvar": "0",
-            "type": "opt"
+            "type": "int"
+         },
+         {
+            "name": "Add or Take Off",
+            "desc": "1 = add this offset to the current working coordinates, 0 = take it off again. Leave empty to switch coordinate systems.",
+            "abrev": "add",
+            "typeext": 0,
+            "default": "",
+            "sysvar": 0,
+            "type": "int"
          }
       ]
    },

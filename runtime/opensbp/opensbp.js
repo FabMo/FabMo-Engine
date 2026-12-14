@@ -3483,6 +3483,7 @@ SBPRuntime.prototype._eval = function (expr) {
 SBPRuntime.prototype.init = function () {
     this.pc = 0;
     this.coordinateSystem = "G55";
+    this._simCoordinates = null; // SC during a simulation (see commands/setting.js)
     this.start_of_the_chunk = 0;
     this.stack = [];
     this.label_index = {};
