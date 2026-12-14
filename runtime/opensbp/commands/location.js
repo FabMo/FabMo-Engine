@@ -16,6 +16,29 @@ var u = require("../../../util");
 // {"g55":""}  returns the current offset to the UCS origin
 //              In mm or inches depending on G20 or G21
 
+// A rotary axis is never homed, so its machine position just accumulates winding, and G2
+// (32-bit floats) loses step precision once that gets large -- see rotaryRebase in util.js.
+// Zeroing or setting the location of a rotary axis is a safe moment to take the whole turns
+// back out: the reduced machine position goes into the upper register, exactly as if the
+// user had given it in a VA, and the offset is then computed from it as usual. The work
+// position asked for and the physical angle are unaffected.
+//   args     - the 12-parameter location array; the upper-register slot is filled in here
+//   MPO      - machine positions from G2; the axis value is replaced with the reduced one
+//   axis     - "a", "b" or "c"
+//   axisMode - G2 axis mode for that axis (aam/bam/cam)
+function rebaseRotary(args, MPO, axis, axisMode) {
+    var lower = { a: 3, b: 4, c: 5 }[axis];
+    var upper = lower + 6;
+    if (args[lower] === undefined || args[upper] !== undefined || !u.isRotaryAxisMode(axisMode)) {
+        return; // axis not named, user is setting the machine position themselves, or not rotary
+    }
+    var rebase = u.rotaryRebase(MPO[axis]);
+    if (rebase) {
+        log.info("Rotary " + axis.toUpperCase() + " machine position " + MPO[axis] + " reduced to " + rebase.position);
+        args[upper] = rebase.position;
+    }
+}
+
 // Process G55 Offsets for a location change
 //   * Started first, but this function completed only after Machine Base Location (from upper register) is set with G28.3
 //   ... because the final offset needs to be applied after machine zeroing or location setting (e.g. ZT requires both)
@@ -38,6 +61,11 @@ function offsets(args, callback) {
             var unitConvA = u.isLinearAxisMode(this.config.driver._cache.aam) ? unitConv : 1;
             var unitConvB = u.isLinearAxisMode(this.config.driver._cache.bam) ? unitConv : 1;
             var unitConvC = u.isLinearAxisMode(this.config.driver._cache.cam) ? unitConv : 1;
+
+            // Take whole turns out of the machine position of any rotary axis being set (fills args[9..11])
+            rebaseRotary(args, MPO, "a", this.config.driver._cache.aam);
+            rebaseRotary(args, MPO, "b", this.config.driver._cache.bam);
+            rebaseRotary(args, MPO, "c", this.config.driver._cache.cam);
 
             // Set up the G55 offsets to be set
             if (args[0] !== undefined) {

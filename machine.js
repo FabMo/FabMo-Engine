@@ -1913,6 +1913,45 @@ Machine.prototype.getRuntime = function (name) {
     }
 };
 
+// Tell the user (once) when a rotary axis has wound so far from its table base position
+// that G2 can no longer place it to the step -- see rotaryRebase in util.js. Called with
+// the machine position read on arriving at idle. Zeroing or setting the axis takes the
+// turns back out; the warning is re-armed once the axis is back inside the limit.
+//   mpo - machine position object from G2
+Machine.prototype._warnRotaryPrecision = function (mpo) {
+    var past;
+    try {
+        past = u.rotaryAxesPastStepLimit(mpo, config.driver._cache);
+    } catch (e) {
+        return;
+    }
+    if (past.length === 0) {
+        this._rotaryPrecisionWarned = false;
+        return;
+    }
+    var names = past
+        .map(function (p) {
+            return p.axis + " (about " + p.turns + " turns)";
+        })
+        .join(", ");
+    log.warn("Rotary axis beyond exact step range of the motion controller: " + JSON.stringify(past));
+    // Shown only at idle and never over another message; if it cannot be shown now it is
+    // left un-latched so the next arrival at idle tries again.
+    if (this._rotaryPrecisionWarned || this.status.state !== "idle" || this.status.info) {
+        return;
+    }
+    this._rotaryPrecisionWarned = true;
+    this.info_id += 1;
+    this.status.info = {
+        id: this.info_id,
+        message:
+            "Rotary axis " + names + " has turned a long way from its Table Base position. " +
+            "Beyond this the motion controller can no longer position it precisely and motion may become rough. " +
+            "Zero the axis or set its location to reset the turn count; the axis will not move.",
+    };
+    this.emit("status", this.status);
+};
+
 // Change the overall machine state
 // source - The runtime requesting the change
 // newstate - The state to transition to
@@ -1982,13 +2021,17 @@ Machine.prototype.setState = function (source, newstate, stateinfo) {
                             log.debug("call MPO from machine");
                             this.driver._primed = false; // * important to clear for unusual endings
                             this.driver.resumePending = false; // * important to clear for unusual endings
-                            this.driver.get("mpo", function (err, mpo) {
-                                if (config.instance) {
-                                    config.instance.update({
-                                        position: mpo,
-                                    });
-                                }
-                            });
+                            this.driver.get(
+                                "mpo",
+                                function (err, mpo) {
+                                    if (config.instance) {
+                                        config.instance.update({
+                                            position: mpo,
+                                        });
+                                    }
+                                    this._warnRotaryPrecision(mpo);
+                                }.bind(this)
+                            );
                             if (this.current_runtime != this.idle_runtime) {
                                 this.setRuntime(null, function () {});
                             }

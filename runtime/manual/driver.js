@@ -1299,6 +1299,33 @@ ManualDriver.prototype.set = function (pos) {
         this.driver.get(
             "mpo",
             function (err, MPO) {
+                // A rotary axis being set: take the whole turns out of its machine position
+                // first (see rotaryRebase in util.js). G2 applies G28.3 in planner order, so
+                // this is only done with the Keypad at rest; if anything is still moving the
+                // position is left alone and only the offset changes, as before.
+                var rebased = "";
+                if (!this.moving && this.fixedQueue.length === 0) {
+                    [
+                        ["A", "a", config.driver._cache.aam],
+                        ["B", "b", config.driver._cache.bam],
+                        ["C", "c", config.driver._cache.cam],
+                    ].forEach(function (ax) {
+                        if (pos[ax[0]] === undefined || !fabmoUtil.isRotaryAxisMode(ax[2])) {
+                            return;
+                        }
+                        var rebase = fabmoUtil.rotaryRebase(MPO[ax[1]]);
+                        if (rebase) {
+                            log.info(
+                                "Rotary " + ax[0] + " machine position " + MPO[ax[1]] + " reduced to " + rebase.position
+                            );
+                            MPO[ax[1]] = rebase.position;
+                            rebased += " " + ax[0] + rebase.position;
+                        }
+                    });
+                }
+                if (rebased) {
+                    this.stream.write("G28.3" + rebased + "\nM0\nG91\n");
+                }
                 Object.keys(pos).forEach(
                     function (key) {
                         log.debug(key);

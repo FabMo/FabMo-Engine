@@ -61,10 +61,85 @@ InstanceConfig.prototype.apply = function (callback) {
                 c: 0,
             };
         }
-        this.driver.setMachinePosition(position, callback);
+        var rebase = this._rotaryRebase(position);
+        if (!rebase) {
+            return this.driver.setMachinePosition(position, callback);
+        }
+        // Order matters. The reduced position goes to G2 first; the offsets are shifted
+        // only once G2 has taken it. If the restore fails (controller holding, deadline)
+        // nothing else is touched: on a reconnect G2 still has its old position, and
+        // shifting the offsets alone would move the work position by whole turns.
+        this.driver.setMachinePosition(
+            rebase.position,
+            function (err) {
+                if (err) {
+                    return callback(err);
+                }
+                this._cache.position = rebase.position;
+                rebase.driverConfig.setMany(
+                    rebase.offsets,
+                    function (err2) {
+                        if (err2) {
+                            log.error(
+                                "Rotary offsets not updated after reducing machine position: " + (err2.message || err2)
+                            );
+                        }
+                        this.save(function () {
+                            callback(err2 || null);
+                        });
+                    }.bind(this)
+                );
+            }.bind(this)
+        );
     } catch (e) {
         callback(e);
     }
+};
+
+// Work out whether any rotary axis in a saved position should have whole turns taken out
+// of its machine position before it is restored (see rotaryRebase in util.js).
+//   position - saved machine position, eg: {x:0, y:0, z:0, a:0, b:-131600, c:0}
+// Returns null if there is nothing to do, else
+//   { position: the position to restore, offsets: the g55 values that keep the work
+//     position unchanged, eg: {g55b: 9051}, driverConfig: the G2 config to set them on }
+InstanceConfig.prototype._rotaryRebase = function (position) {
+    var driverConfig;
+    try {
+        driverConfig = require("./index").driver; // required at call time: config loads this module
+    } catch (e) {
+        return null;
+    }
+    if (!driverConfig || !driverConfig._cache) {
+        return null;
+    }
+    var fabmoUtil = require("../util");
+    var newPosition = {};
+    var offsets = {};
+    var changed = false;
+    Object.keys(position).forEach(function (axis) {
+        newPosition[axis] = position[axis];
+    });
+    ["a", "b", "c"].forEach(function (axis) {
+        var offset = driverConfig._cache["g55" + axis];
+        if (!fabmoUtil.isRotaryAxisMode(driverConfig._cache[axis + "am"])) {
+            return;
+        }
+        if (typeof offset !== "number" || !isFinite(offset)) {
+            return; // without a known offset the work position could not be kept
+        }
+        var rebase = fabmoUtil.rotaryRebase(position[axis]);
+        if (rebase) {
+            log.info(
+                "Rotary " + axis.toUpperCase() + " machine position " + position[axis] +
+                    " reduced to " + rebase.position + "; offset shifted to match."
+            );
+            newPosition[axis] = rebase.position;
+            // work = machine - offset; both come down by the same whole turns
+            offsets["g55" + axis] = Number((offset - (position[axis] - rebase.position)).toFixed(5));
+            changed = true;
+        }
+    });
+    return changed ? { position: newPosition, offsets: offsets, driverConfig: driverConfig } : null;
 };
 
 exports.InstanceConfig = InstanceConfig;
