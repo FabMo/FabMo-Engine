@@ -38,12 +38,16 @@ function waitingOn() {
 }
 
 function showLink() {
-  var on = state.connected;
-  $('link').textContent = on ? 'Vectric is connected' : 'Vectric is not connected';
+  // While the gadget works on a request it cannot call in, so the machine may count
+  // it as gone. A request it has collected and not answered means it is there, busy.
+  var waiting = waitingOn();
+  var working = waiting !== null && waiting.state === 'taken';
+  var on = state.connected || working;
+  $('link').textContent = working ? 'Vectric is working' : on ? 'Vectric is connected' : 'Vectric is not connected';
   $('link').className = 'link ' + (on ? 'on' : 'off');
   $('link-hint').hidden = on;
   $('file').textContent = on && state.partner && state.partner.file ? state.partner.file : '';
-  var busy = waitingOn() !== null;
+  var busy = waiting !== null;
   var buttons = document.querySelectorAll('#toolpaths button');
   for (var i = 0; i < buttons.length; i++) buttons[i].disabled = !on || busy;
 }
