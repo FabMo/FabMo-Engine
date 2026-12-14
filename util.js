@@ -514,6 +514,80 @@ var isLinearAxisMode = function (mode) {
     return Number(mode) === 2;
 };
 
+// True when an A/B/C axis is a plain rotary axis (mode 1), positioned in degrees.
+//   mode - the axis mode (aam/bam/cam); may arrive as a number or a string
+var isRotaryAxisMode = function (mode) {
+    return Number(mode) === 1;
+};
+
+// --- Keeping a rotary axis's machine position small -------------------------
+// G2 holds positions and step counts as 32-bit floats and plans in machine
+// coordinates. A rotary axis is never homed, so its machine position is the
+// net winding over the life of the tool (it is saved and restored across
+// restarts). Past 2^24 steps a float can no longer name every step: moves
+// start landing a few steps off, small Keypad moves round away to nothing and
+// motion turns rough. Machine position on a rotary axis only means something
+// within one turn, so it is reduced by whole turns at safe moments and the
+// work offset (g55) is shifted by the same amount: the work position and the
+// physical angle do not change.
+
+var ROTARY_TURN = 360;
+// Steps of machine position at which a 32-bit float is down to whole steps
+// (half-steps below this, 2 steps and worse above 2^24).
+var ROTARY_STEP_LIMIT = 8388608; // 2^23
+
+// Reduce a rotary machine position to within one turn, keeping its sign.
+//   mpo - machine position in degrees
+// Returns null when it is already within a turn (or is not a number), else
+//   { position: the reduced position, shift: the whole turns removed, in degrees }
+// so that mpo = position + shift.
+var rotaryRebase = function (mpo) {
+    var value = Number(mpo);
+    if (mpo === null || mpo === undefined || !isFinite(value)) {
+        return null;
+    }
+    var turns = value < 0 ? Math.ceil(value / ROTARY_TURN) : Math.floor(value / ROTARY_TURN);
+    if (turns === 0) {
+        return null;
+    }
+    var shift = turns * ROTARY_TURN;
+    return { position: Number((value - shift).toFixed(5)), shift: shift };
+};
+
+// Rotary axes whose machine position is beyond what G2 can hold to the step.
+//         mpo - machine position object from G2, eg: {a:0, b:-131600, c:0}
+//   g2Config  - the driver config values (axis modes "aam".., motor maps "1ma".., steps per unit "1su"..)
+// Returns a list (usually empty) of { axis: "B", turns: 365, steps: 35093000 }
+var rotaryAxesPastStepLimit = function (mpo, g2Config) {
+    var found = [];
+    if (!mpo || !g2Config) {
+        return found;
+    }
+    ["a", "b", "c"].forEach(function (axis, i) {
+        var position = Number(mpo[axis]);
+        if (!isRotaryAxisMode(g2Config[axis + "am"]) || !isFinite(position)) {
+            return;
+        }
+        // The finest motor on the axis sets how many steps a degree is.
+        var stepsPerDegree = 0;
+        for (var motor = 1; motor <= 6; motor++) {
+            var su = Number(g2Config[motor + "su"]);
+            if (Number(g2Config[motor + "ma"]) === i + 3 && isFinite(su) && su > stepsPerDegree) {
+                stepsPerDegree = su;
+            }
+        }
+        var steps = Math.abs(position) * stepsPerDegree;
+        if (steps >= ROTARY_STEP_LIMIT) {
+            found.push({
+                axis: axis.toUpperCase(),
+                turns: Math.round(Math.abs(position) / ROTARY_TURN),
+                steps: Math.round(steps),
+            });
+        }
+    });
+    return found;
+};
+
 // Scale factor for sending a length held in the machine config to G2 as a
 // setting it converts itself (travel limits, for instance). G2 reads such a
 // value in whatever unit mode it is in at that moment, so the value has to be
@@ -783,6 +857,10 @@ exports.in2mmR = in2mmR;
 exports.mm2inR = mm2inR;
 exports.unitType = unitType;
 exports.isLinearAxisMode = isLinearAxisMode;
+exports.isRotaryAxisMode = isRotaryAxisMode;
+exports.rotaryRebase = rotaryRebase;
+exports.rotaryAxesPastStepLimit = rotaryAxesPastStepLimit;
+exports.ROTARY_STEP_LIMIT = ROTARY_STEP_LIMIT;
 exports.driverLengthScale = driverLengthScale;
 exports.diskSync = diskSync;
 
