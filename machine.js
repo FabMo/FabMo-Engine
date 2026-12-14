@@ -33,6 +33,7 @@ var config = require("./config");
 var updater = require("./updater");
 var outputPolicy = require("./runtime/output_policy");
 var outputTriggers = require("./runtime/output_triggers");
+var workOffsets = require("./runtime/work_offsets");
 var u = require("./util");
 var async = require("async");
 var canQuit = false;
@@ -2799,8 +2800,40 @@ Machine.prototype._updateStatusFromDriver = function (status) {
         this.status.transformsEnabled = false;
     }
     
+    // Working coordinates in force (SC), for the indicator in the top bar.
+    this.status.coordinates = this._coordinatesInForce();
+
     // Emit the status with the new transform state
     this.emit("status", this.status);
+};
+
+// What SC has in force, as {base, added, names} (see work_offsets.describe).
+// Zeroing since the last SC is counted in (zeroing at table base means the
+// user zero is in force). Worked out again only when the stored coordinates
+// or the G55 offset change; this runs on every status report.
+Machine.prototype._coordinatesInForce = function () {
+    try {
+        if (!config.machine || !config.machine.get || !config.driver || !config.driver.get) return null;
+        var stored = config.machine.get("coordinates");
+        if (!stored) return null;
+        var g55 = {};
+        var key = "";
+        workOffsets.AXES.forEach(function (ax) {
+            g55[ax] = Number(config.driver.get("g55" + ax)) || 0;
+            key += g55[ax] + ",";
+        });
+        var memo = this._coordinatesMemo;
+        if (!memo || memo.stored !== stored || memo.key !== key) {
+            memo = this._coordinatesMemo = {
+                stored: stored,
+                key: key,
+                value: workOffsets.describe(workOffsets.settle(stored, g55)),
+            };
+        }
+        return memo.value;
+    } catch (e) {
+        return null;
+    }
 };
 
 exports.connect = connect;

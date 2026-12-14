@@ -9,6 +9,11 @@
 // A 5-axis head takes both axes; an indexer and a tangential knife take one
 // each, so a machine with both has one on A.
 //
+// A fitted indexer or knife also has an entry in the offset table
+// (machine.coordinates.offsets, see runtime/work_offsets.js) that the SC
+// command calls by number. The engine creates the entry; the card shows the
+// number and how to call it, and edits where it is (X, Y, Z).
+//
 // The automatic tool changer is shown but not switchable here: it comes
 // with the machine's profile (machine.features.atc).
 //
@@ -82,6 +87,54 @@
         return c.length > 0 && c.every(function (x) { return x.ok; });
     }
 
+    // ---------------------------------------------------- SC offsets
+
+    // The offset-table entry of an accessory, or null.
+    function offsetFor(coords, acc) {
+        var list = (coords && coords.offsets) || [];
+        for (var i = 0; i < list.length; i++) {
+            if (list[i] && list[i].accessory === acc) return list[i];
+        }
+        return null;
+    }
+
+    // What to type to use an entry: {on, off}. One that is a place on the
+    // table is selected (SC,2) and left with SC,1; one that rides with the
+    // spindle is added and taken off (SC,3,1 / SC,3,0).
+    function callFor(entry) {
+        if (!entry) return null;
+        if (entry.applies === 'add') return { on: 'SC,' + entry.code + ',1', off: 'SC,' + entry.code + ',0' };
+        return { on: 'SC,' + entry.code, off: 'SC,1' };
+    }
+
+    function inUse(coords, entry) {
+        if (!coords || !entry) return false;
+        return coords.base === entry.code || (coords.added || []).indexOf(entry.code) !== -1;
+    }
+
+    // The table to save after changing one accessory's values ({x, y, z}),
+    // or putting it back where it was set up (reset). `current` (where
+    // zeroing has moved an entry) is left out so the engine keeps it for
+    // every entry whose values did not change; null clears it.
+    function tableWith(coords, acc, values, reset) {
+        return ((coords && coords.offsets) || []).map(function (e) {
+            var out = {};
+            Object.keys(e).forEach(function (k) { if (k !== 'current') out[k] = e[k]; });
+            if (e.accessory === acc) {
+                Object.keys(values || {}).forEach(function (ax) { out[ax] = values[ax]; });
+                if (reset) out.current = null;
+            }
+            return out;
+        });
+    }
+
+    // A typed number, or null when it is not one.
+    function parseNumber(text) {
+        text = String(text === undefined || text === null ? '' : text).trim();
+        if (text === '' || !/^[-+]?(\d+\.?\d*|\.\d+)$/.test(text)) return null;
+        return Number(text);
+    }
+
     // ------------------------------------------------------------ page
 
     function init(fabmo, afterSave) {
@@ -123,6 +176,7 @@
                         : t('config.accessories.axis_off', '{axis} axis is not set to Rotary. Set its Axis Mode on the Axes tab.', { axis: A })
                     ).appendTo(list);
                 });
+                renderOffset(card, acc, !!on);
                 card.find('.acc-gain-label').text(ok ? t('config.accessories.now', 'Now available:')
                                                      : t('config.accessories.when_ready', 'When ready:'));
             });
@@ -131,6 +185,56 @@
             $('#acc-atc .acc-fit-label').text(atc ? t('config.accessories.fitted', 'Fitted to this machine')
                                                   : t('config.accessories.not_fitted', 'Not fitted'));
             $('#acc-atc .acc-badge').text(atc ? t('config.accessories.ready', 'READY') : '');
+        }
+
+        function coords() {
+            return cfg.machine.coordinates || {};
+        }
+
+        function show(n) {
+            return String(Number(Number(n || 0).toFixed(4)));
+        }
+
+        function renderOffset(card, acc, fitted) {
+            var box = card.find('.acc-offset');
+            if (!box.length) return;
+            var entry = fitted ? offsetFor(coords(), acc) : null;
+            box.toggle(!!entry);
+            if (!entry) return;
+            var call = callFor(entry);
+            var live = inUse(coords(), entry);
+            box.find('.acc-chip').text(call.on + (live ? ' \u2022 ' + t('config.accessories.offset_in_use', 'in use now') : ''))
+                .toggleClass('acc-chip-live', live);
+            box.find('.acc-offset-input').each(function () {
+                if (document.activeElement !== this) this.value = show(entry[$(this).data('axis')]);
+            });
+            box.find('.acc-units').text(cfg.machine.units === 'mm' ? 'mm' : 'in');
+            var key = acc === 'knife' ? 'config.accessories.knife_call' : 'config.accessories.indexer_call';
+            var fallback = acc === 'knife'
+                ? 'In a file or macro: {on} when the knife is in use, {off} when it is put away.'
+                : 'In a file or macro: {on} to work on the indexer, SC,1 to go back to the table.';
+            // The commands go in <code>; the sentence itself is plain text.
+            var parts = t(key, fallback, { on: '\u0001', off: '\u0002' }).split(/([\u0001\u0002])/);
+            var line = box.find('.acc-call').empty();
+            parts.forEach(function (part) {
+                if (part === '\u0001') $('<code>').text(call.on).appendTo(line);
+                else if (part === '\u0002') $('<code>').text(call.off).appendTo(line);
+                else line.append(document.createTextNode(part));
+            });
+            var moved = entry.current;
+            box.find('.acc-moved').toggle(!!moved);
+            if (moved) {
+                box.find('.acc-moved-text').text(t('config.accessories.offset_moved',
+                    'Zeroing has moved it to X {x}, Y {y}, Z {z}.',
+                    { x: show(moved.x), y: show(moved.y), z: show(moved.z) }));
+            }
+        }
+
+        function saveTable(table) {
+            fabmo.setConfig({ machine: { coordinates: { offsets: table } } }, function (err) {
+                if (afterSave) afterSave(err);
+                load();
+            });
         }
 
         function load() {
@@ -155,6 +259,23 @@
             var acc = $(this).closest('.acc-card').data('acc');
             save(this.checked ? turnOn(use(), acc) : turnOff(use(), acc));
         });
+        $('#accessories').on('change', '.acc-offset-input', function () {
+            var acc = $(this).closest('.acc-card').data('acc');
+            var entry = offsetFor(coords(), acc);
+            var n = parseNumber(this.value);
+            if (!entry) return;
+            if (n === null) {
+                this.value = show(entry[$(this).data('axis')]);
+                return;
+            }
+            var values = {};
+            values[$(this).data('axis')] = n;
+            saveTable(tableWith(coords(), acc, values));
+        });
+        $('#accessories').on('click', '.acc-moved-reset', function (evt) {
+            evt.preventDefault();
+            saveTable(tableWith(coords(), $(this).closest('.acc-card').data('acc'), {}, true));
+        });
         $('#accessories').on('change', '.acc-axis', function () {
             save(setAxis(use(), $(this).closest('.acc-card').data('acc'), this.value));
         });
@@ -163,5 +284,6 @@
     }
 
     return { clean: clean, axisOf: axisOf, turnOn: turnOn, turnOff: turnOff, setAxis: setAxis,
-             checks: checks, ready: ready, init: init };
+             checks: checks, ready: ready, offsetFor: offsetFor, callFor: callFor, inUse: inUse,
+             tableWith: tableWith, parseNumber: parseNumber, init: init };
 });

@@ -152,3 +152,68 @@ describe("stored settings", function () {
         expect(mm.offsets[0].b).toBe(50.8);
     });
 });
+
+describe("accessories", function () {
+    test("a fitted indexer is offset 2 and a knife offset 3, each with its way of being called", function () {
+        var c = W.ensureAccessories(undefined, { indexer: true, knife: true });
+        expect(c.offsets.map(function (e) { return [e.code, e.accessory, e.applies]; })).toEqual([
+            [2, "indexer", "base"],
+            [3, "knife", "add"],
+        ]);
+    });
+
+    test("the knife is 3 with no indexer fitted, so a macro can count on it", function () {
+        var c = W.ensureAccessories(undefined, { knife: true });
+        expect(c.offsets[0].code).toBe(3);
+    });
+
+    test("fitting again, or taking one off, loses nothing", function () {
+        var c = W.ensureAccessories(undefined, { indexer: true });
+        c.offsets[0].x = 40;
+        var again = W.ensureAccessories(c, { indexer: true });
+        expect(again.offsets.length).toBe(1);
+        expect(again.offsets[0].x).toBe(40);
+        expect(W.ensureAccessories(again, {}).offsets[0].x).toBe(40);
+    });
+});
+
+describe("a settings save", function () {
+    test("sending only the table leaves what is in force alone", function () {
+        var c = W.select(W.select(tool(), 2), 3, 1);
+        var table = c.offsets.map(function (e) {
+            return { code: e.code, name: e.name, x: e.x, y: e.y, z: e.z };
+        });
+        table[1].x = 6;
+        var m = W.merge(c, { offsets: table });
+        expect(m.base).toBe(2);
+        expect(m.added).toEqual([3]);
+        expect(m.user).toEqual(v(1, 2, 3));
+        expect(W.total(m)).toEqual(v(46, 10, -1.5));
+    });
+
+    test("an entry moved by zeroing stays moved unless its set-up values change", function () {
+        var c = W.settle(W.select(tool(), 2), v(42, 10, -1));
+        var table = c.offsets.map(function (e) {
+            return { code: e.code, x: e.x, y: e.y, z: e.z };
+        });
+        expect(W.merge(c, { offsets: table }).offsets[0].current).toEqual(v(42, 10, -1));
+        table[0].x = 39;
+        expect(W.merge(c, { offsets: table }).offsets[0].current).toBe(null);
+    });
+
+    test("posting current: null puts an entry back where it was set up", function () {
+        var c = W.settle(W.select(tool(), 2), v(42, 10, -1));
+        var m = W.merge(c, { offsets: [{ code: 2, x: 40, y: 10, z: -2, current: null }] });
+        expect(W.total(m)).toEqual(v(40, 10, -2));
+    });
+
+    test("what is shown: base, added and their names", function () {
+        var c = W.select(W.select(tool(), 2), 3, 1);
+        expect(W.describe(c)).toEqual({
+            base: 2,
+            added: [3],
+            names: { 2: { name: "Indexer", accessory: "" }, 3: { name: "Second spindle", accessory: "" } },
+        });
+        expect(W.describe(W.select(tool(), 1))).toEqual({ base: 1, added: [], names: {} });
+    });
+});

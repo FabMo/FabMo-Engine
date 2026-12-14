@@ -183,9 +183,15 @@ The pattern for a push is `machine.emit("change", "<topic>")` as in
   `machine.coordinates`; rules in `runtime/work_offsets.js`. G2 only ever
   gets the total, in G55, so everything that reads `g55*` as the work offset
   keeps working. Zeroing writes G55 directly; the next `SC` (or `ST`) credits
-  the difference to the base in force (`settle`). No editor UI yet, and the
-  preview/bounds check of a file that switches `SC` part-way is drawn in the
-  frame the file started in.
+  the difference to the base in force (`settle`). A fitted indexer is
+  always offset 2 and a knife offset 3 (`ensureAccessories`); the
+  Accessories cards show the number and edit X/Y/Z. A settings save of
+  `coordinates` is merged, never replaced, so posting only `offsets` cannot
+  undo an `SC`. `status.coordinates` feeds the notice in the top bar
+  (`#coordinates_indicator`, next to the transforms one; the bar's markup
+  is `dashboard/build/index.html`, the one hand-kept file in `build/`).
+  The preview/bounds check of a file that switches `SC` part-way is drawn
+  in the frame the file started in.
 - Tool-change macros: 9 (manual), 71/72/75 (ATC, dtatc profile).
 
 ## Apps

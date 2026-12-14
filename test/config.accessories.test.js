@@ -64,3 +64,55 @@ describe("ready or needs setup", function () {
         expect(A.ready({ a: "auto", b: "auto" }, { aam: 1, bam: 1 }, "knife")).toBe(false);
     });
 });
+
+describe("offset numbers for SC", function () {
+    var coords = {
+        base: 2,
+        added: [],
+        offsets: [
+            { code: 2, accessory: "indexer", applies: "base", x: 40, y: 10, z: -2, current: { x: 41, y: 10, z: -2 } },
+            { code: 3, accessory: "knife", applies: "add", x: 5, y: 0, z: 0.5, current: null },
+        ],
+    };
+
+    test("each accessory finds its own entry", function () {
+        expect(A.offsetFor(coords, "indexer").code).toBe(2);
+        expect(A.offsetFor(coords, "knife").code).toBe(3);
+        expect(A.offsetFor(coords, "five_axis")).toBe(null);
+        expect(A.offsetFor(undefined, "knife")).toBe(null);
+    });
+
+    test("the indexer is selected, the knife is added and taken off", function () {
+        expect(A.callFor(A.offsetFor(coords, "indexer"))).toEqual({ on: "SC,2", off: "SC,1" });
+        expect(A.callFor(A.offsetFor(coords, "knife"))).toEqual({ on: "SC,3,1", off: "SC,3,0" });
+    });
+
+    test("in use when it is the base or one of the added offsets", function () {
+        expect(A.inUse(coords, coords.offsets[0])).toBe(true);
+        expect(A.inUse(coords, coords.offsets[1])).toBe(false);
+        expect(A.inUse({ base: 1, added: [3] }, coords.offsets[1])).toBe(true);
+    });
+
+    test("saving one value sends the whole table and leaves the zeroing record to the engine", function () {
+        var table = A.tableWith(coords, "knife", { x: 6 });
+        expect(table.length).toBe(2);
+        expect(table[1].x).toBe(6);
+        expect(table[1].y).toBe(0);
+        expect("current" in table[0]).toBe(false);
+        expect("current" in table[1]).toBe(false);
+    });
+
+    test("putting it back clears where zeroing moved it", function () {
+        var table = A.tableWith(coords, "indexer", {}, true);
+        expect(table[0].current).toBe(null);
+        expect(table[0].x).toBe(40);
+    });
+
+    test("only a plain number is taken from an input", function () {
+        expect(A.parseNumber(" -1.25 ")).toBe(-1.25);
+        expect(A.parseNumber(".5")).toBe(0.5);
+        expect(A.parseNumber("")).toBe(null);
+        expect(A.parseNumber("1,5")).toBe(null);
+        expect(A.parseNumber("abc")).toBe(null);
+    });
+});

@@ -23,10 +23,21 @@
 //
 // An entry that is in use must not be deleted from the table: its offset
 // would be taken for a zeroing of the base at the next settle().
+//
+// An accessory fitted to the machine gets an entry of its own with a fixed
+// number, so shipped macros can call it on any tool: the indexer is 2 (a
+// place on the table: SC,2), the knife is 3 (it rides with the spindle:
+// SC,3,1 / SC,3,0). Each entry says which way it is meant to be called in
+// `applies` ("base" or "add"); that is for the people reading it - SC itself
+// takes either form for any entry.
 
 var AXES = ["x", "y", "z", "a", "b", "c"];
 var FIRST_CODE = 2; // 0 and 1 are table base and the user zero
 var EPS = 0.000005;
+var ACCESSORY = {
+    indexer: { code: 2, applies: "base" },
+    knife: { code: 3, applies: "add" },
+};
 
 function round(v) {
     return Number(v.toFixed(5));
@@ -92,6 +103,8 @@ function normalize(raw) {
         var entry = cleanVector(e);
         entry.code = code;
         entry.name = typeof e.name === "string" ? e.name : "";
+        entry.accessory = ACCESSORY[e.accessory] ? e.accessory : "";
+        entry.applies = e.applies === "add" || e.applies === "base" ? e.applies : "base";
         // Where zeroing has moved this entry to while it was the base; null =
         // still where it was set up.
         entry.current = e.current && typeof e.current === "object" ? cleanVector(e.current) : null;
@@ -225,7 +238,70 @@ function convert(c, factor, linear) {
     return c;
 }
 
+// Give each fitted accessory its entry. fitted: {indexer: bool, knife: bool}.
+// Nothing is ever removed: an accessory taken off keeps its numbers for when
+// it goes back on.
+function ensureAccessories(c, fitted) {
+    c = normalize(c);
+    Object.keys(ACCESSORY).forEach(function (acc) {
+        if (!fitted || !fitted[acc]) return;
+        var has = c.offsets.some(function (e) {
+            return e.accessory === acc;
+        });
+        if (has) return;
+        var code = ACCESSORY[acc].code;
+        while (findEntry(c, code)) code++;
+        var entry = zeros();
+        entry.code = code;
+        entry.name = "";
+        entry.accessory = acc;
+        entry.applies = ACCESSORY[acc].applies;
+        entry.current = null;
+        c.offsets.push(entry);
+    });
+    return normalize(c);
+}
+
+// A settings save. `posted` may carry any of base / added / user / offsets;
+// what it leaves out stays as it is, so an editor that sends only the table
+// cannot undo an SC done meanwhile. An entry whose set-up values are
+// unchanged keeps where zeroing has moved it, unless `current` is posted.
+function merge(c, posted) {
+    c = normalize(c);
+    posted = posted && typeof posted === "object" ? posted : {};
+    var next = { base: c.base, added: c.added, user: c.user, offsets: c.offsets };
+    ["base", "added", "user"].forEach(function (k) {
+        if (Object.prototype.hasOwnProperty.call(posted, k)) next[k] = posted[k];
+    });
+    if (Object.prototype.hasOwnProperty.call(posted, "offsets")) {
+        next.offsets = toArray(posted.offsets).map(function (e) {
+            if (!e || typeof e !== "object" || Object.prototype.hasOwnProperty.call(e, "current")) return e;
+            var old = findEntry(c, Number(e.code));
+            if (old && old.current && same(cleanVector(old), cleanVector(e))) {
+                return Object.assign({}, e, { current: old.current });
+            }
+            return e;
+        });
+    }
+    return normalize(next);
+}
+
+// What is in force, for display: {base, added: [codes], names: {code: {name, accessory}}}
+function describe(c) {
+    c = normalize(c);
+    var names = {};
+    [c.base].concat(c.added).forEach(function (code) {
+        var e = findEntry(c, code);
+        if (e) names[code] = { name: e.name, accessory: e.accessory };
+    });
+    return { base: c.base, added: c.added.slice(), names: names };
+}
+
 exports.AXES = AXES;
+exports.ACCESSORY = ACCESSORY;
+exports.ensureAccessories = ensureAccessories;
+exports.merge = merge;
+exports.describe = describe;
 exports.FIRST_CODE = FIRST_CODE;
 exports.normalize = normalize;
 exports.total = total;

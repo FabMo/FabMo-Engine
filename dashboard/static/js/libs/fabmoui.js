@@ -234,6 +234,31 @@ const { last } = require("underscore");
         $(".dro-head-tool").text(hasTool ? tr("status.dro_current_tool", "[Current Tool: {n}]", { n: tool }) : "");
     };
 
+    // Text for the working-coordinates notice in the top bar, from
+    // status.coordinates ({base, added, names}). Empty for the plain user
+    // zero, which is the ordinary case and needs no notice.
+    FabMoUI.prototype.coordinatesText = function (coords) {
+        if (!coords || (coords.base === 1 && !(coords.added && coords.added.length))) return "";
+        var tr = function (key, fallback, vars) {
+            var out = typeof window.t === "function" ? window.t(key, vars) : key;
+            if (out !== key) return out;
+            return fallback.replace(/\{(\w+)\}/g, function (m, name) {
+                return vars && vars[name] !== undefined ? String(vars[name]) : m;
+            });
+        };
+        var nameOf = function (code) {
+            if (code === 0) return tr("status.coordinates_table_base", "Table Base");
+            if (code === 1) return tr("status.coordinates_user", "User Zero");
+            var info = (coords.names || {})[code] || {};
+            var name = info.name;
+            if (!name && info.accessory === "indexer") name = tr("status.coordinates_indexer", "Indexer");
+            if (!name && info.accessory === "knife") name = tr("status.coordinates_knife", "Knife");
+            if (!name) return tr("status.coordinates_offset", "Offset {n}", { n: code });
+            return tr("status.coordinates_named", "{name} (SC {n})", { name: name, n: code });
+        };
+        return [coords.base].concat(coords.added || []).map(nameOf).join(" + ");
+    };
+
     FabMoUI.prototype.refreshDROConfig = function () {
         var that = this;
         that._droConfigTs = Date.now();
@@ -884,6 +909,17 @@ const { last } = require("underscore");
         } else {
             $('#transform_warning').hide();
         }
+
+        // Working coordinates (SC): say so whenever it is anything but the
+        // plain user zero.
+        var coordsText = that.coordinatesText(status.coordinates);
+        if (coordsText) {
+            $('#coordinates_indicator_text').text(coordsText);
+            $('#coordinates_indicator').show();
+        } else {
+            $('#coordinates_indicator').hide();
+        }
+        $('#status_flags').toggleClass('two-lines', !!(coordsText && status.transformsEnabled));
         
         this.emit("status", status);
     };
