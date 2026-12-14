@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vectric Link</title>
+<style>
+  body { font-family: "Segoe UI", Arial, sans-serif; font-size: 15px; color: #1a1a1a; background: #ffffff; margin: 0; padding: 16px 20px; }
+  h1 { font-size: 22px; color: #333568; margin: 0 0 4px; }
+  h2 { font-size: 16px; color: #333568; margin: 18px 0 6px; }
+  .link { display: inline-block; padding: 3px 12px; border: 1px solid #333568; font-weight: 600; }
+  .link.on { background: #333568; color: #ffffff; }
+  .link.off { border-color: #b00020; color: #b00020; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 10px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #cccccc; vertical-align: middle; }
+  input[type="number"] { width: 80px; padding: 5px 6px; font: inherit; border: 1px solid #999999; }
+  button { padding: 6px 12px; border: 1px solid #333568; background: #333568; color: #ffffff; font: inherit; cursor: pointer; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  button.plain { background: #ffffff; color: #333568; margin-left: 8px; }
+  .hint { opacity: 0.75; }
+  .status { min-height: 1.3em; margin: 8px 0; }
+  .status.error, li.error { color: #b00020; }
+  .warning { border-left: 3px solid #b00020; padding: 4px 8px; margin-top: 14px; }
+  ul { margin: 4px 0; padding-left: 20px; }
+</style>
+</head>
+<body>
+<h1>Vectric Link</h1>
+<p><span id="link" class="link off">Vectric is not connected</span> <span id="file" class="hint"></span></p>
+<p id="link-hint" class="hint">Open Gadgets, ShopBot FabMo in VCarve or Aspire on a PC on this network, and press Connect there.</p>
+
+<h2>Last job sent from Vectric</h2>
+<p id="job" class="hint">Nothing has been sent from Vectric yet.</p>
+<table id="table" hidden>
+  <thead><tr><th>Toolpath</th><th>Tool</th><th>Depth</th><th>Deeper by</th><th></th></tr></thead>
+  <tbody id="toolpaths"></tbody>
+</table>
+<p class="status"><span id="status"></span><button id="stop-waiting" class="plain" hidden>Stop waiting</button></p>
+
+<h2>What Vectric did</h2>
+<ul id="log"><li class="hint">No requests yet.</li></ul>
+
+<p class="warning">A recut changes the toolpath in the Vectric job and puts a new job at the front of this machine's queue. It does not start it. Check the new depth against your spoilboard before running it.</p>
+
+<script src="../../js/libs/fabmo.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

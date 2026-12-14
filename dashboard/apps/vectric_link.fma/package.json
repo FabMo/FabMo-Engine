@@ -1,0 +1,11 @@
+{
+    "name": "Vectric Link",
+    "main": "./index.html",
+    "icon": "icon.png",
+    "icon_color": "#333568",
+    "version": "0.2.0",
+    "author": "ShopBot Tools",
+    "website": "http://shopbottools.com",
+    "id": "vectric-link",
+    "description": "Shows the toolpaths of the last job sent from Vectric VCarve or Aspire and asks Vectric to recut one deeper. Needs the ShopBot FabMo gadget open in Vectric."
+}

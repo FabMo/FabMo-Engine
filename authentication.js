@@ -373,6 +373,7 @@ var OPERATOR_ALLOWED = [
     /^\/job(\/|$)/, // POST /job, and everything under /job/:id
     /^\/jobs\/queue(\/run)?$/, // clear the queue, run the next job
     /^\/usb\/submit$/, // submit a job from a USB drive
+    /^\/cam\/request(\/|$)/, // ask the CAM program to rework a toolpath (comes back as a job)
     /^\/uix\/fr_override$/, // feed-rate override knob
     /^\/acc\/spindle_speed$/, // spindle RPM (configuring the VFD is blocked)
 ];
