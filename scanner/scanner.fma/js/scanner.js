@@ -380,12 +380,15 @@ function renderSessions() {
                 " mm² in " + dh.blobs + " holes with the same surface all round." : "") + '">Dark pass</button>' : "")) +
             (darkSuggest ? '<div class="meta">' + Math.round(dh.area_mm2) + ' mm² of the surface returned ' +
                 'no laser light: dark or shiny surfaces. Dark pass sweeps it again at a long exposure (shiny ones may need a matte spray).</div>' : "") +
-            group("Storage", s.where === "usb" ?
+            group("Storage", (s.where === "usb" ?
                 '<button class="small" data-act="move" data-to="pi" title="Copy this scan back to the ' +
                 'scanner\'s own storage and take it off the USB stick.">Move to the scanner</button>' :
                 (storageInfo && storageInfo.usb ? '<button class="small" data-act="move" data-to="usb" ' +
                 'title="Move this scan, with its camera frames, to the USB stick. It can still be opened, ' +
                 'downloaded and processed again while the stick is in.">Move to the USB stick</button>' : "")) +
+                '<button class="small" data-act="delete" title="Delete this scan for good: camera photos, ' +
+                '3D model, edits and cut file. Download what you want to keep first.">' +
+                deleteLabel(s) + '</button>') +
             (!s.stats && !canReproc ? '<div class="meta">Nothing to download or process for this scan.</div>' : "") +
             "</div>";
         row.querySelector(".nm").textContent = s.session;
@@ -424,6 +427,25 @@ function renderSessions() {
                 e.stopPropagation();
                 startOp("/storage/move", { session: s.session, to: e.target.dataset.to },
                     "Moving " + s.session);
+                return;
+            }
+            if (e.target.dataset && e.target.dataset.act === "delete") {
+                e.stopPropagation();
+                var xb = e.target;
+                if (!xb.dataset.armed) {              // two-step, as for Fill gaps
+                    xb.dataset.armed = Date.now();
+                    xb.textContent = deleteLabel(s) + " for good — confirm";
+                    xb.className = "small danger";
+                    setTimeout(function () {
+                        xb.dataset.armed = "";
+                        xb.textContent = deleteLabel(s);
+                        xb.className = "small";
+                    }, 6000);
+                    return;
+                }
+                if (Date.now() - xb.dataset.armed < 600) { return; }    // a double click is not a yes
+                xb.disabled = true;
+                deleteScan(s.session);
                 return;
             }
             if (e.target.dataset && e.target.dataset.act === "texture") {
@@ -482,12 +504,59 @@ function renderSessions() {
             if (e.target.closest && e.target.closest(".sbody")) { return; }
             expanded = expanded === s.session ? null : s.session;
             renderSessions();
+            if (expanded) { fetchSize(s); }
         };
         box.appendChild(row);
     });
 }
 
 $("scan-filter").oninput = renderSessions;
+
+// The room a scan takes, asked for when its card is opened (the daemon adds
+// up tens of thousands of photos) and shown on its Delete button.
+var scanBytes = {};
+
+function deleteLabel(s) {
+    var n = scanBytes[s.session];
+    return "Delete" + (n === undefined ? "" : " (" + (n < 1e8 ? Math.ceil(n / 1e6) + " MB" : gb(n)) + ")");
+}
+
+function fetchSize(s) {
+    api("GET", "/storage/size?session=" + encodeURIComponent(s.session)).then(function (r) {
+        scanBytes[s.session] = r.bytes;
+        Array.prototype.forEach.call(document.querySelectorAll('#sessions [data-act="delete"]'), function (b) {
+            if (expanded === s.session && b.closest(".srow.open") && !b.dataset.armed) {
+                b.textContent = deleteLabel(s);
+            }
+        });
+    }).catch(function () {});          // an older scand: the button just has no size
+}
+
+var deletePending = false;             // a small scan is gone between two polls: refresh anyway
+
+function deleteScan(session) {
+    api("POST", "/storage/delete", { session: session }).then(function () {
+        $("op-status").textContent = "Deleting " + session + "…";
+        $("op-status").className = "statusline";
+        deletePending = true;
+        delete scanBytes[session];
+        sessions = sessions.filter(function (x) { return x.session !== session; });
+        if (expanded === session) { expanded = null; }
+        if (selected === session) {    // it was in the 3D preview: empty that
+            selected = null;
+            showCopy(null);
+            trimLoaded(null);
+            $("v-path-wrap").style.display = "none";
+            $("v-title").textContent = "";
+            $("v-empty").textContent = session + " was deleted.";
+            $("v-empty").style.display = "flex";
+        }
+        renderSessions();
+    }).catch(function (e) {
+        fabmo.notify("error", e.message);
+        renderSessions();
+    });
+}
 
 function refreshSessions(thenSelect) {
     return api("GET", "/sessions").then(function (list) {
@@ -1742,7 +1811,8 @@ function poll() {
         cb.style.display = st.waiting_confirm ? "flex" : "none";
         if (st.waiting_confirm) { $("confirm-msg").textContent = st.waiting_confirm; }
 
-        if (prevBusy && !busy) {   // an operation just finished
+        if ((prevBusy || deletePending) && !busy) {   // an operation just finished
+            deletePending = false;
             var done = st.last_sweep && st.last_sweep.session;
             if (done && (prevOp === "sweep" || prevOp === "process" || prevOp === "fillgaps" || prevOp === "texture" ||
                 prevOp === "darkpass")) {

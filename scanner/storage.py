@@ -19,6 +19,10 @@ Nothing here mounts a stick.
 A move copies to <name>.moving on the destination, flushes, checks every
 file's size, renames it to <name>, and only then deletes the original:
 pulled out or full half way, the scan is still where it was.
+
+A delete first renames the scan to <name>.deleting, which takes it off the
+list at once, then removes the files. One cut short (power off) is finished
+the next time scand starts or a scan is deleted.
 """
 
 import os
@@ -30,6 +34,7 @@ from scan_settings import DATA_DIR
 LOCAL = os.path.join(DATA_DIR, "scans")
 MARK = "FabMo-Scans"
 PARTIAL = ".moving"
+DELETING = ".deleting"
 MOUNT_ROOTS = ("/media", "/mnt")
 HEADROOM = 64 << 20         # left free on the destination after a move
 
@@ -113,7 +118,7 @@ def use_drive(mount):
 def _names(root):
     try:
         return [n for n in os.listdir(root)
-                if not n.endswith(PARTIAL) and not n.startswith(".")
+                if not n.endswith((PARTIAL, DELETING)) and not n.startswith(".")
                 and os.path.isdir(os.path.join(root, n))]
     except OSError:
         return []
@@ -222,6 +227,32 @@ def move(session, to, progress=None, abort=None):
         raise
     shutil.rmtree(src, ignore_errors=True)
     return {"session": session, "to": to, "bytes": total, "moved": True}
+
+
+def finish_deletes():
+    """Remove what deletes that were cut short left behind."""
+    for root in (LOCAL, usb_dir()):
+        try:
+            left = [n for n in os.listdir(root) if n.endswith(DELETING)] if root else []
+        except OSError:
+            continue
+        for n in left:
+            shutil.rmtree(os.path.join(root, n), ignore_errors=True)
+
+
+def delete(session):
+    """Delete a scan for good: frames, results, edits, cut file. Returns
+    {"session", "where", "bytes"}. The name must be exactly one on the list:
+    anything else ("", ".", "..", a path) never reaches the disk."""
+    if session not in names():
+        raise RuntimeError("no such scan %r" % session)
+    src, place = find(session), where(session)
+    nbytes = size(session)
+    finish_deletes()
+    gone = src + DELETING
+    os.rename(src, gone)
+    shutil.rmtree(gone)
+    return {"session": session, "where": place, "bytes": nbytes}
 
 
 def eject():

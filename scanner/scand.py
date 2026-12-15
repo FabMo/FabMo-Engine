@@ -42,6 +42,9 @@ API (all JSON; CORS open so the dashboard app can call cross-port):
   POST /storage/use       {mount} -> make that USB stick the one scans go to
   POST /storage/move      {session | all: true, to: usb|pi} -> move scans to the
                           stick or back (a job: progress in MB, can be aborted)
+  POST /storage/delete    {session} -> delete a scan for good, camera frames and all,
+                          from wherever it is kept (a job; cannot be undone)
+  GET  /storage/size?session=<name>   {session, bytes}: the room the scan takes
   POST /storage/eject     flush and unmount the scans stick
                           (storage.py: a finished scan is moved to the stick by
                           itself, usb_auto_move; /status has "storage",
@@ -83,6 +86,7 @@ import threading
 import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs
 
 import calibrate
 import camera
@@ -1064,6 +1068,21 @@ def job_move(body):
     return {"message": msg, "moved": moved}
 
 
+def job_delete(body):
+    """{session}: delete a scan and everything kept with it (storage.delete)."""
+    name = str(body.get("session", ""))
+    set_state(phase="deleting %s" % name)
+    try:
+        r = storage.delete(name)
+    finally:
+        with _ENTRY_LOCK:
+            _ENTRY_CACHE.pop(name, None)
+    n = r["bytes"]
+    return {"message": "%s deleted from %s (%s freed)" % (
+        name, "the USB stick" if r["where"] == "usb" else "the scanner",
+        "%.0f MB" % (n / 1e6) if n < 1e8 else "%.1f GB" % (n / 1e9))}
+
+
 def _missing_frames(capdir):
     try:
         with open(os.path.join(capdir, "manifest.json")) as fh:
@@ -1114,11 +1133,11 @@ def bring_back(op, body):
 
 JOBS = {"reference": job_reference, "locate": job_locate, "scan": job_scan,
         "sweep": job_sweep, "process": job_process, "fillgaps": job_fillgaps,
-        "darkpass": job_darkpass, "move": job_move, "linecheck": job_linecheck,
+        "darkpass": job_darkpass, "move": job_move, "delete": job_delete, "linecheck": job_linecheck,
         "texture": job_texture, "cal_lens": job_cal_lens, "cal_mount": job_cal_mount,
         "cal_laser": job_cal_laser, "focus": job_focus}
 # jobs that never move the machine may start while it is busy elsewhere
-NO_MOTION = {"process", "cal_lens", "move"}
+NO_MOTION = {"process", "cal_lens", "move", "delete"}
 COPY_LOCK = threading.Lock()
 
 
@@ -1126,12 +1145,12 @@ def run_job(op, body):
     try:
         # laser jobs run at the scan exposure, chessboard/photo jobs at the long one
         bring_back(op, body)
-        if op not in ("process", "move"):
+        if op not in ("process", "move", "delete"):
             camera_services.acquire()       # stop the dashboard's camera servers
             camera.set_exposure("scan" if op in ("sweep", "fillgaps", "darkpass", "linecheck", "focus")
                                 else "calib")
         result = JOBS[op](body)
-        if op != "move":
+        if op not in ("move", "delete"):
             auto_move(result)
         set_state(state="idle", op=None, phase="", message=result.get("message", "done"),
                   error=None)
@@ -1383,6 +1402,12 @@ class Handler(BaseHTTPRequestHandler):
             if C is not None:
                 data += np.ascontiguousarray(C[:len(P)], dtype=np.uint8).tobytes()
             return self._send(200, data, "application/octet-stream", extra=extra)
+        if path == "/storage/size":
+            q = parse_qs(self.path.partition("?")[2])
+            name = (q.get("session") or [""])[0]
+            if name not in storage.names():
+                return self._send(404, {"error": "no such scan %r" % name})
+            return self._send(200, {"session": name, "bytes": storage.size(name)})
         if path == "/plan":
             return self._send(200, LAST_PLAN["plan"] or {})
         if path == "/sessions":
@@ -1490,10 +1515,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, storage.eject())
             except (RuntimeError, OSError) as e:
                 return self._send(400, {"error": str(e)})
-        if path == "/storage/move":
-            ok, err = start_job("move", body)
+        if path in ("/storage/move", "/storage/delete"):
+            op = path.rsplit("/", 1)[1]
+            if op == "delete" and str(body.get("session", "")) not in storage.names():
+                return self._send(404, {"error": "no such scan %r" % body.get("session")})
+            ok, err = start_job(op, body)
             if ok:
-                return self._send(202, {"started": "move"})
+                return self._send(202, {"started": op})
             return self._send(409, {"error": err})
         if path == "/scan" and body.get("dry_run"):
             try:
@@ -1626,6 +1654,7 @@ def main():
     args = ap.parse_args()
     os.makedirs(DATA_DIR, exist_ok=True)
     scan_settings.save(scan_settings.load())  # materialize defaults
+    threading.Thread(target=storage.finish_deletes, daemon=True).start()
     # Camera servers stopped for a scan are started again once the scanner
     # has left the camera alone for a while (and at start, if a previous run
     # died before giving them back).
