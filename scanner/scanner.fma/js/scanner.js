@@ -163,7 +163,71 @@ function sweepEstimate() {
     var p = sweepDescribe();
     $("sw-error").textContent = p ? "" : $("sw-estimate").textContent;
     $("sw-error").style.display = p ? "none" : "";
+    askSpace(p);
     return p;
+}
+
+// Disk space the scan will need: the daemon works it out from the request
+// (space.py), asked again when a setting changes; what is free comes with
+// /status, so the line also follows scans being deleted.
+var spaceNeed = null, spaceKey = "", spaceTimer = null;
+
+function askSpace(p) {
+    var key = p ? JSON.stringify(p) : "";
+    if (key === spaceKey) { return; }
+    spaceKey = key;
+    spaceNeed = null;
+    clearTimeout(spaceTimer);
+    showSpace();
+    if (!p) { return; }
+    spaceTimer = setTimeout(function () {
+        api("POST", "/sweep/size", p).then(function (r) {
+            if (key !== spaceKey) { return; }          // settings changed meanwhile
+            spaceNeed = r;
+            showSpace();
+        }).catch(function () {});                      // an older scand: no line
+    }, 300);
+}
+
+// "ok" | "tight" (may be stopped before it is finished) | "no" (cannot fit) | "" (not known)
+function spaceVerdict() {
+    if (!spaceNeed || !spaceNeed.high) { return ""; }
+    var left = spaceFree() - spaceNeed.reserve;
+    return spaceNeed.low > left ? "no" : spaceNeed.high > left ? "tight" : "ok";
+}
+
+function spaceFree() {
+    return storageInfo && storageInfo.pi ? storageInfo.pi.free : spaceNeed.free;
+}
+
+function sizeText(n) { return n < 1e8 ? Math.ceil(n / 1e6) + " MB" : gb(n); }
+
+function spaceText() {
+    var v = spaceVerdict();
+    return "Needs about " + sizeText(spaceNeed.low) + " to " + sizeText(spaceNeed.high) + " of disk space, " +
+        sizeText(spaceFree()) + " free." +
+        (v === "no" ? " Not enough room: delete scans, or scan a smaller area." :
+         v === "tight" ? " It may not fit: the scan is stopped when only " + sizeText(spaceNeed.reserve) +
+            " is left." : "");
+}
+
+// The warning in the Start popup; also called while that is open, as the
+// answer to a setting changed just before Start may come after it.
+function confirmSpace() {
+    var v = spaceVerdict(), low = v === "tight" || v === "no";
+    $("sw-confirm-space").textContent = low ? "Low on disk space. " + spaceText() : "";
+    $("sw-confirm-space").style.display = low ? "" : "none";
+    $("sw-confirm-go").textContent = low ? "Move the machine anyway" : "Move the machine";
+}
+
+function showSpace() {
+    var v = spaceVerdict(), el = $("sw-space");
+    if (pendingSweep) { confirmSpace(); }
+    el.style.display = v ? "" : "none";
+    if (!v) { return; }
+    var text = spaceText(), cls = v === "ok" ? "hint" : v === "tight" ? "calnote" : "statusline err";
+    if (el.textContent !== text) { el.textContent = text; }
+    if (el.className !== cls) { el.className = cls; }
 }
 
 function sweepDescribe() {
@@ -249,7 +313,9 @@ function hideSweepConfirm() {
 $("btn-sweep").onclick = function () {
     var p = sweepEstimate();
     if (!p) { return; }
+    if (spaceVerdict() === "no") { fabmo.notify("error", spaceText()); return; }
     pendingSweep = p;
+    confirmSpace();
     // a popup over the page: where the head must be, then what the scan does
     var all = $("sw-estimate").textContent, cut = sweepPlace.indexOf("The scan covers");
     $("sw-confirm-place").textContent = sweepPlace.slice(0, cut).trim();
@@ -1800,6 +1866,7 @@ function poll() {
         }
 
         showStorage(st.storage, busy);
+        showSpace();
 
         if (st.pan) {
             var changed = st.pan.manual !== panInfo.manual || st.pan.heading !== panInfo.heading;

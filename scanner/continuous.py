@@ -81,6 +81,7 @@ class _FrameLog(threading.Thread):
         self.tag = "on"                # which pass is being recorded
         self.n = 0
         self.bad = 0                   # damaged frames skipped
+        self.error = None              # a frame could not be written (disk full?)
 
     def run(self):
         while not self.stop.is_set():
@@ -103,8 +104,12 @@ class _FrameLog(threading.Thread):
                 continue
             off = tag == "off"
             f = ("o_%05d.jpg" % len(self.frames_off)) if off else ("f_%05d.jpg" % self.n)
-            with open(os.path.join(self.outdir, f), "wb") as fh:
-                fh.write(data)
+            try:
+                with open(os.path.join(self.outdir, f), "wb") as fh:
+                    fh.write(data)
+            except OSError as e:
+                self.error = e         # the sweep's loop stops the machine
+                return
             if off:
                 self.frames_off.append((ts, f))
             else:
@@ -232,6 +237,8 @@ def run_continuous(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
         while True:
             if abort is not None and abort.is_set():
                 raise _Abort()
+            if fr.error is not None:    # sweeping on would record nothing
+                raise fr.error
             s = st.last
             if s is not None:
                 p = s["pos" + ax]
@@ -369,6 +376,8 @@ def run_photo_sweep(fabmo, cap, outdir, axis, start, end, speed_ips, laser_out,
         while True:
             if abort is not None and abort.is_set():
                 raise _Abort()
+            if fr.error is not None:    # sweeping on would record nothing
+                raise fr.error
             s = st.last
             if s is not None:
                 p = s["pos" + ax]

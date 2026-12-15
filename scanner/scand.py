@@ -45,6 +45,10 @@ API (all JSON; CORS open so the dashboard app can call cross-port):
   POST /storage/delete    {session} -> delete a scan for good, camera frames and all,
                           from wherever it is kept (a job; cannot be undone)
   GET  /storage/size?session=<name>   {session, bytes}: the room the scan takes
+  POST /sweep/size        (a /sweep request) -> {low, high, reserve, free} in bytes: the
+                          room that scan will need (space.py). /sweep refuses a scan
+                          that cannot fit; any scan is stopped when only `reserve`
+                          is left
   POST /storage/eject     flush and unmount the scans stick
                           (storage.py: a finished scan is moved to the stick by
                           itself, usb_auto_move; /status has "storage",
@@ -77,6 +81,7 @@ API (all JSON; CORS open so the dashboard app can call cross-port):
 """
 
 import argparse
+import errno
 import json
 
 import numpy as np
@@ -94,6 +99,7 @@ import camera_services
 import fabmo_client as fabmo
 import orbit
 import scan_settings
+import space
 import storage
 import sweep
 import table_map
@@ -351,7 +357,7 @@ def job_sweep(body):
     def on_live(live):
         LIVE.update(session=session, live=live)
 
-    with _cap_lock:              # the sweep owns the camera until it's done
+    with _cap_lock, space.Guard(ABORT):              # the sweep owns the camera until it's done
         if _cap[0] is None:
             _cap[0] = camera.open_camera()
             time.sleep(0.5)
@@ -456,7 +462,7 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
                  " (two passes)" if two_pass else "",
                  ", %d rows" % rows if rows > 1 else ""),
               progress={"done": 0, "total": 100})
-    with _cap_lock:              # raw-JPEG capture needs its own handle
+    with _cap_lock, space.Guard(ABORT):              # raw-JPEG capture needs its own handle
         if _cap[0] is not None:
             _cap[0].release()
             _cap[0] = None
@@ -583,7 +589,7 @@ def _fill_missing_frames(session, capdir, man):
     n = len(man["missing"])
     set_state(phase="sweeping %d stretch%s without camera frames again"
               % (n, "" if n == 1 else "es"), progress={"done": 0, "total": 100})
-    with _cap_lock:
+    with _cap_lock, space.Guard(ABORT):
         if _cap[0] is not None:
             _cap[0].release()
             _cap[0] = None
@@ -650,7 +656,7 @@ def job_fillgaps(body):
     set_state(phase="rescanning %d gap ranges (%d stops)" % (len(ranges), len(stops)),
               progress={"done": 0, "total": len(stops)})
     patch_live = {}
-    with _cap_lock:
+    with _cap_lock, space.Guard(ABORT):
         if _cap[0] is None:
             _cap[0] = camera.open_camera()
             time.sleep(0.5)
@@ -713,7 +719,7 @@ def job_darkpass(body):
         fabmo.goto(z=origin["z"])
     set_state(phase="second sweep for dark surfaces (longer exposure)",
               progress={"done": 0, "total": 100})
-    with _cap_lock:
+    with _cap_lock, space.Guard(ABORT):
         if _cap[0] is not None:
             _cap[0].release()
             _cap[0] = None
@@ -774,7 +780,7 @@ def job_texture(body):
         turn_head(0.0)                      # the scan was made at the reference detent
     set_state(phase="photo pass for the texture of " + session,
               progress={"done": 0, "total": 100})
-    with _cap_lock:
+    with _cap_lock, space.Guard(ABORT):
         if _cap[0] is not None:
             _cap[0].release()
             _cap[0] = None
@@ -1156,9 +1162,16 @@ def run_job(op, body):
                   error=None)
     except (orbit.Aborted, table_map.Aborted, sweep.Aborted):
         set_state(state="idle", op=None, phase="", message="aborted", error=None)
+    except space.LowSpace as e:
+        print("%s: %s" % (op, e))
+        set_state(state="idle", op=None, phase="", message="", error=str(e),
+                  waiting_confirm=None)
     except Exception as e:
         traceback.print_exc()
-        set_state(state="idle", op=None, phase="", message="", error=str(e))
+        full = isinstance(e, OSError) and e.errno == errno.ENOSPC
+        set_state(state="idle", op=None, phase="", message="", error=(
+            "the scanner's card is full. Delete scans to make room; a scan whose capture had "
+            "finished can then be processed with Re-process") if full else str(e))
     finally:
         camera_services.touch()             # the camera goes back IDLE_S from now
 
@@ -1639,6 +1652,17 @@ class Handler(BaseHTTPRequestHandler):
                 body.get("mount") == "side" or str(body.get("axis", "")).lower() == "z"):
             return self._send(409, {"error": "scanning an object beside the machine (a sweep "
                                              "along Z) is not available yet"})
+        if path == "/sweep/size":
+            try:
+                e = space.estimate(body, scan_settings.load())
+            except (KeyError, TypeError, ValueError) as err:
+                return self._send(400, {"error": "no estimate: %s" % err})
+            return self._send(200, dict(e or {"low": 0, "high": 0}, reserve=space.RESERVE,
+                                        free=space.free_bytes()))
+        if path == "/sweep":
+            no = space.check(body, scan_settings.load())
+            if no:
+                return self._send(409, {"error": no})
         if path in ("/reference", "/locate", "/scan", "/sweep", "/process", "/fillgaps", "/darkpass",
                     "/texture", "/linecheck", "/focus"):
             ok, err = start_job(path[1:], body)
