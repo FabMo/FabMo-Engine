@@ -18,6 +18,12 @@ API (all JSON; CORS open so the dashboard app can call cross-port):
                           then triangulated (sweep.process_dir)
   POST /process           {session} -> re-triangulate a sweep session
   GET  /plan              last generated orbit plan
+  POST /focus             -> find the head height where the laser line is sharpest
+                          (focus.py): up to the Z switch, down in steps to where
+                          the head was, then to the best height; GET /focus.jpg,
+                          /status "last_focus". Scans and the moving calibration
+                          steps first check the height against the Z switch
+                          (zref.py; /status "z_ref", setting z_probe)
   POST /linecheck         laser on and the line measured on every frame until /abort or
                           3 minutes (brightness, clipping, width: linecheck.py);
                           GET /linecheck -> {running, reading, limits}, GET /linecheck.jpg
@@ -103,6 +109,8 @@ STATE = {
     "last_scan": None,
     "last_sweep": None,
     "last_calibration": None,   # result of the last guided calibration step
+    "z_ref": None,              # the last check of the head height (zref.probe)
+    "last_focus": None,         # result of the last focus search (focus.search)
 }
 ABORT = threading.Event()
 LIVE = {"session": None, "live": None}     # the sweep being captured (sweep.Live)
@@ -160,6 +168,46 @@ def wait_confirm(message):
             set_state(waiting_confirm=None)
             raise orbit.Aborted()
     set_state(waiting_confirm=None)
+
+
+def z_check(back=True):
+    """Check the head height against the Z switch before a job that depends
+    on it (zref.py): up to the switch, back to where the head was. -> the
+    reading, also kept as STATE["z_ref"], or None (setting z_probe off, or a
+    machine without a Z switch). back=False leaves the head just under the
+    switch; the reading then has "start_z", where it was."""
+    import zref
+    if not scan_settings.load().get("z_probe", True):
+        return None
+    sw = zref.switch()
+    if sw is None:
+        return None
+    z0 = fabmo.status()["posz"]
+    prev = get_state()["phase"]
+    try:
+        ref = zref.probe(fabmo, _note, abort=ABORT.is_set, back=back, sw=sw)
+    except RuntimeError:
+        if ABORT.is_set():
+            raise orbit.Aborted()
+        raise
+    ref["start_z"] = round(z0, 5)
+    set_state(z_ref=ref, phase=prev)
+    return ref
+
+
+def _stamp_zref(path, ref, key="z_ref", value=None):
+    """Write the height reading into a JSON file made by a job (a scan's
+    manifest, a calibration file)."""
+    if ref is None:
+        return
+    try:
+        with open(path) as fh:
+            d = json.load(fh)
+        d[key] = ref if value is None else value
+        with open(path, "w") as fh:
+            json.dump(d, fh, indent=2 if key != "z_ref" else None)
+    except (IOError, ValueError):
+        pass
 
 
 def job_reference(_body):
@@ -258,8 +306,10 @@ def job_sweep(body):
         if not multi and abs(head_at) > 0.01:
             turn_head(0.0)                  # plain sweeps are made at the reference detent
             head_at = 0.0
+    # the head's real height, the same reference the calibration was made to
+    zr = z_check()
     if mode == "continuous":
-        return job_continuous(body, s, axis, start, end, session, outdir,
+        return job_continuous(dict(body, _z_ref=zr), s, axis, start, end, session, outdir,
                               rows, row_spacing, row_start)
     if multi:
         import pan as panmod
@@ -327,6 +377,7 @@ def job_sweep(body):
                     sh["pose"]["b"] = head_at
                 with open(os.path.join(outdir, "manifest.json"), "w") as fh:
                     json.dump(man, fh, indent=2)
+    _stamp_zref(os.path.join(outdir, "manifest.json"), zr)
     if not man["complete"]:
         return {"message": "sweep stopped early", "session": session}
     set_state(phase="triangulating", progress={"done": 0, "total": len(man["shots"])})
@@ -481,6 +532,8 @@ def job_continuous(body, s, axis, start, end, session, outdir, rows=1, row_spaci
     if not man["complete"]:
         return {"message": "sweep stopped early", "session": session}
     man["line_step_in"] = float(body.get("line_step") or s["continuous_line_step_in"])
+    if body.get("_z_ref"):
+        man["z_ref"] = body["_z_ref"]
     with open(os.path.join(outdir, "manifest.json"), "w") as fh:
         json.dump(man, fh)
     detail = body.get("detail") if body.get("detail") in sweep.DETAIL else None
@@ -886,19 +939,30 @@ def job_cal_lens(body):
     views = int(body.get("views") or calibrate.LENS_VIEWS)
     calibrate.lens_collect(lambda: camgrab(flush=2), views, _check_abort, _note, progress_cb)
     r = calibrate.lens_fit(square, _check_abort, _note, progress_cb)
-    return _cal_done("lens", r, "Camera lens calibrated: error %.2f px from %d photos" % (
-        r["rms_px"], r["n_frames"]))
+    return _cal_done("lens", r, "Camera lens calibrated: error %.2f px from %d photos%s" % (
+        r["rms_px"], r["n_frames"], ". WARNING: " + r["warning"] if r.get("warning") else ""))
+
+
+def _cal_height(name, zr, r):
+    """Keep the height a calibration was made at with its file."""
+    if zr is not None:
+        _stamp_zref(os.path.join(os.path.dirname(os.path.abspath(__file__)), name), zr,
+                    "z_below_switch_in", zr["below_in"])
+        r["z_below_switch_in"] = zr["below_in"]
+    return r
 
 
 def job_cal_mount(body):
+    zr = z_check()
     calibrate.mount_capture(fabmo, camgrab, _check_abort, _note, progress_cb, body.get("grid"))
-    r = calibrate.mount_fit(_check_abort, _note, progress_cb)
+    r = _cal_height("mount.json", zr, calibrate.mount_fit(_check_abort, _note, progress_cb))
     return _cal_done("mount", r, "Camera position calibrated: machine and camera agree to "
                      "%.2f mm (%d of %d photos used)" % (
                          r["residual_mean_mm"], r["n_frames"], r["n_shots"]))
 
 
 def job_cal_laser(_body):
+    zr = z_check()
     with _cap_lock:                 # laser_plane opens the camera itself
         if _cap[0] is not None:
             try:
@@ -906,7 +970,7 @@ def job_cal_laser(_body):
             except Exception:
                 pass
             _cap[0] = None
-    r = calibrate.laser_run(_note)
+    r = _cal_height("laser.json", zr, calibrate.laser_run(_note))
     return _cal_done("laser", r, "Laser line calibrated" + (
         ": laser sheet flat to %.2f mm" % r["plane_rms_mm"] if r.get("plane_rms_mm") is not None
         else ""))
@@ -945,6 +1009,27 @@ def job_linecheck(_body):
     last = linecheck.LAST["m"] or {}
     return {"message": "laser line check ended, laser off%s"
                        % ("; last reading: %s" % last["text"] if last.get("text") else "")}
+
+
+def job_focus(body):
+    """Find the head height at which the laser line is sharpest on what lies
+    under the middle of it (focus.py): up to the Z switch, down in steps to
+    where the head was put - never lower - and to the best height."""
+    import focus
+    import laser_align
+    s = scan_settings.load()
+    down_to = body.get("down_to")
+    down_to = None if down_to is None else float(down_to)
+    zr = z_check(back=down_to is not None)
+    if zr is None:
+        raise RuntimeError("finding the focus needs the Z switch check (setting z_probe, and a "
+                           "machine with a Z switch)")
+    band = float(body.get("band") or s.get("focus_band") or 0.3)
+    r = focus.search(fabmo, lambda: camgrab(flush=2), laser_align.laser_output(),
+                     sweep.laser_colour(), _note, progress_cb, _check_abort, band=band, ref=zr,
+                     down_to=down_to)
+    set_state(last_focus=r, z_ref=dict(zr, z=r["z"], below_in=r["below_in"]))
+    return {"message": r["text"], "focus": r}
 
 
 def job_move(body):
@@ -1031,7 +1116,7 @@ JOBS = {"reference": job_reference, "locate": job_locate, "scan": job_scan,
         "sweep": job_sweep, "process": job_process, "fillgaps": job_fillgaps,
         "darkpass": job_darkpass, "move": job_move, "linecheck": job_linecheck,
         "texture": job_texture, "cal_lens": job_cal_lens, "cal_mount": job_cal_mount,
-        "cal_laser": job_cal_laser}
+        "cal_laser": job_cal_laser, "focus": job_focus}
 # jobs that never move the machine may start while it is busy elsewhere
 NO_MOTION = {"process", "cal_lens", "move"}
 COPY_LOCK = threading.Lock()
@@ -1043,7 +1128,7 @@ def run_job(op, body):
         bring_back(op, body)
         if op not in ("process", "move"):
             camera_services.acquire()       # stop the dashboard's camera servers
-            camera.set_exposure("scan" if op in ("sweep", "fillgaps", "darkpass", "linecheck")
+            camera.set_exposure("scan" if op in ("sweep", "fillgaps", "darkpass", "linecheck", "focus")
                                 else "calib")
         result = JOBS[op](body)
         if op != "move":
@@ -1134,6 +1219,9 @@ class Handler(BaseHTTPRequestHandler):
                 m = fabmo.status()
                 st["machine"] = {"state": m["state"], "x": m["posx"],
                                  "y": m["posy"], "z": m["posz"]}
+                if st.get("z_ref"):
+                    # right while the Z zero is the one the check was made with
+                    st["machine"]["z_below_switch"] = round(st["z_ref"]["switch_z"] - m["posz"], 4)
             except Exception as e:
                 st["machine"] = {"state": "unreachable", "error": str(e)}
             st["have_reference"] = table_map.have_reference()
@@ -1179,6 +1267,11 @@ class Handler(BaseHTTPRequestHandler):
             if linecheck.LAST["jpg"] and time.time() - linecheck.LAST["t"] < 5:
                 return self._send(200, linecheck.LAST["jpg"], "image/jpeg")
             return self._send(404, {"error": "no line check picture right now"})
+        if path == "/focus.jpg":
+            import focus
+            if focus.LAST["jpg"] and time.time() - focus.LAST["t"] < 10:
+                return self._send(200, focus.LAST["jpg"], "image/jpeg")
+            return self._send(404, {"error": "no focus picture right now"})
         if path == "/settings":
             return self._send(200, scan_settings.load())
         if path == "/export/stl":
@@ -1519,7 +1612,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(409, {"error": "scanning an object beside the machine (a sweep "
                                              "along Z) is not available yet"})
         if path in ("/reference", "/locate", "/scan", "/sweep", "/process", "/fillgaps", "/darkpass",
-                    "/texture", "/linecheck"):
+                    "/texture", "/linecheck", "/focus"):
             ok, err = start_job(path[1:], body)
             if ok:
                 return self._send(202, {"started": path[1:]})

@@ -235,6 +235,8 @@
   .framedlg { width: 1100px; }
   .linedlg { width: 1040px; }
   .linedlg img { display: block; width: 100%; background: #000; border-radius: var(--t-radius); min-height: 120px; }
+  .focusdlg { width: 700px; }
+  .focusdlg img, .focusdlg canvas { display: block; width: 100%; background: #000; border-radius: var(--t-radius); margin-top: 8px; }
   .lineread { font-size: 20px; font-weight: 600; margin: 10px 0 4px; }
   .framebox { background: #000; overflow: auto; height: 52vh; border-radius: var(--t-radius); }
   .framebox img { display: block; }
@@ -322,6 +324,7 @@
         <h1>3D Scanner</h1>
         <button id="btn-calibrate" title="Calibrate the camera and laser, or check the calibration">Calibrate</button>
         <button id="btn-linecheck" title="Switch the laser on and show how bright and how sharp its line is in the camera, for setting the laser's brightness and focus. The machine does not move.">Laser line</button>
+        <button id="btn-focus" title="Find the head height at which the laser line is sharpest on the part, by moving the head in Z instead of refocusing the laser.">Find focus</button>
         <span class="pill err" id="top-alert" style="display:none"></span>
       </div>
     <div class="side">
@@ -602,6 +605,35 @@
     </div>
   </div>
 
+  <div class="overlay" id="fc-overlay">
+    <div class="dialog panel focusdlg">
+      <div class="phead"><h2>Find focus</h2><button class="small" id="fc-close">Close</button></div>
+      <div class="meta">The laser is sharp at one distance only. This moves the head in Z until the surface under
+        the line is at that distance.<br>
+        <b>1.</b> Jog so the laser line will lie across the part of the object whose height matters most, in the
+        middle of the camera's view (between the green marks in the picture).<br>
+        <b>2.</b> Lower the head as close to the part as is safe. The search never goes lower than that.<br>
+        <b>3.</b> Start. The head goes up to the Z limit switch, comes down in steps to where you put it with the
+        laser on, measuring the line, and stops at the sharpest height. Scan from there.</div>
+      <div class="params" style="margin-top:8px">
+        <span class="param" title="Up from here: the head goes to the Z limit switch and searches down to where it is now; it never goes lower than you put it. Down from here: for a focus closer to the part than the head is now. The head steps DOWN from where it is, 0.1 in at a time, and stops as soon as the line has clearly widened again, is lost from the picture, or the surface is within 60 mm of the camera; it never passes the lowest Z you allow."><label>Search</label>
+          <select id="fc-dir" style="width:230px"><option value="up">Up from here (never lower)</option><option value="down">Down from here</option></select></span>
+        <span class="param" id="fc-floor-box" style="display:none" title="The lowest Z the head may go to, as the machine's Z reads now. Check by eye that the head, camera and laser clear the part and the table all the way down to it."><label>Lowest Z allowed</label><input type="number" step="0.1" id="fc-floor"></span>
+      </div>
+      <div class="meta" id="fc-down-note" style="display:none">After the height check (up to the Z switch and back), the head will move DOWN toward the part with the
+        laser on, in 0.1 in steps. Make sure everything on the head clears the part and the table down to the
+        lowest Z you enter. Keep a hand near Stop.</div>
+      <div class="btnrow" style="margin-top:8px">
+        <button class="primary" id="fc-start">Start</button>
+        <button class="danger" id="fc-stop" style="display:none">Stop</button>
+      </div>
+      <div class="lineread" id="fc-read"></div>
+      <div class="meta" id="fc-height"></div>
+      <img id="fc-img" alt="" style="display:none">
+      <canvas id="fc-plot" width="680" height="170" style="display:none"></canvas>
+    </div>
+  </div>
+
   <div class="overlay" id="fr-overlay-box">
     <div class="dialog panel framedlg">
       <div class="phead"><h2>Camera frame</h2><button class="small" id="fr-close">Close</button></div>
@@ -657,7 +689,7 @@
       <div class="calstep" id="cal-mount">
         <div class="calhead"><span class="calmark"></span><b>2. Camera position on the machine</b><span class="calmotion">machine moves</span></div>
         <div class="calresult" id="cal-mount-result"></div>
-        <div class="meta">Lay the checkerboard flat on the table and jog until it sits in the middle of the picture. The machine then moves the camera 0.6 in toward +X and +Y and 0.6 in down, in small steps, taking 27 photos, and returns to where it started. Keep clear.</div>
+        <div class="meta">Lay the checkerboard flat on the table and jog until it sits in the middle of the picture. The machine first goes up to the Z limit switch and back, to check the head's height; it then moves the camera 0.6 in toward +X and +Y and 0.6 in down, in small steps, taking 27 photos, and returns to where it started. Keep clear.</div>
         <div class="btnrow">
           <button class="primary" data-cal="mount" data-label="Start">Start</button>
           <button class="danger" data-calstop="mount" style="display:none">Stop</button>
@@ -668,7 +700,7 @@
       <div class="calstep" id="cal-laser">
         <div class="calhead"><span class="calmark"></span><b>3. Laser line</b><span class="calmotion">machine moves, laser on</span></div>
         <div class="calresult" id="cal-laser-result"></div>
-        <div class="meta">Leave the checkerboard flat on the table, placed so that the laser line falls across it. The machine steps 0.6 in down with the laser switching on and off, and returns. This step cannot be stopped part-way; it takes under a minute.</div>
+        <div class="meta">Leave the checkerboard flat on the table, placed so that the laser line falls across it. The machine goes up to the Z limit switch and back, to check the head's height, then steps 0.6 in down with the laser switching on and off, and returns. This step cannot be stopped part-way; it takes under a minute.</div>
         <div class="btnrow">
           <button class="primary" data-cal="laser" data-label="Start">Start</button>
           <button class="danger" data-calstop="laser" style="display:none">Stop</button>

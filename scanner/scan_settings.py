@@ -125,6 +125,16 @@ DEFAULTS = {
     "side_view_sign": -1,
     "side_camera_above": True,
 
+    # --- head height ---
+    # Before a scan, the two calibration steps that move, and a focus search,
+    # the head goes up to the Z limit switch and back (zref.py): its height is
+    # then known from the switch, whatever the Z zero is at the moment, and is
+    # kept with the scan / the calibration. Needs a machine with a Z switch.
+    "z_probe": True,
+    # focus search (focus.py): the share of the picture's width, in its
+    # middle, in which the laser line's width is measured
+    "focus_band": 0.3,
+
     # --- hardware ---
     "laser_output": 5,          # M100 ({out<N>:...}); 1=spindle, 4=arm motion here
     "laser_color": "red",       # "red" or "blue" (450 nm): which channel carries the line

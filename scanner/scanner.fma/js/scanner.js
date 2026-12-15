@@ -253,7 +253,9 @@ $("btn-sweep").onclick = function () {
     // a popup over the page: where the head must be, then what the scan does
     var all = $("sw-estimate").textContent, cut = sweepPlace.indexOf("The scan covers");
     $("sw-confirm-place").textContent = sweepPlace.slice(0, cut).trim();
-    $("sw-confirm-what").textContent = (sweepPlace.slice(cut) + all.slice(sweepPlace.length)).trim();
+    $("sw-confirm-what").textContent = (sweepPlace.slice(cut) + all.slice(sweepPlace.length)).trim() +
+        (settings.z_probe === false ? "" : " Before it starts, the head goes up to the Z limit switch and " +
+         "back to the height it is at now, to check that height.");
     $("sw-confirm").className = "overlay show";
 };
 $("sw-confirm").onclick = function (e) { if (e.target === $("sw-confirm")) { hideSweepConfirm(); } };
@@ -1576,6 +1578,107 @@ $("btn-linecheck").onclick = lcStart;
 $("lc-close").onclick = lcStop;
 $("lc-overlay").onclick = function (e) { if (e.target === $("lc-overlay")) { lcStop(); } };
 
+// ---- find focus: the head height where the laser line is sharpest
+var fcOpen = false, fcRunning = false, fcShown = null;
+function fcPlot(f) {
+    var cv = $("fc-plot"), g = cv.getContext("2d"), W = cv.width, H = cv.height;
+    var pts = (f.stops || []).filter(function (s) { return s.width !== null && s.width !== undefined; });
+    cv.style.display = pts.length ? "block" : "none";
+    if (!pts.length) { return; }
+    var z0 = Infinity, z1 = -Infinity, w1 = 0;
+    pts.forEach(function (s) { z0 = Math.min(z0, s.z); z1 = Math.max(z1, s.z); w1 = Math.max(w1, s.width); });
+    var x = function (z) { return 44 + (W - 60) * (z - z0) / Math.max(1e-6, z1 - z0); };
+    var y = function (w) { return H - 26 - (H - 40) * w / (w1 * 1.08); };
+    g.fillStyle = "#181a1d"; g.fillRect(0, 0, W, H);
+    g.strokeStyle = "#444"; g.beginPath(); g.moveTo(44, 8); g.lineTo(44, H - 26); g.lineTo(W - 12, H - 26); g.stroke();
+    g.fillStyle = "#9aa0a8"; g.font = "11px sans-serif";
+    g.fillText("line width, " + f.unit, 4, 12);
+    g.fillText(w1.toFixed(2), 4, y(w1) + 4); g.fillText("0", 30, H - 24);
+    g.fillText("Z " + z0.toFixed(2) + " (lowest)", 44, H - 8);
+    g.fillText("Z " + z1.toFixed(2) + " (highest)", W - 110, H - 8);
+    pts.forEach(function (s) {
+        g.fillStyle = s.stage === "fine" ? "#e8e8e8" : "#6f7780";
+        g.beginPath(); g.arc(x(s.z), y(s.width), s.stage === "fine" ? 3 : 2.5, 0, 6.3); g.fill();
+    });
+    g.strokeStyle = "#2e9e5b"; g.beginPath(); g.moveTo(x(f.z), 8); g.lineTo(x(f.z), H - 26); g.stroke();
+}
+function fcUpdate(st) {
+    if (!fcOpen) { return; }
+    var running = st.state === "busy" && st.op === "focus";
+    var m = st.machine || {};
+    fcZ = m.z === undefined ? null : m.z;
+    $("fc-height").textContent = (m.z === undefined ? "" : "Head at Z " + m.z.toFixed(3)) +
+        (m.z_below_switch === undefined ? "" : ", " + m.z_below_switch.toFixed(3) + " in below the Z switch") +
+        (st.z_ref ? " (height last checked " + st.z_ref.when.slice(11, 16) + ")" : "") + ".";
+    $("fc-stop").style.display = running ? "" : "none";
+    $("fc-start").disabled = st.state === "busy";
+    if (running) {
+        var pr = st.progress || {};
+        $("fc-read").textContent = st.phase + (pr.total ? "  (" + pr.done + "/" + pr.total + ")" : "");
+        $("fc-read").style.color = "";
+        var img = new Image();
+        img.onload = function () { $("fc-img").src = img.src; $("fc-img").style.display = "block"; };
+        img.src = BASE + "/focus.jpg?t=" + Date.now();
+    } else if (fcRunning) {             // just ended
+        var f = st.last_focus;
+        if (st.error) {
+            $("fc-read").textContent = "Not found: " + st.error;
+            $("fc-read").style.color = "var(--t-err, #d9534f)";
+        } else if (st.message === "aborted") {
+            $("fc-read").textContent = "Stopped. The laser is off; the head is where it stopped.";
+        } else if (f) {
+            $("fc-read").textContent = f.text;
+            $("fc-read").style.color = f.at_end ? "var(--t-err, #d9534f)" : "var(--t-ok, #2e9e5b)";
+        }
+    }
+    if (!running && st.last_focus && fcShown !== st.last_focus.when) {
+        fcShown = st.last_focus.when;
+        fcPlot(st.last_focus);
+        if (!fcRunning && !$("fc-read").textContent) { $("fc-read").textContent = "Last search: " + st.last_focus.text; }
+    }
+    fcRunning = running;
+}
+var fcZ = null;                         // the head's Z at the last status
+function fcDown() { return $("fc-dir").value === "down"; }
+$("fc-dir").onchange = function () {
+    $("fc-floor-box").style.display = fcDown() ? "" : "none";
+    $("fc-down-note").style.display = fcDown() ? "" : "none";
+    var btn = $("fc-start");
+    btn.dataset.armed = ""; btn.textContent = "Start"; btn.className = "primary";
+};
+function fcStart() {
+    var btn = $("fc-start"), body = {};
+    if (fcDown()) {
+        var floor = parseFloat($("fc-floor").value);
+        if (isNaN(floor)) {
+            $("fc-read").textContent = "Enter the lowest Z the head may go to."; $("fc-read").style.color = "";
+            return;
+        }
+        if (fcZ !== null && floor > fcZ - 0.2) {
+            $("fc-read").textContent = "The lowest Z must be at least 0.2 below where the head is now (Z " +
+                fcZ.toFixed(3) + ")."; $("fc-read").style.color = "";
+            return;
+        }
+        body.down_to = floor;
+    }
+    if (btn.dataset.armed !== "1") {    // two clicks before the machine moves
+        btn.dataset.armed = "1";
+        btn.textContent = fcDown() ? "Machine will move DOWN to Z " + body.down_to + " at most, laser on — confirm" :
+            "Machine will move up, laser on — confirm";
+        btn.className = "danger";
+        setTimeout(function () { btn.dataset.armed = ""; btn.textContent = "Start"; btn.className = "primary"; }, 6000);
+        return;
+    }
+    btn.dataset.armed = ""; btn.textContent = "Start"; btn.className = "primary";
+    $("fc-read").textContent = "Starting…"; $("fc-read").style.color = "";
+    api("POST", "/focus", body).then(function () { fcRunning = true; })
+        .catch(function (e) { $("fc-read").textContent = "Cannot start: " + e.message; });
+}
+$("btn-focus").onclick = function () { $("fc-overlay").className = "overlay show"; fcOpen = true; fcShown = null; };
+$("fc-close").onclick = function () { $("fc-overlay").className = "overlay"; fcOpen = false; };
+$("fc-start").onclick = fcStart;
+$("fc-stop").onclick = function () { api("POST", "/abort", {}).catch(function () {}); };
+
 $("btn-calibrate").onclick = openCalibration;
 $("btn-sweep-cal").onclick = openCalibration;
 $("cal-close").onclick = closeCalibration;
@@ -1651,6 +1754,7 @@ function poll() {
                 refreshSessions();
             }
         }
+        fcUpdate(st);
         prevBusy = busy;
         prevOp = busy ? st.op : prevOp;
         pollLive(st);

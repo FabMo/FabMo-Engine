@@ -82,6 +82,50 @@ def run_gcode(cmd):
     raise RuntimeError("timed out waiting for idle")
 
 
+def config():
+    """The engine's whole configuration tree."""
+    return _get("/config")["data"]["config"]
+
+
+def run_sbp(cmd, abort=None, timeout=120.0):
+    """Run an OpenSBP program and block until the machine is idle again.
+    -> (final status, ran): ran is False when the machine was never seen to
+    leave idle (the engine can accept a /code run right after another one
+    and not execute it - see goto). A program the engine ends with an error
+    leaves a message waiting on the dashboard: it is cleared and raised.
+    abort: a callable; when it returns true the program is stopped."""
+    resp = _post("/code", {"cmd": cmd, "runtime": "sbp"})
+    if resp.get("status") != "success":
+        raise RuntimeError("engine rejected code: %s" % resp.get("message"))
+    ran, t0, bad_since = False, time.time(), None
+    while time.time() - t0 < timeout:
+        s = status()
+        if s["state"] != "idle":
+            ran = True
+        elif ran or time.time() - t0 > 2.0:
+            return s, ran
+        if abort is not None and abort():
+            quit()
+            wait_idle(15.0)
+            raise RuntimeError("stopped")
+        if s["state"] == "dead":
+            raise RuntimeError("machine entered state 'dead'")
+        info = s.get("info") or {}
+        if s["state"] in ("stopped", "paused") and (info.get("error") or info.get("message")):
+            bad_since = bad_since or time.time()
+            if time.time() - bad_since > 1.0:
+                quit()
+                try:
+                    wait_idle(15.0)
+                except RuntimeError:
+                    pass
+                raise RuntimeError(str(info.get("error") or info.get("message")))
+        else:
+            bad_since = None
+        time.sleep(0.05)
+    raise RuntimeError("timed out waiting for idle")
+
+
 def check_envelope(points):
     """Raise if any (x, y) work-coordinate point lies outside the machine's
     travel envelope (machine config, machine coords = work + g55 offset).

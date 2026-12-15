@@ -249,7 +249,15 @@ def lens_fit(square_mm, check_abort, note, progress):
     _backup("camera.json")
     with open(_path("camera.json"), "w") as fh:
         json.dump(out, fh, indent=2)
-    return {"rms_px": float(rms), "n_frames": len(obj_points), "grade": _grade(rms, 0.5, 1.0)}
+    r = {"rms_px": float(rms), "n_frames": len(obj_points), "grade": _grade(rms, 0.5, 1.0)}
+    aspect = float(K[0, 0] / K[1, 1])
+    if abs(aspect - 1.0) > 0.01:
+        # the camera's pixels are square: a fit this far from it had too little
+        # to go on (photos all at one tilt, or too few of them kept)
+        r.update(grade="poor", warning="the photos did not pin the lens down (it came out %.1f%% "
+                 "out of square): take them again with the board tilted different ways and "
+                 "reaching every corner of the picture" % (100 * abs(aspect - 1.0)))
+    return r
 
 
 # ------------------------------------------------------------ 2. mount
@@ -342,6 +350,14 @@ def mount_fit(check_abort, note, progress):
     cam_pos, mach_pos = np.array(cam_pos), np.array(mach_pos)
     # Kabsch: the rotation taking machine moves to moves seen in the board's frame
     cm, mm_ = cam_pos - cam_pos.mean(0), mach_pos - mach_pos.mean(0)
+    # the camera must see its moves as long as the machine made them: a few per
+    # cent out is the lens calibration, much more is the wrong square size
+    scale = float(np.sqrt((mm_ ** 2).sum() / max(1e-9, (cm ** 2).sum())))
+    if abs(scale - 1.0) > 0.08:
+        raise RuntimeError("the checkerboard's squares look like %.2f mm, not the %.2f mm the "
+                           "camera lens step was given - is this a different board? Run step 1 "
+                           "with this board and its square size (nothing was changed)"
+                           % (cal["square_size_mm"] * scale, cal["square_size_mm"]))
     U, _, Vt = np.linalg.svd(cm.T @ mm_)
     R_mb = U @ np.diag([1, 1, np.sign(np.linalg.det(U @ Vt))]) @ Vt
     err = np.linalg.norm(cm - (R_mb @ mm_.T).T, axis=1)
