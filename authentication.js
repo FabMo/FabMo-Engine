@@ -9,6 +9,7 @@ var config = require("./config");
 var machine = require("./machine");
 var events = require("events");
 var userConfig = require("./config/user_config");
+var log = require("./log").logger("auth");
 var eventEmitter = new events.EventEmitter();
 
 // Build the canonical user object handed around the system from a stored
@@ -399,6 +400,120 @@ var operatorGate = function (req, res, next) {
     });
 };
 
+// ---------------------------------------------------------------------------
+// API gate
+//
+// Until now the HTTP API answered anyone who could reach the machine: any
+// device on the shop network, and any web page open in a browser on that
+// network (a page on another site can POST to http://<tool>/code), could run
+// G-code, change settings, flash firmware or stop the engine without logging
+// in. This gate closes that:
+//
+// - A request that changes something (anything but GET/HEAD/OPTIONS), or reads
+//   one of the SENSITIVE_GETS below, needs a logged-in session.
+// - Requests from the machine itself (loopback) pass, so the updater and local
+//   scripts keep working. The peer address is the socket's real one, never
+//   X-Forwarded-For, which a client can set to anything.
+// - A changing request sent by a page on another site (its Origin names a
+//   different host) is refused even with a session: that is a page riding the
+//   operator's login, not the operator.
+//
+// Ordinary reads (status, jobs list, apps, translations) stay open so the
+// dashboard and login page can load before anyone has logged in.
+
+var PUBLIC_WRITES = [
+    /^\/authentication\/login$/, // the login form itself
+];
+
+// Reads that give away secrets or act on the machine despite being GETs.
+var SENSITIVE_GETS = [
+    /^\/kill$/, // terminates the engine
+    /^\/network\/wifi\/config$/,
+    /^\/network\/ethernet\/config$/,
+    /^\/log(\/bundle)?$/,
+    /^\/support\/log$/,
+    /^\/history\/export$/,
+    /^\/macros\/backup$/,
+    /^\/snapshots\/[^/]+\/download$/,
+    /^\/apps\/[^/]+\/archive$/,
+    /^\/flight$/,
+];
+
+function isLoopback(address) {
+    var a = String(address || "")
+        .toLowerCase()
+        .replace(/^::ffff:/, "");
+    return a === "::1" || /^127\./.test(a);
+}
+
+function hostnameOf(value) {
+    // "http://name:80" or "name:80" or "[::1]:80" -> "name" / "::1"
+    var s = String(value || "")
+        .toLowerCase()
+        .replace(/^[a-z]+:\/\//, "")
+        .split("/")[0];
+    if (s.charAt(0) === "[") {
+        return s.slice(1, s.indexOf("]"));
+    }
+    return s.split(":")[0];
+}
+
+// True when the browser says the request came from a page on another host.
+// Same host on another port (the updater on server_port + 1) counts as ours.
+function isCrossSite(req) {
+    var origin = req.headers && req.headers.origin;
+    if (!origin || origin === "null") {
+        // No Origin: not a cross-site browser request (curl, scripts, old
+        // same-origin form posts). "null" comes from sandboxed frames, which
+        // the dashboard's own app iframes are, so it can't be refused here.
+        return false;
+    }
+    return hostnameOf(origin) !== hostnameOf(req.headers.host);
+}
+
+function matchesAny(list, path) {
+    for (var i = 0; i < list.length; i++) {
+        if (list[i].test(path)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+var apiGate = function (req, res, next) {
+    var method = req.method;
+    if (method === "OPTIONS") {
+        return next();
+    }
+    var path = req.getPath ? req.getPath() : req.path();
+    var reading = method === "GET" || method === "HEAD";
+
+    if (reading && !matchesAny(SENSITIVE_GETS, path)) {
+        return next();
+    }
+    if (isLoopback(req.connection && req.connection.remoteAddress)) {
+        return next();
+    }
+    if (isCrossSite(req)) {
+        log.warn("Refused " + method + " " + path + " from another site (" + req.headers.origin + ")");
+        res.send(403, {
+            status: "error",
+            message: "Requests from other web sites are not allowed.",
+        });
+        return;
+    }
+    if (reading || !matchesAny(PUBLIC_WRITES, path)) {
+        if (!req.user) {
+            res.send(401, {
+                status: "error",
+                message: "Log in to the dashboard first.",
+            });
+            return;
+        }
+    }
+    return next();
+};
+
 passport.serializeUser(function (user, done) {
     done(null, user.username);
 });
@@ -421,6 +536,11 @@ exports.getUser = getUser;
 exports.modifyUser = modifyUser;
 exports.deleteUser = deleteUser;
 exports.operatorGate = operatorGate;
+exports.apiGate = apiGate;
+// True for a logged-in session or a request from the machine itself.
+exports.isTrustedRequest = function (req) {
+    return !!req.user || isLoopback(req.connection && req.connection.remoteAddress);
+};
 exports.ROLES = userConfig.ROLES;
 
 exports.passport = passport;
