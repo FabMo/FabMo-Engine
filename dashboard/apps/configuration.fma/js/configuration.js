@@ -58,6 +58,17 @@ var flattenObject = function(ob) {
 
 var accessoriesUI = null;   // set once the page is ready
 
+// True while the user is in a field that takes typing or a choice from a list.
+function enteringValue() {
+  var el = document.activeElement;
+  if (!el) { return false; }
+  var tag = (el.tagName || '').toLowerCase();
+  if (tag === 'textarea' || tag === 'select' || el.isContentEditable) { return true; }
+  if (tag !== 'input') { return false; }
+  var type = (el.getAttribute('type') || 'text').toLowerCase();
+  return ['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color', 'image'].indexOf(type) === -1;
+}
+
 function update() {
   // settings changed elsewhere (an Axis Mode, say) can change what the Accessories cards say
   if (accessoriesUI) accessoriesUI.reload();
@@ -562,7 +573,13 @@ $(document).ready(function() {
     setupOutputsTab();
 
     fabmo.on('status', function(status) {
-      update();
+      // update() rewrites every setting on the page from the saved configuration.
+      // Status reports now arrive every few seconds even with the tool at rest
+      // (the G2 driver's heartbeat), so not while a value is being entered: it
+      // was replaced by the saved one before it could be committed.
+      if (!enteringValue()) {
+        update();
+      }
       updateOutputStates(status);
     });
 
