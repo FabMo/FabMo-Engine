@@ -27,6 +27,7 @@ var config = require("../config");
 var Config = require("./config").Config;
 var log = require("../log").logger("machine_config");
 var u = require("../util");
+var workOffsets = require("../runtime/work_offsets");
 
 var MachineConfig = function () {
     Config.call(this, "machine");
@@ -102,6 +103,11 @@ MachineConfig.prototype.init = function (machine, callback) {
             // /config would silently drop it.
             if (this._cache && this._cache.keepout) {
                 this._cache.keepout = normalizeKeepout(this._cache.keepout);
+            }
+            // Working coordinates and the offset table for SC (see
+            // runtime/work_offsets.js). Seeded for installs that predate it.
+            if (this._cache) {
+                this._ensureAccessoryOffsets();
             }
             // Seed per-axis table sizes (envelope.xsize/ysize/zsize).
             // min/max are soft limits and include overtravel, so max - min
@@ -351,6 +357,46 @@ var INPUT_TYPES = {
 // "auto" = not stated: the previewer guesses from each file as it used to.
 var AXIS_USES = { auto: true, indexer: true, knife: true, five_axis: true };
 
+// The G55 offset as the driver settings have it, or null before they are loaded.
+function currentG55() {
+    var driver = config.driver;
+    if (!driver || typeof driver.get !== "function" || !driver._cache || !("g55x" in driver._cache)) return null;
+    var g55 = {};
+    workOffsets.AXES.forEach(function (ax) {
+        g55[ax] = Number(driver.get("g55" + ax)) || 0;
+    });
+    return g55;
+}
+
+// Give G2 a new G55 offset, if it differs from the one it has.
+function applyG55(total) {
+    var now = currentG55();
+    if (!now) return;
+    var change = {};
+    workOffsets.AXES.forEach(function (ax) {
+        if (Math.abs(total[ax] - now[ax]) > 0.000005) change["g55" + ax] = total[ax];
+    });
+    if (Object.keys(change).length === 0) return;
+    config.driver.setMany(change, function (err) {
+        if (err) return log.warn("Could not send the edited offset to the tool: " + (err.message || err));
+        try {
+            require("../machine").machine.emit("change", "offsets");
+        } catch (e) {
+            log.debug("offsets change emit skipped: " + e.message);
+        }
+    });
+}
+
+// A fitted indexer or knife has an entry in the offset table (SC,2 / SC,3,1).
+MachineConfig.prototype._ensureAccessoryOffsets = function () {
+    if (!this._cache) return;
+    var uses = [this._cache.a_axis_use, this._cache.b_axis_use];
+    this._cache.coordinates = workOffsets.ensureAccessories(this._cache.coordinates, {
+        indexer: uses.indexOf("indexer") !== -1,
+        knife: uses.indexOf("knife") !== -1,
+    });
+};
+
 // Seed/normalize them, for the same reasons as _normalizeInputTypes.
 MachineConfig.prototype._normalizeAxisUses = function () {
     if (!this._cache) return;
@@ -392,6 +438,8 @@ MachineConfig.prototype.update = function (data, callback, force) {
     // Stringify BEFORE extending -- get() returns a reference into the
     // cache, so the object itself mutates in place during extend.
     var old_features = JSON.stringify(this.get("features") || {});
+    var coordinatesSupplied = false;
+    var coordinatesToApply = null;
     try {
         // keepout holds an ARRAY of user-drawn zones, which util.extend
         // can't handle: it only updates keys that already exist, so new
@@ -402,6 +450,22 @@ MachineConfig.prototype.update = function (data, callback, force) {
             data = Object.assign({}, data);
             delete data.keepout;
         }
+        // coordinates holds arrays too (the offset table, the added
+        // offsets): replaced whole for the same reason.
+        // What is left out of a save is kept (see workOffsets.merge).
+        if (data && Object.prototype.hasOwnProperty.call(data, "coordinates")) {
+            var g55Now = this.userConfigLoaded ? currentG55() : null;
+            var before = this._cache.coordinates;
+            // Zeroing done since the last SC belongs to the base in force;
+            // credit it before the table changes under it.
+            if (g55Now) before = workOffsets.settle(before, g55Now);
+            this._cache.coordinates = workOffsets.merge(before, data.coordinates);
+            data = Object.assign({}, data);
+            delete data.coordinates;
+            coordinatesSupplied = true;
+            // An offset that is in force was edited: G2 needs the new total.
+            if (g55Now) coordinatesToApply = workOffsets.total(this._cache.coordinates);
+        }
         u.extend(this._cache, data, force);
         this._normalizeOutputNotify();
         this._normalizeOutputPosition();
@@ -409,6 +473,7 @@ MachineConfig.prototype.update = function (data, callback, force) {
         this._normalizeInputTypes();
         this._normalizeAxisUses();
         this._normalizeFeatures();
+        this._ensureAccessoryOffsets();
     } catch (e) {
         return callback(e);
     }
@@ -505,6 +570,15 @@ MachineConfig.prototype.update = function (data, callback, force) {
         } catch (e) {
             log.warn("Axis modes unavailable for unit change; leaving A/B/C keypad values alone. (" + e.message + ")");
         }
+        // The user zero and the offset table are in machine units, like
+        // G2's g55 values.
+        if (!coordinatesSupplied && this._cache.coordinates) {
+            this._cache.coordinates = workOffsets.convert(this._cache.coordinates, conv, {
+                a: u.isLinearAxisMode(axisModes.aam),
+                b: u.isLinearAxisMode(axisModes.bam),
+                c: u.isLinearAxisMode(axisModes.cam),
+            });
+        }
         var manualKeys = [];
         ["a", "b"].forEach(function (axis) {
             if (u.isLinearAxisMode(axisModes[axis + "am"])) {
@@ -588,6 +662,10 @@ MachineConfig.prototype.update = function (data, callback, force) {
     // FabMo handles manual-mode soft limits; ensure G2's are off so they don't
     // double-fire alarms during jogs.
     this.machine.driver.command({ sl: 0 });
+
+    if (coordinatesToApply) {
+        applyG55(coordinatesToApply);
+    }
 
     this.save(function (err, result) {
         if (err) {

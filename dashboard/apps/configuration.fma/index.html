@@ -2513,6 +2513,17 @@
                   </div>
                   <div class="acc-shared" data-i18n="config.accessories.shared_note">The indexer and the knife each need their own axis. Choosing the other's axis swaps them.</div>
                   <ul class="acc-checks"></ul>
+                  <div class="acc-offset">
+                    <div class="acc-row"><span class="acc-offset-label" data-i18n="config.accessories.indexer_position">Where its zero is, from table base</span><span class="acc-chip"></span></div>
+                    <div class="acc-xyz">
+                      <label>X <input type="text" inputmode="decimal" class="acc-offset-input" data-axis="x"></label>
+                      <label>Y <input type="text" inputmode="decimal" class="acc-offset-input" data-axis="y"></label>
+                      <label>Z <input type="text" inputmode="decimal" class="acc-offset-input" data-axis="z"></label>
+                      <span class="acc-units"></span>
+                    </div>
+                    <div class="acc-moved" style="display:none"><span class="acc-moved-text"></span> <a href="#" class="acc-moved-reset" data-i18n="config.accessories.offset_reset">Put back</a></div>
+                    <div class="acc-call"></div>
+                  </div>
                   <div class="acc-gain"><b class="acc-gain-label">When ready:</b> <span data-i18n="config.accessories.indexer_gain">the previewer draws indexer files wrapped around the work.</span></div>
                 </div>
               </div>
@@ -2534,6 +2545,17 @@
                   </div>
                   <div class="acc-shared" data-i18n="config.accessories.shared_note">The indexer and the knife each need their own axis. Choosing the other's axis swaps them.</div>
                   <ul class="acc-checks"></ul>
+                  <div class="acc-offset">
+                    <div class="acc-row"><span class="acc-offset-label" data-i18n="config.accessories.knife_position">Where the blade is, from the spindle</span><span class="acc-chip"></span></div>
+                    <div class="acc-xyz">
+                      <label>X <input type="text" inputmode="decimal" class="acc-offset-input" data-axis="x"></label>
+                      <label>Y <input type="text" inputmode="decimal" class="acc-offset-input" data-axis="y"></label>
+                      <label>Z <input type="text" inputmode="decimal" class="acc-offset-input" data-axis="z"></label>
+                      <span class="acc-units"></span>
+                    </div>
+                    <div class="acc-moved" style="display:none"><span class="acc-moved-text"></span> <a href="#" class="acc-moved-reset" data-i18n="config.accessories.offset_reset">Put back</a></div>
+                    <div class="acc-call"></div>
+                  </div>
                   <div class="acc-gain"><b class="acc-gain-label">When ready:</b> <span data-i18n="config.accessories.knife_gain">the previewer draws knife files flat, not as indexer work.</span></div>
                 </div>
               </div>

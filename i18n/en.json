@@ -85,6 +85,13 @@
     "status": {
         "transforms_label": "Transforms",
         "transforms_on": "ON",
+        "coordinates_tooltip": "Working coordinates set by the SC command",
+        "coordinates_table_base": "Table Base",
+        "coordinates_user": "User Zero",
+        "coordinates_indexer": "Indexer",
+        "coordinates_knife": "Knife",
+        "coordinates_offset": "Offset {n}",
+        "coordinates_named": "{name} (SC {n})",
         "stop": "STOP",
         "limit": "LIMIT",
         "interlock": "INTERLOCK",
@@ -801,7 +808,15 @@
             "five_axis_note": "Uses both A and B, so it replaces an indexer or knife.",
             "atc_name": "Automatic tool changer",
             "atc_what": "Tool bar and powered-drawbar spindle",
-            "atc_note": "Comes with the machine: it is set by the machine's profile and cannot be switched on here."
+            "atc_note": "Comes with the machine: it is set by the machine's profile and cannot be switched on here.",
+            "offset_number": "Offset {n}",
+            "indexer_call": "In a file or macro: {on} to work on the indexer, SC,1 to go back to the table.",
+            "knife_call": "In a file or macro: {on} when the knife is in use, {off} when it is put away.",
+            "indexer_position": "Where its zero is, from table base",
+            "knife_position": "Where the blade is, from the spindle",
+            "offset_moved": "Zeroing has moved it to X {x}, Y {y}, Z {z}.",
+            "offset_reset": "Put back",
+            "offset_in_use": "in use now"
         }
     },
     "sb4": {

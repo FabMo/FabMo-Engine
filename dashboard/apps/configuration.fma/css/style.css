@@ -717,3 +717,13 @@ div.acc-fit { cursor: default; }
 .acc-gain { font-size: 0.8rem; color: #374151; background: #f3f4f6; border-radius: 6px; padding: 6px 8px; margin-top: 8px; }
 .acc-shared { font-size: 0.8rem; color: #92400e; background: #fef3c7; border-radius: 6px; padding: 5px 8px; margin-top: 6px; }
 .acc-note { font-size: 0.8rem; color: #6b7280; margin-top: 8px; }
+.acc-offset { margin-top: 8px; border-top: 1px solid #e5e7eb; padding-top: 6px; }
+.acc-chip { font-family: monospace; font-size: 0.8rem; font-weight: 600; background: #e0ecf8; color: #17548c; border-radius: 10px; padding: 1px 9px; white-space: nowrap; }
+.acc-chip.acc-chip-live { background: #dcf3e3; color: #1c6b37; }
+.acc-xyz { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 0.85rem; }
+.acc-xyz label { display: flex; align-items: center; gap: 4px; margin: 0; font-size: 0.85rem; color: #374151; }
+.acc-xyz input.acc-offset-input { width: 4.6rem; height: 1.6rem; margin: 0; padding: 0 0.35rem; font-size: 0.85rem; text-align: right; }
+.acc-units { color: #6b7280; font-size: 0.8rem; }
+.acc-call { font-size: 0.8rem; color: #374151; margin-top: 4px; }
+.acc-call code { background: #f3f4f6; border: 0; padding: 0 4px; font-weight: 600; color: #1f2937; }
+.acc-moved { font-size: 0.8rem; color: #92400e; background: #fef3c7; border-radius: 6px; padding: 4px 8px; margin: 4px 0; }

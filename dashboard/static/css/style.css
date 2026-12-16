@@ -322,13 +322,19 @@ label {
 	size: 1rem;
 }
 
-#transform_warning {
+/* Transforms and working-coordinates notices, one above the other */
+#status_flags {
     position:absolute;
     display:inline-block;
     right: 130%;
     margin-top: 15px;
     font-size: 1rem;
-}   
+    line-height: 1.15;
+    text-align: right;
+}
+#status_flags.two-lines {
+    margin-top: 6px;
+}
 
 #icon_keypad {
     cursor: pointer;
@@ -3778,13 +3784,13 @@ input[type='range']:focus {
     #inp-interlock { top: calc(100% + 40px); }
     #inp-driverFault { top: calc(100% + 60px); }
 
-    #transform_warning {
-    position:absolute;
-    display:inline-block;
-    right: 70%;
-    margin-top: 70px;
-    font-size: 1rem;
-}   
+    #status_flags {
+        right: 70%;
+        margin-top: 70px;
+    }
+    #status_flags.two-lines {
+        margin-top: 70px;
+    }
 
 	.action-button{
 		width: 15%;
