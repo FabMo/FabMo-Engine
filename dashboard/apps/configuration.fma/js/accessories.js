@@ -133,15 +133,21 @@
             $('#acc-atc .acc-badge').text(atc ? t('config.accessories.ready', 'READY') : '');
         }
 
+        // Saves started. A configuration asked for before a save would put a
+        // switch just used back to its old setting; the save's own load follows.
+        var saves = 0;
+
         function load() {
+            var asked = saves;
             fabmo.getConfig(function (err, data) {
-                if (err || !data) return;
+                if (err || !data || asked !== saves) return;
                 cfg = { machine: data.machine || {}, driver: data.driver || {} };
                 render();
             });
         }
 
         function save(next) {
+            saves++;
             cfg.machine.a_axis_use = next.a;
             cfg.machine.b_axis_use = next.b;
             render();

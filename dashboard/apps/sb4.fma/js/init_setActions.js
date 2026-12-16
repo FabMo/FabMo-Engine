@@ -316,8 +316,9 @@ $(document).ready(function () {
             // The line may already hold focus as a readonly field (focus is now handed to it when the
             // app is shown and when the frame regains the keyboard). Let it go first, so that this
             // touch focuses it afresh as an editable field: that is how it always reached the
-            // on-screen keyboard before, and a field made editable while already focused is not
-            // dependably treated as one by the keyboard (its Enter, for one).
+            // on-screen keyboard before. (Its Enter key is a separate matter: enterkeyhint="go" on the
+            // field in index.html. Without it Android makes Enter a "Next" key whenever another input
+            // is showing, e.g. the Default Speeds, and jumps there instead of running the command.)
             if (this.readOnly && document.activeElement === this) {
                 this.blur();
             }
