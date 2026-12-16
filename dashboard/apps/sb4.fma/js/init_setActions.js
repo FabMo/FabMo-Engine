@@ -298,7 +298,9 @@ $(document).ready(function () {
         var mult_cmds = [thisSpeedCmd, 'SV'].join("\n");
         fabmo.runSBP(mult_cmds);
         console.log("changed speeds ...");
-        updateSpeedsFromEngineConfig();
+        // No refresh of the boxes here: the command has not run yet, so the saved values are still
+        // the old ones and the box just changed would show its old value again for a moment. The
+        // status report that follows the run brings the new values (status handler below).
     });
 
     // #cmd-input is readonly so the browser never treats keystrokes here as text entry;
@@ -311,6 +313,15 @@ $(document).ready(function () {
     $("#cmd-input").on("pointerdown", function (event) {
         var pointerType = event.pointerType || (event.originalEvent && event.originalEvent.pointerType);
         if (pointerType === "touch" || pointerType === "pen") {
+            // The line may already hold focus as a readonly field (focus is now handed to it when the
+            // app is shown and when the frame regains the keyboard). Let it go first, so that this
+            // touch focuses it afresh as an editable field: that is how it always reached the
+            // on-screen keyboard before. (Its Enter key is a separate matter: enterkeyhint="go" on the
+            // field in index.html. Without it Android makes Enter a "Next" key whenever another input
+            // is showing, e.g. the Default Speeds, and jumps there instead of running the command.)
+            if (this.readOnly && document.activeElement === this) {
+                this.blur();
+            }
             $(this).removeAttr("readonly");
         } else {
             $(this).attr("readonly", true);

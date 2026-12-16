@@ -33,59 +33,70 @@ let video_button = "0"; // note that the localStorage value is a string, so we u
 let videoLayout = "none";
 let hasVideo = true;
 
+// Write a value into one of the Default Speed boxes - unless the user is in that
+// box. This refresh runs on every status report that arrives while the tool is
+// not running, and those now come every few seconds even when nothing is
+// happening (the G2 driver's heartbeat), so without this a value being typed
+// was replaced by the saved one before it could be entered.
+function setSpeedBox(selector, value) {
+    var el = $(selector)[0];
+    if (!el || el === document.activeElement) { return; }
+    el.value = value;
+}
+
 function updateSpeedsFromEngineConfig() {  // ALSO update HOMING status at the same time
     fabmo.getConfig(function(err, data) {
         if (err) {
             console.error(err);
             return;
         }
-        $('#formatted_movexy_speed').val(data.opensbp.movexy_speed.toFixed(2));
-        $('#formatted_movez_speed').val(data.opensbp.movez_speed.toFixed(2));
+        setSpeedBox('#formatted_movexy_speed', data.opensbp.movexy_speed.toFixed(2));
+        setSpeedBox('#formatted_movez_speed', data.opensbp.movez_speed.toFixed(2));
         
         // Show/hide and populate A, B, C axis move speeds if configured
         if (data.driver && data.driver.aam !== 0 && data.opensbp.movea_speed !== undefined) {
             $('#movea-container').show();
-            $('#formatted_movea_speed').val(data.opensbp.movea_speed.toFixed(2));
+            setSpeedBox('#formatted_movea_speed', data.opensbp.movea_speed.toFixed(2));
         } else {
             $('#movea-container').hide();
         }
         
         if (data.driver && data.driver.bam !== 0 && data.opensbp.moveb_speed !== undefined) {
             $('#moveb-container').show();
-            $('#formatted_moveb_speed').val(data.opensbp.moveb_speed.toFixed(2));
+            setSpeedBox('#formatted_moveb_speed', data.opensbp.moveb_speed.toFixed(2));
         } else {
             $('#moveb-container').hide();
         }
         
         if (data.driver && data.driver.cam !== 0 && data.opensbp.movec_speed !== undefined) {
             $('#movec-container').show();
-            $('#formatted_movec_speed').val(data.opensbp.movec_speed.toFixed(2));
+            setSpeedBox('#formatted_movec_speed', data.opensbp.movec_speed.toFixed(2));
         } else {
             $('#movec-container').hide();
         }
         
         // Note that for g2, jog speeds are handled differently than move speeds (they are drived from G2 velocity max)
-        $('#formatted_jogxy_speed').val(data.opensbp.jogxy_speed.toFixed(2));
-        $('#formatted_jogz_speed').val(data.opensbp.jogz_speed.toFixed(2));
+        setSpeedBox('#formatted_jogxy_speed', data.opensbp.jogxy_speed.toFixed(2));
+        setSpeedBox('#formatted_jogz_speed', data.opensbp.jogz_speed.toFixed(2));
 
         // Show/hide and populate A, B, C axis move speeds if configured
         if (data.driver && data.driver.aam !== 0 && data.opensbp.joga_speed !== undefined) {
             $('#joga-container').show();
-            $('#formatted_joga_speed').val(data.opensbp.joga_speed.toFixed(2));
+            setSpeedBox('#formatted_joga_speed', data.opensbp.joga_speed.toFixed(2));
         } else {
             $('#joga-container').hide();
         }
         
         if (data.driver && data.driver.bam !== 0 && data.opensbp.jogb_speed !== undefined) {
             $('#jogb-container').show();
-            $('#formatted_jogb_speed').val(data.opensbp.jogb_speed.toFixed(2));
+            setSpeedBox('#formatted_jogb_speed', data.opensbp.jogb_speed.toFixed(2));
         } else {
             $('#jogb-container').hide();
         }
         
         if (data.driver && data.driver.cam !== 0 && data.opensbp.jogc_speed !== undefined) {
             $('#jogc-container').show();
-            $('#formatted_jogc_speed').val(data.opensbp.jogc_speed.toFixed(2));
+            setSpeedBox('#formatted_jogc_speed', data.opensbp.jogc_speed.toFixed(2));
         } else {
             $('#jogc-container').hide();
         }

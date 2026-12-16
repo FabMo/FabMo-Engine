@@ -11,6 +11,7 @@ var fabmo = new Fabmo;
 require('./remote_support.js')(fabmo);   // remote-support controls (General tab, Software)
 require('./send_diagnostics.js')(fabmo);  // send / download diagnostic logs (General tab, Logging)
 var Accessories = require('./accessories.js');   // Machine tab > Accessories
+var FieldGuard = require('./field_guard.js');    // fields in use are not refreshed
 
 // Having ABC operate differently than XYZ and G2 makes this axis overloaded with special cases
 // ... and using ips rather than G2's mps makes it even more complicated; lots of fussing here
@@ -58,6 +59,9 @@ var flattenObject = function(ob) {
 
 var accessoriesUI = null;   // set once the page is ready
 
+// Fields the user is working on are not written by a refresh (field_guard.js)
+var fieldGuard = FieldGuard.create(document);
+
 function update() {
   // settings changed elsewhere (an Axis Mode, say) can change what the Accessories cards say
   if (accessoriesUI) accessoriesUI.reload();
@@ -74,6 +78,16 @@ function update() {
         break;
     }
   });
+  var asked = fieldGuard.mark();
+  // Write a saved value into a field, unless the user is working on it
+  function setField($field, value) {
+    if (!$field.length || fieldGuard.held($field[0], asked)) { return; }
+    if ($field.is(':checkbox')) {
+      $field.prop('checked', !!value);
+    } else if ($field.val() !== String(value)) {   // writing moves the cursor, so only if it differs
+      $field.val(value);
+    }
+  }
   fabmo.getConfig(function(err, data) {
     if(err) {
       console.error(err);
@@ -93,33 +107,27 @@ function update() {
             input = $('#' + branchname + '-' + key);
             if(input.length) {
                 if (input.is(':checkbox')){
-                  if (v){
-                      input.prop( "checked", true );
-                  } else {
-                      input.prop( "checked", false );
-                  }
+                  setField(input, v);
                 } else {
                   if ( key != 'jogy_speed' &&  key != 'y_maxjerk' ) {    // ...ugly way to handle, per below
-                    input.val(String(v));                                // Most values updated here    
-                      
-                      if (key.substring(1,3) === 'fr') {                // Handle special case of feedrate values
-                          input.val((Math.round(String(v) * 100) / (60 * 100)));
-                      }  
-                    }
+                      var shown = String(v);                             // Most values updated here
+                      if (key.substring(1,3) === 'fr') {                 // Handle special case of feedrate values
+                          shown = Math.round(v * 100) / (60 * 100);
+                      } else if (key.substring(0,3) === 'jog') {         // ... and of jogs, displayed in units/sec
+                          shown = Math.round(v * decimals) / decimals;
+                      }
+                      setField(input, shown);
+                  }
                 }  
             }
-            // Handle special case of representing jogs in config manager display in units/sec
-            if ( key.substring(0,3) === 'jog' && key != 'jogy_speed') {
-                input.val((Math.round(String(v) * decimals) / decimals));
-            }    
             // Handle special case that some Y axis values are linked to X axis in FabMo
             // ... for Jog speed
             if ( key === 'jogxy_speed' ) {
-                $('#' + branchname + '-' + 'jogy_speed').val((Math.round(String(v) * decimals) / decimals));
+                setField($('#' + branchname + '-' + 'jogy_speed'), (Math.round(String(v) * decimals) / decimals));
             }
 
             if ( key === 'xy_maxjerk' ) {
-                $('#' + branchname + '-' + 'y_maxjerk').val(String(v));
+                setField($('#' + branchname + '-' + 'y_maxjerk'), String(v));
             }
           }
         });
@@ -134,7 +142,7 @@ function update() {
           fallbacks[ax + '_jerk'] = sbpCfg[ax + '_maxjerk'];
           for (var k in fallbacks) {
               if (!manualCfg[k] && fallbacks[k] !== undefined) {
-                  $('#machine-manual-' + k).val(String(fallbacks[k]));
+                  setField($('#machine-manual-' + k), String(fallbacks[k]));
               }
           }
       });
@@ -163,12 +171,17 @@ function update() {
       }
       var profiles = data['profiles'] || {}
       var profilesList = $('#profile-listbox');
-      profilesList.empty();
       if(profiles) {
-        for(var name in profiles) {
-          profilesList.append(
-              $('<option></option>').val(name).html(name)
-          );
+        // Rebuilt only when the names change: emptying it closes a list the user has open
+        var names = Object.keys(profiles);
+        var listed = profilesList.find('option').map(function() { return this.value; }).get();
+        if (names.join('\n') !== listed.join('\n')) {
+          profilesList.empty();
+          names.forEach(function(name) {
+            profilesList.append(
+                $('<option></option>').val(name).html(name)
+            );
+          });
         }
       } else {
         console.error("No profiles!")
@@ -177,7 +190,7 @@ function update() {
       if(data.engine.profile === 'default') {
         data.engine.profile = 'Default';
       }
-      profilesList.val(data.engine.profile);
+      setField(profilesList, data.engine.profile);
 
       // Outputs tab: sync seconds-input visibility against the just-populated
       // mode dropdowns. Done here (not on a timer) so initial render and any
@@ -211,7 +224,10 @@ function setConfig(id, value) {
 	  }
 	} while(i++ < parts.length-1 );
 	co[parts[parts.length-1]] = value;
+	var field = document.getElementById(id);
+	fieldGuard.saveStarted(field);
 	fabmo.setConfig(o, function(err, data) {
+    fieldGuard.saveDone(field);
     notifyChange(err,id);
     update();
 	});
@@ -562,6 +578,8 @@ $(document).ready(function() {
     setupOutputsTab();
 
     fabmo.on('status', function(status) {
+      // Reports also come with the tool at rest (an input changing, a USB
+      // drive plugged in); update() leaves alone any field being worked on.
       update();
       updateOutputStates(status);
     });
@@ -764,6 +782,9 @@ $(document).ready(function() {
 
     $('#profile-listbox').on('change', function(evt) {
         evt.preventDefault();
+        // Taken now, not when OK is pressed: a refresh while the dialog is up
+        // puts the list back to the current profile
+        var selectedProfile = $("#profile-listbox option:checked").val();
         fabmo.showModal({
             title : window.t('config.modal.change_profiles_title'),
             message : window.t('config.modal.change_profiles_message'),
@@ -771,8 +792,6 @@ $(document).ready(function() {
             cancelText : window.t('config.modal.no'),
             ok : function() {
                 // NEW: Use the special manual profile change route
-                var selectedProfile = $("#profile-listbox option:checked").val();
-                
                 $.ajax({
                     url: '/profile/manual-change',
                     method: 'POST',
