@@ -2552,28 +2552,36 @@ Machine.prototype.startAccessories = async function (options) {
 };
 
 // Set up the USB-drive checker
+// Status goes out only when the drive appears, goes away or changes: every report makes each open
+// dashboard do work, and pages ask for the current status when they load.
+// A check is skipped while the last one is unfinished. A failing drive can hang a read for a long time,
+// and each hung read holds one of node's few (4) file threads, which the G2 serial port also uses.
 Machine.prototype.startUSBDriveManager = function () {
+    var checking = false;
     this.usbDriveChecker = setInterval(() => {
+        if (checking) {
+            return;
+        }
+        checking = true;
         try {
-            //log.debug("Checking for USB drive...");
             this.checkUSBDrive((err, drive) => {
+                checking = false;
                 if (err) {
                     log.error("Error checking for USB drive: " + err);
-                } else {
-                    if (drive) {
-                        //log.info("USB drive detected: " + drive);
+                    return;
+                }
+                if (drive) {
+                    if (this.status.usbDrive !== drive) {
                         this.status.usbDrive = drive;
                         this.emit("status", this.status);
-                    } else {
-                        //log.info("No USB drive detected.");
-                        if (this.status.usbDrive) {
-                            delete this.status.usbDrive;
-                            this.emit("status", this.status); // Emit status to clear the USB drive
-                        }
                     }
+                } else if (this.status.usbDrive) {
+                    delete this.status.usbDrive;
+                    this.emit("status", this.status); // Emit status to clear the USB drive
                 }
             });
         } catch (error) {
+            checking = false;
             log.error("Exception while checking for USB drive: " + error);
         }
     }, 5000);
@@ -2621,7 +2629,8 @@ Machine.prototype.checkUSBDrive = function (callback) {
                         const usbDrivePath = path.join(subdirectoryPath, subEntries[subIndex]);
 
                         fs.readdir(usbDrivePath, (err, driveContents) => {
-                            if (err || !driveContents || driveContents.length === 0) {
+                            // Hidden files do not count as content (same rule as routes/usbFileRoutes.js)
+                            if (err || !driveContents || !driveContents.some((name) => !name.startsWith("."))) {
                                 // If the drive is empty or inaccessible, check the next entry
                                 checkContent(subIndex + 1);
                             } else {
