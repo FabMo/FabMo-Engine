@@ -947,6 +947,17 @@ Engine.prototype.start = function (callback) {
                 callback(null);
             },
 
+            // Note in the engine and G2 flight logs when the engine, or the file threads it
+            // shares with the G2 serial port, are held up (see stall_log.js).
+            function start_stall_log(callback) {
+                try {
+                    require("./stall_log").start();
+                } catch (e) {
+                    log.warn("Stall log not started: " + e.message);
+                }
+                callback(null);
+            },
+
             // Tell the tool finder on labs where this tool is, so people on the
             // same network can find it from a web page (see find_my_tool.js).
             function start_find_my_tool(callback) {
