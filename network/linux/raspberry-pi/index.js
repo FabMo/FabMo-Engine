@@ -508,6 +508,26 @@ RaspberryPiNetworkManager.prototype.init = function () {
     }, AP_CHECK_INTERVAL);
 };
 
+// Tell the dashboard that the wifi was turned on or off. It then asks for the
+// state itself (GET /network/wifi/wifion).
+RaspberryPiNetworkManager.prototype._announceWifiChange = function () {
+    var machine = require("../../../machine").machine;
+    if (machine) {
+        machine.emit("change", "wifi");
+    }
+};
+
+// Notice the wifi being turned on or off outside the engine (the Pi's desktop,
+// nmcli). wlan0 reads "unavailable" while the radio is off.
+//   states - output of commands.deviceStates
+RaspberryPiNetworkManager.prototype._noteWifiRadio = function (states) {
+    var off = /^wlan0:unavailable/m.test(states);
+    if (this._wifiRadioOff !== undefined && this._wifiRadioOff !== off) {
+        this._announceWifiChange();
+    }
+    this._wifiRadioOff = off;
+};
+
 // One pass of the access-point fallback policy: look at what is connected,
 // ask ap_policy what to do, and do it.
 RaspberryPiNetworkManager.prototype._checkApPolicy = function () {
@@ -520,6 +540,7 @@ RaspberryPiNetworkManager.prototype._checkApPolicy = function () {
         if (err) {
             return; // NetworkManager not answering; try again next time
         }
+        this._noteWifiRadio(states);
         var seen = apPolicy.readDeviceStates(states, carrier);
         var action = apPolicy.decide(this._apState, settings, seen);
         if (!action) {
@@ -579,6 +600,7 @@ RaspberryPiNetworkManager.prototype.turnWifiOn = function (callback) {
             return callback(err);
         }
         log.info("Wifi turned on successfully");
+        this._announceWifiChange();
         callback(null, result);
     });
 };
@@ -594,6 +616,7 @@ RaspberryPiNetworkManager.prototype.turnWifiOff = function (callback) {
             return callback(err);
         }
         log.info("Wifi turned off successfully");
+        this._announceWifiChange();
         callback(null, result);
     });
 };

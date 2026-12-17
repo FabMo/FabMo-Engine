@@ -3267,6 +3267,26 @@ function setConnectionStrength(level) {
     }
 }
 
+// Put the red X over the connection icon while the tool's wifi is turned off.
+// Asked on load, on reconnect, and when the engine says the wifi was turned on
+// or off ("change" event, topic "wifi"); it does not poll.
+function updateWifiOffMark() {
+    engine.isWifiOn(function (err, wifion) {
+        if (err) {
+            return; // not known; leave the icon as it is
+        }
+        document.getElementById("connection-strength-indicator").classList.toggle("wifi-off", wifion === false);
+    });
+}
+
+engine.on("change", function (topic) {
+    if (topic === "wifi") {
+        updateWifiOffMark();
+    }
+});
+engine.on("connect", updateWifiOffMark);
+updateWifiOffMark();
+
 var signal_window = [];
 signal_window = [3, 3, 3, 3, 3]; // preload circular buffer with 4s
 var err_count = 0;

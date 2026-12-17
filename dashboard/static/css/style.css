@@ -1001,6 +1001,19 @@ input#override {
 	fill: #91331E;
 }
 
+/* Red X over the icon while the tool's wifi is turned off */
+#wifi-off-x {
+	display: none;
+	fill: none;
+	stroke: #FF2A2A;
+	stroke-width: 64;
+	stroke-linecap: round;
+}
+
+#connection-strength-indicator.wifi-off #wifi-off-x {
+	display: inline;
+}
+
 /* ********** Menu Style ********** */
 
 .right-off-canvas-menu, .left-off-canvas-menu {
