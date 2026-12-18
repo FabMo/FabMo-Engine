@@ -69,7 +69,12 @@ def _extract_vertical(d, min_signal, snr, half_window, sub=1):
     right = np.cumprod(m[:, c:], axis=1).astype(bool)          # run from centre rightwards
     left = np.cumprod(m[:, c::-1], axis=1).astype(bool)[:, ::-1]
     run = np.concatenate([left[:, :-1], right], axis=1)        # (R, k), centre counted once
-    wts = np.where(run, seg, 0.0)
+    # Weights are the height ABOVE the half-peak cut, so a pixel at the edge
+    # of the run counts for nothing as it enters. With the raw values an
+    # edge pixel came in at half the peak's weight and the centre snapped to
+    # whole and half pixels (hand scan 2026-12-18: 1% of centres fell at
+    # .2-.3 px, 20% at .0 and .5) - height terraces on every slope.
+    wts = np.where(run, seg - 0.5 * pk, 0.0)
     pos = (wts * xs).sum(1) / wts.sum(1)
     return np.c_[rows, pos, peak[rows]].astype(np.float64)
 
@@ -187,7 +192,12 @@ def _extract_horizontal(d, min_signal, snr, half_window, sub=1):
     right = np.cumprod(m[:, c:], axis=1).astype(bool)
     left = np.cumprod(m[:, c::-1], axis=1).astype(bool)[:, ::-1]
     run = np.concatenate([left[:, :-1], right], axis=1)
-    wts = np.where(run, seg, 0.0)
+    # Weights are the height ABOVE the half-peak cut, so a pixel at the edge
+    # of the run counts for nothing as it enters. With the raw values an
+    # edge pixel came in at half the peak's weight and the centre snapped to
+    # whole and half pixels (hand scan 2026-12-18: 1% of centres fell at
+    # .2-.3 px, 20% at .0 and .5) - height terraces on every slope.
+    wts = np.where(run, seg - 0.5 * pk, 0.0)
     pos = (wts * xs).sum(1) / wts.sum(1)
     return np.c_[pos, cols, peak[cols]].astype(np.float64)
 

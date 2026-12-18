@@ -1301,18 +1301,56 @@ def fill_shadows(grid, cell, sweep_axis="y"):
     return n
 
 
-def smooth_surface(grid, cell, sigma_mm=0.4, sigma_z=0.12, iters=2):
+def _nan_blur(a, sigma):
+    """Gaussian mean of the measured cells only (NaN where none are near)."""
+    ok = np.isfinite(a).astype(np.float32)
+    num = cv2.GaussianBlur(np.where(ok > 0, a, 0).astype(np.float32), (0, 0), sigma)
+    den = cv2.GaussianBlur(ok, (0, 0), sigma)
+    return np.where(den > 1e-3, num / np.maximum(den, 1e-3), np.nan)
+
+
+def local_tilt(grid, cell):
+    """Slope of the surface around each cell, (d/dx, d/dy) in mm per mm, for
+    smooth_surface: the two-cell height differences, median-filtered (5 x 5,
+    twice), so that a step - a line of large differences one or two cells
+    wide - does not count as slope, while a hillside does."""
+    out = []
+    for ax in (1, 0):
+        d = np.full(grid.shape, np.nan, np.float32)
+        if ax == 1:
+            d[:, 1:-1] = (grid[:, 2:] - grid[:, :-2]) / (2 * cell)
+        else:
+            d[1:-1, :] = (grid[2:, :] - grid[:-2, :]) / (2 * cell)
+        d = np.where(np.isfinite(d), d, _nan_blur(d, 1.5))      # beside holes: from near by
+        d = np.nan_to_num(d, nan=0.0).astype(np.float32)
+        out.append(cv2.medianBlur(cv2.medianBlur(d, 5), 5))
+    return out
+
+
+def smooth_surface(grid, cell, sigma_mm=0.4, sigma_z=0.12, iters=2, slope=True):
     """Edge-preserving smoothing of a height grid (bilateral filter that
     skips empty cells): each cell becomes the mean of its neighbours within
     ~2 sigma_mm, weighted by distance and by how close their height is to
     its own (sigma_z, mm). Ripples of a few hundredths of a millimetre are
     flattened; a step much taller than sigma_z is left standing because the
     cells across it get no weight. Empty cells stay empty. Cosmetic: it
-    changes the surface (viewer, STL), not the measured points."""
+    changes the surface (viewer, STL), not the measured points.
+
+    slope: a neighbour's height is compared with the cell's own height
+    carried to it along the local slope (local_tilt), not with the height
+    itself. Without that, on anything that is not level the neighbours up
+    and down the slope lose their weight: the filter kept only the cells
+    along the contour, flattened little patches and sharpened the jumps
+    between them - skin came out as a stair-stepped plaid and knuckle
+    creases as ledges (hand scan, 2026-12-18; roughness on the hand 0.14 mm
+    -> 0.08, unsmoothed 0.16). Steps stay: a 1.3 mm embossed-letter edge is
+    0.1-0.15 mm rounder at its corners than without slope, cliffs unchanged."""
     r = max(1, int(np.ceil(2.0 * sigma_mm / cell)))
     g = grid.astype(np.float32).copy()
     H, W = g.shape
     for _ in range(iters):
+        if slope:
+            tx, ty = local_tilt(g, cell)
         pad = np.pad(g, r, constant_values=np.nan)
         num = np.zeros_like(g)
         den = np.zeros_like(g)
@@ -1322,6 +1360,8 @@ def smooth_surface(grid, cell, sigma_mm=0.4, sigma_z=0.12, iters=2):
                 if w_s < 0.02:
                     continue
                 nb = pad[r + dy:r + dy + H, r + dx:r + dx + W]
+                if slope:
+                    nb = nb - (tx * (dx * cell) + ty * (dy * cell))
                 with np.errstate(invalid="ignore"):
                     w = w_s * np.exp(-((nb - g) ** 2) / (2 * sigma_z ** 2))
                 ok = np.isfinite(w)
