@@ -1124,9 +1124,14 @@ class LiveRows:
     LiveConts handed over one after the other it showed the first row only
     (the next rows never got past the first row's line count). This strings
     them together - each shifted to its place (LiveCont.shift) - behind the
-    same snapshot()/snapshot_rgb()/info()."""
+    same snapshot()/snapshot_rgb()/info().
+
+    All sweeps share the FIRST one's height zero: the head's Z is the same
+    for all of them, and a row that starts on a part instead of the table
+    would otherwise be drawn lower by the part's height (2026-12-15)."""
 
     def __init__(self, expected=1):
+        self.z_ref = None
         self.lock = threading.Lock()
         self.expected = max(1, int(expected))
         self.cur = None
@@ -1154,6 +1159,10 @@ class LiveRows:
                 P, C = self._lines(self.cur)
                 self.done_P += P
                 self.done_C += C
+                if self.z_ref is None:
+                    self.z_ref = self.cur.z_ref
+            if self.z_ref is not None:
+                live.use_z_ref(self.z_ref)
             self.cur = live
             self.painted = self.painted or live.photo is not None
 
@@ -1221,6 +1230,14 @@ class LiveCont(threading.Thread):
         self.total = max(1, int(est_lines or (hi - lo) / 0.03))
         self.last_pos = None
         self.k = 1 + AXES.index(ax)
+
+    def use_z_ref(self, z):
+        """Take this height zero instead of the first lines' median."""
+        with self.lock:
+            old = self.z_ref or 0.0
+            for s in self.shots:
+                s[:, 2] -= z - old
+            self.z_ref = z
 
     def _fit(self):
         R = [(r[0], r[self.k]) for r in list(self.rows) if len(r) > 4 and r[4] == 1]
