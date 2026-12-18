@@ -1,0 +1,16 @@
+# generated / device-specific working data
+calib*/
+captures/
+__pycache__/
+*.jpg
+*.png
+*.ply
+camera.json
+mount.json
+data/
+chessboard_*.pdf
+laser.json
+line_corr.json
+pan.json
+mount_side.json
+*.so
