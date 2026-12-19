@@ -1951,9 +1951,16 @@ function unitIdx() {
 }
 
 function toolTable() {
-    // TOOLSUU: {unitIdx: {toolNumber: {X, Y, Z, H}}}
+    // TOOLSUU: {toolNumber: {unitIdx: {X, Y, Z, H}}}, as the macros write it
+    // ($toolsUU[tool][].X). Returned as {toolNumber: {X, Y, Z, H}} in the
+    // units on display.
     var t = (state.vars || {}).TOOLSUU;
-    return (t && t[unitIdx()]) || {};
+    var u = unitIdx();
+    var out = {};
+    Object.keys(t && typeof t === "object" ? t : {}).forEach(function (n) {
+        if (t[n] && t[n][u] && typeof t[n][u] === "object") out[n] = t[n][u];
+    });
+    return out;
 }
 
 function fmt(v) {
@@ -4227,8 +4234,15 @@ $(document).ready(function () {
     $("#btn-tool-settings").on("click", function () {
         var clips = Number(atcVar("NUMCLIPS", 0));
         var $rows = $("#tool-settings-rows").empty();
+        var table = toolTable();
+        // Where calibration found the clip and what bit measurement recorded:
+        // shown, not edited here.
+        var shown = function (v) {
+            return '<td class="ts-clip-cell">' + fmt(typeof v === "number" ? v : NaN) + "</td>";
+        };
         for (var n = 1; n <= clips; n++) {
             var info = toolInfo(n) || {};
+            var clip = table[n] || {};
             var opts = CUTTER_TYPES.map(function (t) {
                 var sel = info.TYPE === t.value && t.value ? " selected" : "";
                 return '<option value="' + t.value + '"' + sel + ">" + t.label + "</option>";
@@ -4241,6 +4255,7 @@ $(document).ready(function () {
                     '<td><input class="tsi-len" type="number" step="any" min="0"></td>' +
                     '<td><input class="tsi-ang" type="number" step="any" min="0" max="180"></td>' +
                     '<td class="ts-name-cell"></td>' +
+                    shown(clip.X) + shown(clip.Y) + shown(clip.Z) + shown(clip.H) +
                     "</tr>"
             );
             if (Number(info.DIA) > 0) $tr.find(".tsi-dia").val(info.DIA);

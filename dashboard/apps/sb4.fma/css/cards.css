@@ -927,6 +927,23 @@ body.ts-editing .ts-card { outline: 1px dashed #94b8d4; outline-offset: 2px; }
     text-overflow: ellipsis;
 }
 .ts-settings-table col.dia, .ts-settings-table col.len, .ts-settings-table col.ang { width: 5.2em; }
+/* Tool settings: narrow inputs, then the clip location and measured length
+   (read only) */
+.ts-modal.ts-modal-wide { width: min(860px, 96vw); }
+.ts-modal-wide .ts-modal-body { overflow-x: auto; }
+.ts-settings-table select.tsi-type { width: 8.5em; }
+.ts-settings-table input.tsi-dia,
+.ts-settings-table input.tsi-len,
+.ts-settings-table input.tsi-ang { width: 4.4em; }
+.ts-settings-table th.ts-clip-head { text-align: right; white-space: nowrap; padding-left: 10px; }
+.ts-settings-table td.ts-clip-cell {
+    text-align: right;
+    white-space: nowrap;
+    padding-left: 10px;
+    font-size: 0.85em;
+    font-variant-numeric: tabular-nums;
+    color: #7f8c8d;
+}
 
 /* Tool rack row */
 /* Tools card: automatic / manual tool-change switch ($ATC.Manual) */

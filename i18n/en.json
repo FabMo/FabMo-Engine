@@ -1724,7 +1724,12 @@
             "cutter_type": "Cutter Type",
             "diameter": "Diameter",
             "length": "Length",
-            "name": "Name"
+            "name": "Name",
+            "clip_x": "Clip X",
+            "clip_y": "Clip Y",
+            "clip_z": "Clip Z",
+            "measured": "Measured",
+            "measured_title": "The bit length recorded by Measure Tool"
         },
         "tc_mode": {
             "manual_title": "Manual Tool Change",

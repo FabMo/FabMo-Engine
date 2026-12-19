@@ -314,6 +314,7 @@ body[class*="theme-"] .ts-settings-table input:disabled {
 }
 body[class*="theme-"] .ts-settings-table th,
 body[class*="theme-"] .ts-settings-table td.ts-tool-cell,
+body[class*="theme-"] .ts-settings-table td.ts-clip-cell,
 body[class*="theme-"] .ts-settings-table td.ts-name-cell {
     color: var(--t-text-dim);
 }
