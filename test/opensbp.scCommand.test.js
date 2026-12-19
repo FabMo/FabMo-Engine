@@ -15,7 +15,7 @@ function coordinates(extra) {
             user: v(1, 2, 3),
             offsets: [
                 Object.assign({ code: 2, name: "Indexer" }, v(40, 10, -2)),
-                Object.assign({ code: 3, name: "Second spindle" }, v(5, 0, 0.5)),
+                { code: 3, name: "Second spindle", shift: v(5, 0, 0.5) },
             ],
         },
         extra || {}
@@ -53,7 +53,8 @@ function bench(stored, g55) {
     rt.driver = { get: (k, cb) => cb(null, { x: 254, y: 508, z: -25.4, a: 0, b: 0, c: 0 }) };
     rt._abort = jest.fn();
     const run = (args) => new Promise((resolve) => rt.SC(args, resolve));
-    return { rt, run, sent, state };
+    const define = (args) => new Promise((resolve) => rt.SD(args, resolve));
+    return { rt, run, define, sent, state };
 }
 
 afterEach(() => {
@@ -132,5 +133,53 @@ describe("SC in a simulation", () => {
         expect(b.rt.cmd_posx).toBeCloseTo(-34);
         expect(b.state.coordinates.base).toBe(1);
         expect(b.sent).toEqual([]);
+    });
+});
+
+describe("SD on a tool", () => {
+    const U = undefined;
+
+    test("SD stores the offset and sends nothing; SC then applies it", async () => {
+        const b = bench(coordinates(), v(1, 2, 3));
+        await b.define([10, 10, 10, 5, U, U, U]);
+        expect(b.sent).toEqual([]);
+        expect(b.state.g55).toEqual(v(1, 2, 3));
+        expect(b.state.coordinates.offsets.map((e) => e.code)).toEqual([2, 3, 10]);
+        await b.run([10, U]);
+        expect(b.state.g55).toEqual(v(11, 12, 8));
+    });
+
+    test("zeroing done before SD counts: the point is in the coordinates on the screen", async () => {
+        // The operator zeroed at machine (7, 2, 3) and has not run an SC since.
+        const b = bench(coordinates(), v(7, 2, 3));
+        await b.define([10, 0, 0, U, U, U, U]);
+        await b.run([10, U]);
+        expect(b.state.g55).toEqual(v(7, 2, 3));
+        expect(b.state.coordinates.user).toEqual(v(7, 2, 3));
+    });
+
+    test("setting up the offset in force moves the working zero straight away", async () => {
+        const b = bench(coordinates({ base: 2 }), v(40, 10, -2));
+        await b.define([2, 1, 0, 0, 0, 0, 0]);
+        expect(b.state.g55).toEqual(v(41, 10, -2));
+        expect(b.rt._abort).not.toHaveBeenCalled();
+    });
+
+    test("SD,1 stops the file and changes nothing", async () => {
+        const b = bench(coordinates(), v(1, 2, 3));
+        await b.define([1, 0, 0, 0, U, U, U]);
+        expect(b.rt._abort.mock.calls[0][0].message).toMatch(/2 or higher/);
+        expect(b.state.coordinates.offsets.length).toBe(2);
+    });
+
+    test("in a simulation the file's own SD is used by the SC that follows", async () => {
+        const b = bench(coordinates(), v(1, 2, 3));
+        b.rt.machine = null;
+        AXES.forEach((ax) => (b.rt["cmd_pos" + ax] = b.rt["pos" + ax] = 0));
+        await b.define([10, 4, 0, 0, U, U, U]);
+        expect(b.rt.cmd_posx).toBe(0);
+        await b.run([10, U]);
+        expect(b.rt.cmd_posx).toBeCloseTo(-4);
+        expect(b.state.coordinates.offsets.length).toBe(2);
     });
 });

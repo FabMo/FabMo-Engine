@@ -816,6 +816,7 @@
             "knife_position": "Where the blade is, from the spindle",
             "offset_moved": "Zeroing has moved it to X {x}, Y {y}, Z {z}.",
             "offset_reset": "Put back",
+            "offset_blank_note": "An empty box is an axis this offset leaves alone. A file or macro can set these with SD.",
             "offset_in_use": "in use now"
         }
     },

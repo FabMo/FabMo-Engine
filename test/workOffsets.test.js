@@ -14,7 +14,7 @@ function tool() {
         user: v(1, 2, 3),
         offsets: [
             Object.assign({ code: 2, name: "Indexer" }, v(40, 10, -2)),
-            Object.assign({ code: 3, name: "Second spindle" }, v(5, 0, 0.5)),
+            { code: 3, name: "Second spindle", shift: v(5, 0, 0.5) },
         ],
     });
 }
@@ -181,9 +181,9 @@ describe("a settings save", function () {
     test("sending only the table leaves what is in force alone", function () {
         var c = W.select(W.select(tool(), 2), 3, 1);
         var table = c.offsets.map(function (e) {
-            return { code: e.code, name: e.name, x: e.x, y: e.y, z: e.z };
+            return { code: e.code, name: e.name, x: e.x, y: e.y, z: e.z, shift: e.shift };
         });
-        table[1].x = 6;
+        table[1].shift = v(6, 0, 0.5);
         var m = W.merge(c, { offsets: table });
         expect(m.base).toBe(2);
         expect(m.added).toEqual([3]);
@@ -194,7 +194,7 @@ describe("a settings save", function () {
     test("an entry moved by zeroing stays moved unless its set-up values change", function () {
         var c = W.settle(W.select(tool(), 2), v(42, 10, -1));
         var table = c.offsets.map(function (e) {
-            return { code: e.code, x: e.x, y: e.y, z: e.z };
+            return { code: e.code, x: e.x, y: e.y, z: e.z, a: e.a, b: e.b, c: e.c };
         });
         expect(W.merge(c, { offsets: table }).offsets[0].current).toEqual(v(42, 10, -1));
         table[0].x = 39;
@@ -203,7 +203,7 @@ describe("a settings save", function () {
 
     test("posting current: null puts an entry back where it was set up", function () {
         var c = W.settle(W.select(tool(), 2), v(42, 10, -1));
-        var m = W.merge(c, { offsets: [{ code: 2, x: 40, y: 10, z: -2, current: null }] });
+        var m = W.merge(c, { offsets: [{ code: 2, x: 40, y: 10, z: -2, a: 0, b: 0, c: 0, current: null }] });
         expect(W.total(m)).toEqual(v(40, 10, -2));
     });
 
@@ -215,5 +215,100 @@ describe("a settings save", function () {
             names: { 2: { name: "Indexer", accessory: "" }, 3: { name: "Second spindle", accessory: "" } },
         });
         expect(W.describe(W.select(tool(), 1))).toEqual({ base: 1, added: [], names: {} });
+    });
+});
+
+describe("SD: setting an offset up", function () {
+    test("the point given, in the coordinates in force, is zero when the offset is selected", function () {
+        // In the user zero (1, 2, 3 from table base), a jig at 10, 10, 5.
+        var c = W.define(tool(), 10, [10, 10, 5, 0, 0, 0]);
+        expect(c.base).toBe(1);
+        expect(W.total(c)).toEqual(v(1, 2, 3));
+        expect(W.total(W.select(c, 10))).toEqual(v(11, 12, 8));
+    });
+
+    test("it stays where it was put when the user zero is moved later", function () {
+        var c = W.define(tool(), 10, [10, 10, 5, 0, 0, 0]);
+        c = W.settle(c, v(50, 50, 3));
+        expect(W.total(W.select(c, 10))).toEqual(v(11, 12, 8));
+    });
+
+    test("added, it shifts the zero by what was given, whatever the base", function () {
+        var c = W.define(tool(), 10, [2.5, 0, 0]);
+        expect(W.total(W.select(c, 10, 1))).toEqual(v(3.5, 2, 3));
+        expect(W.total(W.select(W.select(c, 2), 10, 1))).toEqual(v(42.5, 10, -2));
+    });
+
+    test("an axis left blank follows the user zero when the offset is selected", function () {
+        // A jig set in X and Y only.
+        var c = W.define(tool(), 10, [10, 10]);
+        expect(W.total(W.select(c, 10))).toEqual(v(11, 12, 3));
+        // Z zeroed on a new bit while on the jig: it is the user zero that moves...
+        c = W.settle(W.select(c, 10), v(11, 12, 2.2));
+        expect(c.user).toEqual(v(1, 2, 2.2));
+        expect(c.offsets[2].current).toBe(null);
+        // ...so the table has the new Z too
+        expect(W.total(W.select(c, 1))).toEqual(v(1, 2, 2.2));
+    });
+
+    test("a zero is not a blank: that axis goes where the zero was when SD ran", function () {
+        var c = W.define(tool(), 10, [10, 10, 0]);
+        c = W.settle(c, v(1, 2, 2.2));
+        expect(W.total(W.select(c, 10))).toEqual(v(11, 12, 3));
+    });
+
+    test("X and Y zeroed on the jig move the jig, and its set-up values are kept", function () {
+        var c = W.settle(W.select(W.define(tool(), 10, [10, 10]), 10), v(11.5, 12, 3));
+        expect(c.offsets[2].current.x).toBe(11.5);
+        expect(c.offsets[2].current.z).toBe(null);
+        expect(c.offsets[2].x).toBe(11);
+        expect(c.user).toEqual(v(1, 2, 3));
+    });
+
+    test("a blank axis adds nothing", function () {
+        var c = W.define(tool(), 10, [undefined, 4]);
+        expect(W.total(W.select(c, 10, 1))).toEqual(v(1, 6, 3));
+    });
+
+    test("an offset that is there is replaced whole, keeping its name; zeroing on it is forgotten", function () {
+        var moved = W.select(W.settle(W.select(tool(), 2), v(42, 10, -1)), 1);
+        var c = W.define(moved, 2, [0, 0, 0]);
+        expect(c.offsets[0].name).toBe("Indexer");
+        expect(c.offsets[0].current).toBe(null);
+        expect(W.total(W.select(c, 2))).toEqual(v(1, 2, 3));
+        expect(c.offsets[0].a).toBe(null);
+    });
+
+    test("setting up the offset that is in force moves the working zero there", function () {
+        var c = W.define(W.select(tool(), 2), 2, [1, 1, 1, 0, 0, 0]);
+        expect(c.base).toBe(2);
+        expect(W.total(c)).toEqual(v(41, 11, -1));
+    });
+
+    test("0, 1 and things that are not numbers are refused", function () {
+        expect(function () { W.define(tool(), 1, [0, 0, 0]); }).toThrow(/2 or higher/);
+        expect(function () { W.define(tool(), undefined, [0]); }).toThrow(/2 or higher/);
+        expect(function () { W.define(tool(), 10, [0, "left"]); }).toThrow(/Y value/);
+    });
+
+    test("an indexer switched on later takes over an offset 2 that SD made", function () {
+        var c = W.define(W.normalize(undefined), 2, [40, 10, -2]);
+        c = W.ensureAccessories(c, { indexer: true, knife: true });
+        expect(c.offsets.map(function (e) { return [e.code, e.accessory, e.applies]; })).toEqual([
+            [2, "indexer", "base"],
+            [3, "knife", "add"],
+        ]);
+        expect(c.offsets[0].x).toBe(40);
+    });
+
+    test("an accessory not set up yet is blank: calling it changes nothing", function () {
+        var c = W.ensureAccessories({ user: v(1, 2, 3) }, { indexer: true, knife: true });
+        expect(W.total(W.select(W.select(c, 2), 3, 1))).toEqual(v(1, 2, 3));
+    });
+
+    test("a change of units leaves blanks blank and converts the shift", function () {
+        var mm = W.convert(W.define(tool(), 10, [10, undefined, 5]), 25.4, {});
+        expect(mm.offsets[2].y).toBe(null);
+        expect(mm.offsets[2].shift).toEqual({ x: 254, y: null, z: 127, a: null, b: null, c: null });
     });
 });

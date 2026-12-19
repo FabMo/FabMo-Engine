@@ -2168,6 +2168,75 @@
       "cmd": "SR",
       "name": "Set to Relative mode"
    },
+   "SD": {
+      "cmd": "SD",
+      "name": "Set up (Define) an offset for SC",
+      "params": [
+         {
+            "name": "Offset Number",
+            "desc": "The number SC will call this offset by: 2 and up. It is made if it is not there; one that is there is replaced.",
+            "abrev": "offset",
+            "typeext": 0,
+            "default": "",
+            "sysvar": 0,
+            "type": "int"
+         },
+         {
+            "name": "X",
+            "desc": "X of the point that becomes zero when the offset is applied, in the current working coordinates. Leave empty for an axis the offset should not change.",
+            "abrev": "x",
+            "typeext": 0,
+            "default": "",
+            "sysvar": 0,
+            "type": "dist"
+         },
+         {
+            "name": "Y",
+            "desc": "Y of the point that becomes zero when the offset is applied, in the current working coordinates. Leave empty for an axis the offset should not change.",
+            "abrev": "y",
+            "typeext": 0,
+            "default": "",
+            "sysvar": 0,
+            "type": "dist"
+         },
+         {
+            "name": "Z",
+            "desc": "Z of the point that becomes zero when the offset is applied, in the current working coordinates. Leave empty for an axis the offset should not change.",
+            "abrev": "z",
+            "typeext": 0,
+            "default": "",
+            "sysvar": 0,
+            "type": "dist"
+         },
+         {
+            "name": "A",
+            "desc": "A of the point that becomes zero when the offset is applied, in the current working coordinates. Leave empty for an axis the offset should not change.",
+            "abrev": "a",
+            "typeext": 0,
+            "default": "",
+            "sysvar": 0,
+            "type": "dist"
+         },
+         {
+            "name": "B",
+            "desc": "B of the point that becomes zero when the offset is applied, in the current working coordinates. Leave empty for an axis the offset should not change.",
+            "abrev": "b",
+            "typeext": 0,
+            "default": "",
+            "sysvar": 0,
+            "type": "dist"
+         },
+         {
+            "name": "C",
+            "desc": "C of the point that becomes zero when the offset is applied, in the current working coordinates. Leave empty for an axis the offset should not change.",
+            "abrev": "c",
+            "typeext": 0,
+            "default": "",
+            "sysvar": 0,
+            "type": "dist"
+         }
+      ]
+   },
    "ST": {
       "cmd": "ST",
       "name": "Set to Table base coordinates"

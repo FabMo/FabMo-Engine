@@ -183,9 +183,15 @@ The pattern for a push is `machine.emit("change", "<topic>")` as in
   `machine.coordinates`; rules in `runtime/work_offsets.js`. G2 only ever
   gets the total, in G55, so everything that reads `g55*` as the work offset
   keeps working. Zeroing writes G55 directly; the next `SC` (or `ST`) credits
-  the difference to the base in force (`settle`). A fitted indexer is
-  always offset 2 and a knife offset 3 (`ensureAccessories`); the
-  Accessories cards show the number and edit X/Y/Z. A settings save of
+  the difference to the base in force (`settle`). `SD,N,x,y,z,a,b,c` sets
+  entry N up (made if missing, replaced if there): the point given, in the
+  coordinates in force, is zero when N is applied. Each entry keeps it two
+  ways: `x..c` from table base (used by `SC,N`) and `shift` from the zero SD
+  ran in (used by `SC,N,1`). A blank axis is `null`: `SC,N` leaves it at the
+  user zero, `SC,N,1` adds nothing. A fitted indexer is offset 2 and a knife
+  offset 3 (`ensureAccessories`; an entry `SD` already made at that number
+  is taken over); the Accessories cards show the number and edit X/Y/Z
+  (the indexer's place, the knife's shift). A settings save of
   `coordinates` is merged, never replaced, so posting only `offsets` cannot
   undo an `SC`. `status.coordinates` feeds the notice in the top bar
   (`#coordinates_indicator`, next to the transforms one; the bar's markup

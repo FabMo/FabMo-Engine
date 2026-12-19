@@ -112,7 +112,17 @@
         return coords.base === entry.code || (coords.added || []).indexOf(entry.code) !== -1;
     }
 
-    // The table to save after changing one accessory's values ({x, y, z}),
+    // The values an accessory's card shows and edits. One that is selected
+    // (the indexer) is a place measured from table base, the entry's own
+    // x..c; one that is added (the knife) is a distance, its `shift`. null
+    // is an axis left blank: SC does not change that axis.
+    function valuesOf(entry) {
+        if (!entry) return {};
+        return (entry.applies === 'add' ? entry.shift : entry) || {};
+    }
+
+    // The table to save after changing one accessory's values ({x, y, z};
+    // null blanks an axis),
     // or putting it back where it was set up (reset). `current` (where
     // zeroing has moved an entry) is left out so the engine keeps it for
     // every entry whose values did not change; null clears it.
@@ -121,7 +131,9 @@
             var out = {};
             Object.keys(e).forEach(function (k) { if (k !== 'current') out[k] = e[k]; });
             if (e.accessory === acc) {
-                Object.keys(values || {}).forEach(function (ax) { out[ax] = values[ax]; });
+                var into = out;
+                if (e.applies === 'add') into = out.shift = Object.assign({}, e.shift);
+                Object.keys(values || {}).forEach(function (ax) { into[ax] = values[ax]; });
                 if (reset) out.current = null;
             }
             return out;
@@ -192,7 +204,8 @@
         }
 
         function show(n) {
-            return String(Number(Number(n || 0).toFixed(4)));
+            if (n === null || n === undefined) return '';
+            return String(Number(Number(n).toFixed(4)));
         }
 
         function renderOffset(card, acc, fitted) {
@@ -206,7 +219,7 @@
             box.find('.acc-chip').text(call.on + (live ? ' \u2022 ' + t('config.accessories.offset_in_use', 'in use now') : ''))
                 .toggleClass('acc-chip-live', live);
             box.find('.acc-offset-input').each(function () {
-                if (document.activeElement !== this) this.value = show(entry[$(this).data('axis')]);
+                if (document.activeElement !== this) this.value = show(valuesOf(entry)[$(this).data('axis')]);
             });
             box.find('.acc-units').text(cfg.machine.units === 'mm' ? 'mm' : 'in');
             var key = acc === 'knife' ? 'config.accessories.knife_call' : 'config.accessories.indexer_call';
@@ -226,7 +239,7 @@
             if (moved) {
                 box.find('.acc-moved-text').text(t('config.accessories.offset_moved',
                     'Zeroing has moved it to X {x}, Y {y}, Z {z}.',
-                    { x: show(moved.x), y: show(moved.y), z: show(moved.z) }));
+                    { x: show(moved.x) || '-', y: show(moved.y) || '-', z: show(moved.z) || '-' }));
             }
         }
 
@@ -264,8 +277,9 @@
             var entry = offsetFor(coords(), acc);
             var n = parseNumber(this.value);
             if (!entry) return;
-            if (n === null) {
-                this.value = show(entry[$(this).data('axis')]);
+            // Emptied: the axis is left blank. Anything else must be a number.
+            if (n === null && String(this.value).trim() !== '') {
+                this.value = show(valuesOf(entry)[$(this).data('axis')]);
                 return;
             }
             var values = {};
@@ -285,5 +299,5 @@
 
     return { clean: clean, axisOf: axisOf, turnOn: turnOn, turnOff: turnOff, setAxis: setAxis,
              checks: checks, ready: ready, offsetFor: offsetFor, callFor: callFor, inUse: inUse,
-             tableWith: tableWith, parseNumber: parseNumber, init: init };
+             tableWith: tableWith, valuesOf: valuesOf, parseNumber: parseNumber, init: init };
 });

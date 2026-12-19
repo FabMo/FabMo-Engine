@@ -13,15 +13,14 @@ exports.SA = function (args, callback) {
     callback();
 };
 
-// Set the working Coordinate system, or add / take off an offset
-//   args[0]: 0 = table base, 1 = user zero, 2 and up = an entry in the offset table
-//   args[1]: empty = make it the working coordinate system (dropping any added offsets)
-//            1 = add the offset to the current working coordinates, 0 = take it off
+// SC and SD both end the same way: work out the coordinates that should be
+// in force (`change`, given machine.coordinates, returns the new one), store
+// them, and give G2 the total as its G55 offset - the same way the zeroing
+// commands set it, so it stays in force after the file and through macro
+// calls until another SC changes it.
 // The table and what is in force are machine.coordinates; the rules are in
-// runtime/work_offsets.js. G2 is given the total as its G55 offset, the same
-// way the zeroing commands set it, so it stays in force after the file and
-// through macro calls until another SC changes it.
-exports.SC = function (args, callback) {
+// runtime/work_offsets.js.
+function changeCoordinates(change, callback) {
     var fail = function (msg) {
         log.error(msg);
         setImmediate(
@@ -42,7 +41,7 @@ exports.SC = function (args, callback) {
         var sim = this._simCoordinates || workOffsets.normalize(stored);
         var simNext;
         try {
-            simNext = workOffsets.select(sim, args[0], args[1]);
+            simNext = change(sim);
         } catch (e) {
             return fail(e.message);
         }
@@ -70,7 +69,7 @@ exports.SC = function (args, callback) {
     });
     var next;
     try {
-        next = workOffsets.select(workOffsets.settle(stored, g55), args[0], args[1]);
+        next = change(workOffsets.settle(stored, g55));
     } catch (e) {
         return fail(e.message);
     }
@@ -78,7 +77,7 @@ exports.SC = function (args, callback) {
 
     var store = function () {
         config.machine.update({ coordinates: next }, function (err) {
-            if (err) return fail("SC: could not store the coordinate system: " + (err.message || err));
+            if (err) return fail("Could not store the coordinate system: " + (err.message || err));
             callback();
         });
     };
@@ -91,7 +90,7 @@ exports.SC = function (args, callback) {
     this.driver.get(
         "mpo",
         function (err, MPO) {
-            if (err || !MPO) return fail("SC: could not read the machine position.");
+            if (err || !MPO) return fail("Could not read the machine position.");
             // Same units as the offsets function in location.js: mpo is always mm.
             var conv = config.machine.get("units") === "in" ? 0.039370079 : 1;
             var modes = config.driver.getMany(["aam", "bam", "cam"]) || {};
@@ -110,6 +109,38 @@ exports.SC = function (args, callback) {
             });
             offsets.call(this, readings, store);
         }.bind(this)
+    );
+}
+
+// Set the working Coordinate system, or add / take off an offset
+//   args[0]: 0 = table base, 1 = user zero, 2 and up = an entry in the offset table
+//   args[1]: empty = make it the working coordinate system (dropping any added offsets)
+//            1 = add the offset to the current working coordinates, 0 = take it off
+exports.SC = function (args, callback) {
+    changeCoordinates.call(
+        this,
+        function (c) {
+            return workOffsets.select(c, args[0], args[1]);
+        },
+        callback
+    );
+};
+
+// Set up (Define) an offset for SC to use
+//   args[0]: the offset's number, 2 and up. It is made if it is not there.
+//   args[1..6]: X, Y, Z, A, B, C of the point that is to be zero when the
+//            offset is applied, in the working coordinates in force now.
+//            SD,2,%(1),%(2),%(3) is "where the tool is now". An axis left
+//            empty is one SC leaves alone when it applies the offset.
+// What is in force does not change, unless it is this offset that is in
+// force: then the working coordinates move to the new values straight away.
+exports.SD = function (args, callback) {
+    changeCoordinates.call(
+        this,
+        function (c) {
+            return workOffsets.define(c, args[0], args.slice(1, 7));
+        },
+        callback
     );
 };
 

@@ -71,7 +71,7 @@ describe("offset numbers for SC", function () {
         added: [],
         offsets: [
             { code: 2, accessory: "indexer", applies: "base", x: 40, y: 10, z: -2, current: { x: 41, y: 10, z: -2 } },
-            { code: 3, accessory: "knife", applies: "add", x: 5, y: 0, z: 0.5, current: null },
+            { code: 3, accessory: "knife", applies: "add", x: null, y: null, z: null, shift: { x: 5, y: 0, z: 0.5 }, current: null },
         ],
     };
 
@@ -96,8 +96,12 @@ describe("offset numbers for SC", function () {
     test("saving one value sends the whole table and leaves the zeroing record to the engine", function () {
         var table = A.tableWith(coords, "knife", { x: 6 });
         expect(table.length).toBe(2);
-        expect(table[1].x).toBe(6);
-        expect(table[1].y).toBe(0);
+        // the knife's values are its shift; the indexer's are its place
+        expect(table[1].shift).toEqual({ x: 6, y: 0, z: 0.5 });
+        expect(coords.offsets[1].shift.x).toBe(5);
+        expect(A.tableWith(coords, "indexer", { z: null })[0].z).toBe(null);
+        expect(A.valuesOf(coords.offsets[1]).x).toBe(5);
+        expect(A.valuesOf(coords.offsets[0]).x).toBe(40);
         expect("current" in table[0]).toBe(false);
         expect("current" in table[1]).toBe(false);
     });
