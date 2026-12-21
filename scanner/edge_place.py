@@ -119,7 +119,6 @@ def _pass(g, out, cell, cfg):
             R = (sign * dz) > T
         if not R.any():
             continue
-        _, lab = cv2.connectedComponents(R.astype(np.uint8), connectivity=8)
         x, y0, y1 = _runs(R)
         a = g[y0, x]                                     # the side the run starts from
         b = g[y1 + 1, x]
@@ -127,25 +126,49 @@ def _pass(g, out, cell, cfg):
         with np.errstate(invalid="ignore", divide="ignore"):
             mid = (n_mid * b - (csum[y1 + 1, x] - csum[y0 + 1, x])) / (b - a)
         p = y0 + 0.5 + np.where(n_mid > 0, np.clip(mid, 0, n_mid), 0.0)   # the edge, in rows
-        comp = lab[y0, x]
         found += len(x)
-        # one edge per column of a component, in runs of neighbouring columns
-        order = np.lexsort((x, comp))
-        x, y0, y1, p, comp = x[order], y0[order], y1[order], p[order], comp[order]
-        same = (comp[1:] == comp[:-1])
-        dup = np.zeros(len(x), bool)
-        dup[1:] |= same & (x[1:] == x[:-1])
-        dup[:-1] |= same & (x[1:] == x[:-1])
+        # Each edge is followed from column to column: a run goes on into
+        # the run of the next column that is nearest to it (within a cell
+        # and a half), if that one's nearest is this one. Not by which
+        # drops touch: the tiers of a watch's side, a few cells apart, join
+        # here and there and are still separate edges.
+        order = np.lexsort((p, x))
+        x, y0, y1, p = x[order], y0[order], y1[order], p[order]
+        key = x.astype(np.float64) * (4.0 * H) + p
+
+        def nearest(col):                                # for every run: its nearest run in column `col`
+            at = np.searchsorted(key, col.astype(np.float64) * (4.0 * H) + p)
+            best = np.full(len(x), -1)
+            dist = np.full(len(x), np.inf)
+            for c in (at - 1, at):
+                cc = np.clip(c, 0, len(x) - 1)
+                d = np.where((c >= 0) & (c < len(x)) & (x[cc] == col), np.abs(p[cc] - p), np.inf)
+                better = d < dist
+                best[better], dist[better] = cc[better], d[better]
+            best[dist > 1.5] = -1
+            return best
+
+        nxt, prv = nearest(x + 1), nearest(x - 1)
+        idx = np.arange(len(x))
+        linked = (prv >= 0) & (nxt[np.clip(prv, 0, None)] == idx)       # has a run before it
+        chain = np.zeros(len(x), np.int64)
+        n_chain = 0
+        for i in range(len(x)):                          # runs are in column order: the one before is done
+            if linked[i]:
+                chain[i] = chain[prv[i]]
+            else:
+                chain[i] = n_chain
+                n_chain += 1
+        order = np.lexsort((x, chain))
+        x, y0, y1, p, chain = x[order], y0[order], y1[order], p[order], chain[order]
         cut = np.ones(len(x), bool)
-        cut[1:] = ~(same & (x[1:] == x[:-1] + 1) & (np.abs(p[1:] - p[:-1]) <= 1.5)) | dup[1:] | dup[:-1]
-        seg = np.cumsum(cut) - 1
-        size = np.bincount(seg)
+        cut[1:] = chain[1:] != chain[:-1]
+        size = np.bincount(chain, minlength=n_chain)
         fit = np.full(len(x), np.nan)
         slope = np.zeros(len(x))
-        starts = np.nonzero(cut)[0]
-        for s0 in starts[size[seg[starts]] >= cfg["min_run"]]:
-            s1 = s0 + size[seg[s0]]
-            if dup[s0:s1].any():
+        for s0 in np.nonzero(cut)[0]:
+            s1 = s0 + size[chain[s0]]
+            if s1 - s0 < cfg["min_run"]:
                 continue
             f = _fit(p[s0:s1], w_smooth, cap)
             if f is not None:
