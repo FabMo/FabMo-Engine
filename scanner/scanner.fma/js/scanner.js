@@ -1600,10 +1600,63 @@ function showCalibration(cal, st) {
             line.className = "statusline" + (calNote[step] && calNote[step].err ? " err" : "");
         }
     });
+    alignShow(st, busy);
     $("cal-summary").textContent = ready ? "The scanner is calibrated." :
         missing === 3 ? "The scanner has not been calibrated yet." :
         missing + " of 3 calibration steps still to do.";
 }
+
+// Laser alignment: a live reading of how level the laser's line is in the
+// picture while the laser is turned in its holder (scand's laser_align job).
+var alignNote = null;          // {text, err}: how the last run here ended
+var alignWas = false;
+
+function alignShow(st, busy) {
+    var running = busy && st.op === "laser_align";
+    if (alignWas && !running) {
+        alignNote = st.error ? { text: st.error, err: true } :
+            { text: st.message === "aborted" ? "Stopped; laser off." : (st.message || ""), err: false };
+    }
+    if (running) { alignNote = null; }
+    alignWas = running;
+    $("cal-align").className = "calstep" + (running ? " active" : "");
+    $("cal-align-start").style.display = running ? "none" : "";
+    $("cal-align-start").disabled = busy;
+    $("cal-align-stop").style.display = running ? "" : "none";
+    $("cal-align-read").style.display = running ? "flex" : "none";
+    var line = $("cal-align-status");
+    line.textContent = running ? (st.phase || "Starting…") : alignNote ? alignNote.text : "";
+    line.className = "statusline" + (!running && alignNote && alignNote.err ? " err" : "");
+    if (!running) { return; }
+    var r = st.laser_align, big = $("cal-align-angle");
+    if (!r) {
+        big.className = "alignbig none";
+        big.textContent = "no line";
+        $("cal-align-detail").textContent = "The laser line was not found in the picture.";
+        return;
+    }
+    big.className = "alignbig " + (r.grade === "good" ? "good" : r.grade === "ok" ? "ok" : "");
+    big.textContent = (r.angle_deg >= 0 ? "+" : "−") + Math.abs(r.angle_deg).toFixed(2) + "°";
+    var px = Math.abs(r.rise_px), bits = [];
+    bits.push(r.grade === "good" ? "Level." : px < 0.5 ? "Nearly level." :
+        "Right end " + px.toFixed(px < 10 ? 1 : 0) + " px " + (r.rise_px > 0 ? "lower" : "higher") +
+        " than the left.");
+    bits.push("Line " + Math.round(100 * r.row_frac) + "% of the way down the picture, straight to " +
+        r.rms_px.toFixed(1) + " px.");
+    bits.push("Brightness " + Math.round(r.signal) +
+        (r.clipped > 0.02 ? ", too bright: " + Math.round(100 * r.clipped) + "% of the line is saturated." : "."));
+    if (r.coverage < 0.6) { bits.push("Seen across only " + Math.round(100 * r.coverage) + "% of the width."); }
+    $("cal-align-detail").textContent = bits.join(" ");
+}
+
+$("cal-align-start").onclick = function () {
+    alignNote = null;
+    api("POST", "/calibrate/align", {}).then(function () { alignWas = true; poll(); }).catch(function (e) {
+        alignNote = { text: e.message, err: true };
+        alignShow({}, false);
+    });
+};
+$("cal-align-stop").onclick = function () { api("POST", "/abort"); };
 
 function calStart(step, btn) {
     var body = {};

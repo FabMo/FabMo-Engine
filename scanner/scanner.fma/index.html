@@ -309,6 +309,14 @@
   .vtoolbar .title { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .vhint { color: #8a9099; flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .vtoolbar .spacer { flex: 1 1 0; min-width: 0; }
+
+  /* laser alignment readout */
+  .alignread { display: flex; align-items: center; gap: 14px; margin-top: 8px; padding: 8px 10px;
+               background: #fff; border: 1px solid var(--t-border); border-radius: var(--t-radius); }
+  .alignbig { font: 700 30px/1 var(--t-font-mono); min-width: 128px; text-align: right; color: #922b21; }
+  .alignbig.ok { color: #935116; }
+  .alignbig.good { color: #1e6b3a; }
+  .alignbig.none { color: var(--t-text-dim); font-size: 16px; text-align: left; }
 </style>
 </head>
 <body>
@@ -676,6 +684,21 @@
           <div class="meta">Do the three steps in order. Each can be run again at any time; the calibration it
             replaces is kept as a backup.</div>
         </div>
+      </div>
+      <div class="calstep" id="cal-align">
+        <div class="calhead"><b>Laser alignment</b><span class="calmotion">laser on, machine does not move</span></div>
+        <div class="meta">Do this when the laser is fitted or has been disturbed, before calibrating its line in step 3. With a flat
+          surface filling the picture (the bare table), press Start and turn the laser in its holder until its
+          line runs level across the picture. The reading updates as you turn it.</div>
+        <div class="alignread" id="cal-align-read" style="display:none">
+          <div class="alignbig" id="cal-align-angle"></div>
+          <div class="meta" id="cal-align-detail"></div>
+        </div>
+        <div class="btnrow">
+          <button class="primary" id="cal-align-start">Start</button>
+          <button class="danger" id="cal-align-stop" style="display:none">Stop (laser off)</button>
+        </div>
+        <div class="statusline" id="cal-align-status"></div>
       </div>
       <div class="calstep" id="cal-lens">
         <div class="calhead"><span class="calmark"></span><b>1. Camera lens</b><span class="calmotion">machine does not move</span></div>

@@ -69,6 +69,9 @@ API (all JSON; CORS open so the dashboard app can call cross-port):
                           reorientation and the "discard below" plane; the
                           viewer and the STL export apply them, /sessions
                           has "edits"
+  POST /calibrate/align   -> laser on and a live readout of how level its line is
+                          in the picture ("laser_align" in /status, picture at
+                          /calibrate/preview.jpg) until /abort; no motion
   POST /calibrate/lens    {square_mm, views?} -> photos of the checkerboard as it
                           is moved about, then camera.json (no machine motion)
   POST /calibrate/mount   -> machine grid over the board lying flat, then mount.json
@@ -104,6 +107,8 @@ import storage
 import sweep
 import table_map
 import viewcache
+import vision
+import cutcheck
 from scan_settings import DATA_DIR
 
 STATE_LOCK = threading.Lock()
@@ -121,6 +126,7 @@ STATE = {
     "last_calibration": None,   # result of the last guided calibration step
     "z_ref": None,              # the last check of the head height (zref.probe)
     "last_focus": None,         # result of the last focus search (focus.search)
+    "laser_align": None,        # the live laser alignment reading while that runs
 }
 ABORT = threading.Event()
 LIVE = {"session": None, "live": None}     # the sweep being captured (sweep.Live)
@@ -162,6 +168,58 @@ def camgrab(flush=4):
             _cap[0] = camera.open_camera()
             time.sleep(0.5)
             return camera.grab(_cap[0], flush=flush)
+
+
+# ------------------------------------------------- camera for other apps
+
+class CameraBusy(Exception):
+    pass
+
+
+def service_frame(q):
+    """One fresh frame for another app (vision.py): (picture, info). Never
+    moves the machine or touches the laser. Raises CameraBusy while a job
+    owns the camera."""
+    st = get_state()
+    if st["state"] == "busy":
+        raise CameraBusy("camera in use by %s" % st["op"])
+
+    def where():
+        try:
+            m = fabmo.status()
+            return {"state": m["state"], "x": m["posx"], "y": m["posy"], "z": m["posz"],
+                    "unit": m.get("unit")}
+        except Exception as e:
+            return {"state": "unreachable", "error": str(e)}
+
+    # a sweep leaves the camera at the short laser exposure; pictures of a
+    # print want the long one the checkerboard steps use
+    if camera.EXPOSURE_KIND[0] != "calib":
+        camera.set_exposure("calib")
+    before = where()
+    frame = camgrab(flush=int(q.get("flush") or 4))
+    after = where()
+    corrected = False
+    if q.get("undistort", "1") != "0":
+        frame, corrected = vision.undistort(frame)
+    h, w = frame.shape[:2]
+    # a picture taken on the move is blurred and its position is a guess
+    still = (before.get("state") == "idle" and after.get("state") == "idle" and
+             all(before.get(a) == after.get(a) for a in "xyz"))
+    return frame, {"width": w, "height": h, "undistorted": corrected,
+                   "machine": after, "still": still, "time": time.time()}
+
+
+def camera_info():
+    cal = vision.lens()
+    st = get_state()
+    info = {"busy": st["state"] == "busy", "op": st["op"], "open": _cap[0] is not None,
+            "lens_calibrated": cal is not None, "exposure": camera.EXPOSURE_KIND[0]}
+    if cal is not None:
+        K = cal["K"]
+        info.update(width=cal["size"][0], height=cal["size"][1], rms_px=cal["rms_px"],
+                    fx=K[0, 0], fy=K[1, 1], cx=K[0, 2], cy=K[1, 2])
+    return info
 
 
 # ---------------------------------------------------------------- jobs
@@ -971,6 +1029,18 @@ def job_cal_mount(body):
                          r["residual_mean_mm"], r["n_frames"], r["n_shots"]))
 
 
+def job_laser_align(_body):
+    """Live laser alignment readout (calibrate.laser_align): no motion, laser
+    on until stopped. /status carries the reading as "laser_align"."""
+    s = scan_settings.load()
+    try:
+        return calibrate.laser_align(
+            fabmo, lambda: camgrab(flush=2), int(s["laser_output"]), s["laser_color"],
+            _check_abort, _note, lambda r: set_state(laser_align=r))
+    finally:
+        set_state(laser_align=None)
+
+
 def job_cal_laser(_body):
     zr = z_check()
     with _cap_lock:                 # laser_plane opens the camera itself
@@ -1141,7 +1211,7 @@ JOBS = {"reference": job_reference, "locate": job_locate, "scan": job_scan,
         "sweep": job_sweep, "process": job_process, "fillgaps": job_fillgaps,
         "darkpass": job_darkpass, "move": job_move, "delete": job_delete, "linecheck": job_linecheck,
         "texture": job_texture, "cal_lens": job_cal_lens, "cal_mount": job_cal_mount,
-        "cal_laser": job_cal_laser, "focus": job_focus}
+        "cal_laser": job_cal_laser, "focus": job_focus, "laser_align": job_laser_align}
 # jobs that never move the machine may start while it is busy elsewhere
 NO_MOTION = {"process", "cal_lens", "move", "delete"}
 COPY_LOCK = threading.Lock()
@@ -1153,7 +1223,8 @@ def run_job(op, body):
         bring_back(op, body)
         if op not in ("process", "move", "delete"):
             camera_services.acquire()       # stop the dashboard's camera servers
-            camera.set_exposure("scan" if op in ("sweep", "fillgaps", "darkpass", "linecheck", "focus")
+            camera.set_exposure("scan" if op in ("sweep", "fillgaps", "darkpass", "linecheck", "focus",
+                                                 "laser_align")
                                 else "calib")
         result = JOBS[op](body)
         if op not in ("move", "delete"):
@@ -1275,7 +1346,8 @@ class Handler(BaseHTTPRequestHandler):
             st = get_state()
             if st["state"] == "busy":
                 # a calibration step shows what it last looked at; any other job owns the camera
-                if (st["op"] or "").startswith("cal_") and calibrate.PREVIEW["jpg"] \
+                if ((st["op"] or "").startswith("cal_") or st["op"] == "laser_align") \
+                        and calibrate.PREVIEW["jpg"] \
                         and time.time() - calibrate.PREVIEW["t"] < 15:
                     return self._send(200, calibrate.PREVIEW["jpg"], "image/jpeg")
                 return self._send(409, {"error": "camera in use by %s" % st["op"]})
@@ -1304,6 +1376,40 @@ class Handler(BaseHTTPRequestHandler):
             if focus.LAST["jpg"] and time.time() - focus.LAST["t"] < 10:
                 return self._send(200, focus.LAST["jpg"], "image/jpeg")
             return self._send(404, {"error": "no focus picture right now"})
+        if path.startswith("/camera/"):
+            q = dict(kv.split("=", 1) for kv in self.path.split("?", 1)[1].split("&")
+                     if "=" in kv) if "?" in self.path else {}
+            if path == "/camera/info":
+                return self._send(200, camera_info())
+            if path not in ("/camera/frame.jpg", "/camera/dot"):
+                return self._send(404, {"error": "unknown endpoint"})
+            try:
+                frame, info = service_frame(q)
+                dots = None
+                if path == "/camera/dot" or q.get("dots") == "1":
+                    dots = vision.find_dots(frame, float(q.get("dia_px") or 0) or None)
+                if path == "/camera/dot":
+                    first = dots["dots"][0] if dots["dots"] else {}
+                    if q.get("all") != "1":
+                        del dots["dots"]
+                    return self._send(200, dict(dots, **dict(first, frame=info)))
+                if dots is not None:
+                    frame = vision.mark(frame, dots["dots"])
+                data, k = vision.jpeg(frame, int(q.get("max") or 0) or None,
+                                      int(q.get("q") or 90))
+                m = info["machine"]
+                head = {"X-Frame-Width": str(info["width"]), "X-Frame-Height": str(info["height"]),
+                        "X-Frame-Scale": "%.6f" % k,
+                        "X-Undistorted": "1" if info["undistorted"] else "0",
+                        "X-Still": "1" if info["still"] else "0",
+                        "X-Machine-State": str(m.get("state")), "Cache-Control": "no-store"}
+                if "x" in m:
+                    head["X-Machine-Position"] = "%s,%s,%s" % (m["x"], m["y"], m["z"])
+                return self._send(200, data, "image/jpeg", head)
+            except CameraBusy as e:
+                return self._send(409, {"error": str(e)})
+            except Exception as e:
+                return self._send(503, {"error": "no picture from the camera: %s" % e})
         if path == "/settings":
             return self._send(200, scan_settings.load())
         if path == "/export/stl":
@@ -1606,6 +1712,21 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 traceback.print_exc()
                 return self._send(500, {"error": str(e)})
+        if path == "/cutcheck":
+            # {session, path: [[x, y], ...], bit_dia, depth, units?: "in"|"mm",
+            #  tolerance_mm?: {depth, width, position}}: measure the cut along
+            # `path` in a processed scan and compare with the toolpath (cutcheck.py)
+            session = re.sub(r"[^A-Za-z0-9_.-]", "_", str(body.get("session", "")))
+            capdir = storage.find(session)
+            if not session or not os.path.isfile(os.path.join(capdir, "surface.bin")):
+                return self._send(404, {"error": "no processed scan %r" % session})
+            try:
+                r = cutcheck.check_scan(capdir, body.get("path") or [], body.get("bit_dia") or 0,
+                                        body.get("depth") or 0, body.get("units") or "in",
+                                        tol=body.get("tolerance_mm"))
+            except (ValueError, TypeError, IndexError) as e:
+                return self._send(400, {"error": str(e)})
+            return self._send(200, dict(r, session=session))
         if path == "/edit":
             # {session, below_mm?, rotate_deg?, pitch_deg?}: each key given is
             # set, or removed when null; keys not given are left as they are
@@ -1637,6 +1758,11 @@ class Handler(BaseHTTPRequestHandler):
             elif os.path.exists(f):
                 os.remove(f)
             return self._send(200, {"session": session, "edits": edits})
+        if path == "/calibrate/align":
+            ok, err = start_job("laser_align", body)
+            if ok:
+                return self._send(202, {"started": "laser_align"})
+            return self._send(409, {"error": err})
         if path in ("/calibrate/lens", "/calibrate/mount", "/calibrate/laser"):
             step = path.rsplit("/", 1)[1]
             cal = calibrate.status()
