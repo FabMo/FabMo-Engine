@@ -895,7 +895,7 @@
 
     <!-- Tool settings modal -->
     <div class="ts-modal-backdrop" id="tool-settings-modal" style="display:none;">
-        <div class="ts-modal">
+        <div class="ts-modal ts-modal-wide">
             <div class="ts-modal-header">
                 <span data-i18n="tool_status.tool_settings.title">Tool Settings</span>
                 <span class="ts-note-inline" id="tool-settings-units"></span>
@@ -910,10 +910,16 @@
                             <th data-i18n="tool_status.tool_settings.length">Length</th>
                             <th><span data-i18n="tool_status.shoptools.angle">Angle</span>&deg;</th>
                             <th data-i18n="tool_status.tool_settings.name">Name</th>
+                            <th class="ts-clip-head" data-i18n="tool_status.tool_settings.clip_x">Clip X</th>
+                            <th class="ts-clip-head" data-i18n="tool_status.tool_settings.clip_y">Clip Y</th>
+                            <th class="ts-clip-head" data-i18n="tool_status.tool_settings.clip_z">Clip Z</th>
+                            <th></th>
+                            <th class="ts-clip-head" data-i18n="tool_status.tool_settings.measured" title="The bit length recorded by Measure Tool" data-i18n-title="tool_status.tool_settings.measured_title">Measured</th>
                         </tr>
                     </thead>
                     <tbody id="tool-settings-rows"></tbody>
                 </table>
+                <div class="ts-clip-note" id="tool-settings-clip-note" style="display:none;"></div>
             </div>
             <div class="ts-modal-footer">
                 <button class="ts-cmd" id="btn-tool-settings-cancel" data-i18n="tool_status.common.cancel">Cancel</button>

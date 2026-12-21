@@ -1951,9 +1951,16 @@ function unitIdx() {
 }
 
 function toolTable() {
-    // TOOLSUU: {unitIdx: {toolNumber: {X, Y, Z, H}}}
+    // TOOLSUU: {toolNumber: {unitIdx: {X, Y, Z, H}}}, as the macros write it
+    // ($toolsUU[tool][].X). Returned as {toolNumber: {X, Y, Z, H}} in the
+    // units on display.
     var t = (state.vars || {}).TOOLSUU;
-    return (t && t[unitIdx()]) || {};
+    var u = unitIdx();
+    var out = {};
+    Object.keys(t && typeof t === "object" ? t : {}).forEach(function (n) {
+        if (t[n] && t[n][u] && typeof t[n][u] === "object") out[n] = t[n][u];
+    });
+    return out;
 }
 
 function fmt(v) {
@@ -4227,8 +4234,24 @@ $(document).ready(function () {
     $("#btn-tool-settings").on("click", function () {
         var clips = Number(atcVar("NUMCLIPS", 0));
         var $rows = $("#tool-settings-rows").empty();
+        var table = toolTable();
+        // Where calibration found the clip and what bit measurement recorded.
+        // The location can be nudged (the pencil); the measured length is
+        // only shown.
+        var shown = function (v) {
+            return '<td class="ts-clip-cell">' + fmt(typeof v === "number" ? v : NaN) + "</td>";
+        };
+        var located = function (axis, v) {
+            var ok = typeof v === "number" && isFinite(v);
+            return (
+                '<td class="ts-clip-cell ts-clip-loc" data-axis="' + axis + '"' +
+                (ok ? ' data-val="' + v + '"' : "") + ">" + fmt(ok ? v : NaN) + "</td>"
+            );
+        };
+        var editTitle = tOr("tool_status.tool_settings.clip_edit", "Change this clip's location");
         for (var n = 1; n <= clips; n++) {
             var info = toolInfo(n) || {};
+            var clip = table[n] || {};
             var opts = CUTTER_TYPES.map(function (t) {
                 var sel = info.TYPE === t.value && t.value ? " selected" : "";
                 return '<option value="' + t.value + '"' + sel + ">" + t.label + "</option>";
@@ -4241,8 +4264,16 @@ $(document).ready(function () {
                     '<td><input class="tsi-len" type="number" step="any" min="0"></td>' +
                     '<td><input class="tsi-ang" type="number" step="any" min="0" max="180"></td>' +
                     '<td class="ts-name-cell"></td>' +
+                    located("X", clip.X) + located("Y", clip.Y) + located("Z", clip.Z) +
+                    '<td class="ts-clip-edit-cell"><button class="ts-iconbtn tsi-clip-edit" type="button">' +
+                    '<i class="fa fa-pencil"></i></button></td>' +
+                    shown(clip.H) +
                     "</tr>"
             );
+            // Nothing to nudge until calibration has found the clip
+            $tr.find(".tsi-clip-edit")
+                .attr("title", editTitle)
+                .prop("disabled", $tr.find(".ts-clip-loc[data-val]").length !== 3);
             if (Number(info.DIA) > 0) $tr.find(".tsi-dia").val(info.DIA);
             if (Number(info.LEN) > 0) $tr.find(".tsi-len").val(info.LEN);
             if (Number(info.ANG) > 0) $tr.find(".tsi-ang").val(info.ANG);
@@ -4250,12 +4281,120 @@ $(document).ready(function () {
             syncRow($tr);
         }
         $("#tool-settings-units").text(window.t("tool_status.common.units_note", { units: state.unit }));
+        clipNote();
         $("#tool-settings-modal").css("display", "flex");
     });
 
     $("#tool-settings-rows").on("change input", "select, input", function () {
         syncRow($(this).closest("tr"));
     });
+
+    // ---- Clip locations: nudging what calibration found ----
+    //
+    // The pencil on a row turns its Clip X/Y/Z into inputs (and back, which
+    // drops the row's changes). Save writes only the axes that changed, in
+    // both units, the way the macros keep them ($toolsUU[tool][].X).
+
+    // A change bigger than this is more than a nudge: Save asks once more.
+    var CLIP_NUDGE_LIMIT_IN = 0.5;
+    var clipBigConfirmed = false;
+
+    function clipNote(kind) {
+        clipBigConfirmed = kind === "big";
+        var limit = state.unit === "mm" ? fmt(CLIP_NUDGE_LIMIT_IN * 25.4) + " mm" : fmt(CLIP_NUDGE_LIMIT_IN) + " in";
+        var editing = $("#tool-settings-rows tr.ts-clip-editing").length > 0;
+        var text = "";
+        if (kind === "bad") {
+            text = tOr("tool_status.tool_settings.clip_bad", "Enter a number for each clip location being changed.");
+        } else if (kind === "busy") {
+            text = tOr("tool_status.tool_settings.clip_busy", "Clip locations can only be changed while the tool is idle.");
+        } else if (kind === "big") {
+            text = tOr(
+                "tool_status.tool_settings.clip_big",
+                "A clip location is changing by more than {limit}. Check the numbers, then press Save Anyway."
+            ).replace("{limit}", limit);
+        } else if (editing) {
+            text = tOr(
+                "tool_status.tool_settings.clip_note",
+                "Clip locations come from calibration. Change one by a small amount only: at a wrong location the tool holder will hit the clip."
+            );
+        }
+        $("#tool-settings-clip-note")
+            .text(text)
+            .toggleClass("ts-clip-note-warn", !!kind)
+            .toggle(!!text);
+        $("#btn-tool-settings-save").text(
+            kind === "big"
+                ? tOr("tool_status.tool_settings.save_anyway", "Save Anyway")
+                : tOr("tool_status.common.save", "Save")
+        );
+    }
+
+    $("#tool-settings-rows").on("click", ".tsi-clip-edit", function () {
+        var $tr = $(this).closest("tr");
+        var editing = !$tr.hasClass("ts-clip-editing");
+        if (editing && !isIdle()) return clipNote("busy");
+        $tr.toggleClass("ts-clip-editing", editing);
+        $tr.find(".ts-clip-loc").each(function () {
+            var $td = $(this);
+            var v = Number($td.attr("data-val"));
+            if (editing) {
+                $td.empty().append($('<input class="tsi-clip" type="number" step="any">').val(v));
+            } else {
+                $td.text(fmt(v));
+            }
+        });
+        $(this)
+            .attr(
+                "title",
+                editing
+                    ? tOr("tool_status.tool_settings.clip_edit_undo", "Put this clip's location back")
+                    : tOr("tool_status.tool_settings.clip_edit", "Change this clip's location")
+            )
+            .find("i")
+            .attr("class", editing ? "fa fa-undo" : "fa fa-pencil");
+        clipNote();
+        if (editing) $tr.find(".tsi-clip").first().trigger("focus");
+    });
+
+    $("#tool-settings-rows").on("input change", ".tsi-clip", function () {
+        var was = Number($(this).closest("td").attr("data-val"));
+        var now = parseFloat($(this).val());
+        $(this).toggleClass("ts-clip-changed", !(isFinite(now) && Math.abs(now - was) < 1e-9));
+        clipNote(); // a changed number has to be confirmed again
+    });
+
+    // What Save should write: {vars: {tool: {"0": {X..}, "1": {X..}}}, count,
+    // maxIn (largest change, inches), bad (an input is not a number)}
+    function clipEdits() {
+        var out = { vars: {}, count: 0, maxIn: 0, bad: false };
+        var mm = state.unit === "mm";
+        var r4 = function (v) {
+            return Math.round(v * 10000) / 10000;
+        };
+        $("#tool-settings-rows tr.ts-clip-editing").each(function () {
+            var n = String($(this).data("tool"));
+            $(this)
+                .find(".ts-clip-loc")
+                .each(function () {
+                    var was = Number($(this).attr("data-val"));
+                    var raw = $(this).find("input").val();
+                    var now = parseFloat(raw);
+                    if (raw === "" || !isFinite(now)) {
+                        out.bad = true;
+                        return;
+                    }
+                    if (Math.abs(now - was) < 1e-9) return;
+                    var axis = $(this).attr("data-axis");
+                    var e = out.vars[n] || (out.vars[n] = { 0: {}, 1: {} });
+                    e[0][axis] = r4(mm ? now / 25.4 : now);
+                    e[1][axis] = r4(mm ? now : now * 25.4);
+                    out.count++;
+                    out.maxIn = Math.max(out.maxIn, Math.abs(now - was) / (mm ? 25.4 : 1));
+                });
+        });
+        return out;
+    }
 
     function closeToolSettings() {
         $("#tool-settings-modal").hide();
@@ -4271,7 +4410,16 @@ $(document).ready(function () {
             var $tr = $(this);
             toolinfo[String($tr.data("tool"))] = rowInfo($tr);
         });
-        fabmo.setConfig({ opensbp: { variables: { TOOLINFO: toolinfo } } }, function (err) {
+        var variables = { TOOLINFO: toolinfo };
+        var edits = clipEdits();
+        if (edits.bad) return clipNote("bad");
+        if (edits.count) {
+            if (!isIdle()) return clipNote("busy");
+            if (edits.maxIn > CLIP_NUDGE_LIMIT_IN && !clipBigConfirmed) return clipNote("big");
+            // Merged into the table by the engine: only the axes named here change
+            variables.TOOLSUU = edits.vars;
+        }
+        fabmo.setConfig({ opensbp: { variables: variables } }, function (err) {
             if (err) return fabmo.notify("error", err.message || err);
             closeToolSettings();
             refreshConfig();

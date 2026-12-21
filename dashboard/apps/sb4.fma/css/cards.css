@@ -927,6 +927,30 @@ body.ts-editing .ts-card { outline: 1px dashed #94b8d4; outline-offset: 2px; }
     text-overflow: ellipsis;
 }
 .ts-settings-table col.dia, .ts-settings-table col.len, .ts-settings-table col.ang { width: 5.2em; }
+/* Tool settings: narrow inputs, then the clip location and measured length
+   (read only) */
+.ts-modal.ts-modal-wide { width: min(860px, 96vw); }
+.ts-modal-wide .ts-modal-body { overflow-x: auto; }
+.ts-settings-table select.tsi-type { width: 8.5em; }
+.ts-settings-table input.tsi-dia,
+.ts-settings-table input.tsi-len,
+.ts-settings-table input.tsi-ang { width: 4.4em; }
+.ts-settings-table th.ts-clip-head { text-align: right; white-space: nowrap; padding-left: 10px; }
+.ts-settings-table td.ts-clip-cell {
+    text-align: right;
+    white-space: nowrap;
+    padding-left: 10px;
+    font-size: 0.85em;
+    font-variant-numeric: tabular-nums;
+    color: #7f8c8d;
+}
+/* Clip location being nudged: the pencil, the inputs, the caution under the table */
+.ts-settings-table td.ts-clip-edit-cell { padding: 0 0 0 4px; width: 1.6em; text-align: center; }
+.ts-settings-table td.ts-clip-edit-cell .ts-iconbtn { padding: 2px 4px; }
+.ts-settings-table input.tsi-clip { width: 6.2em; text-align: right; }
+.ts-settings-table input.tsi-clip.ts-clip-changed { border-color: #e67e22; box-shadow: 0 0 0 1px #e67e22; }
+.ts-clip-note { margin-top: 10px; font-size: 0.85em; color: #7f8c8d; }
+.ts-clip-note.ts-clip-note-warn { color: #c0392b; font-weight: 600; }
 
 /* Tool rack row */
 /* Tools card: automatic / manual tool-change switch ($ATC.Manual) */
