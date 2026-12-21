@@ -128,6 +128,17 @@ off; `find_my_tool_url` points it at a test copy. Only private addresses may be
 sent, never 192.168.44.1 / 192.168.42.1 or a tunnel address. The page probes
 `GET /network/identity`, which must stay reachable without sign-in.
 
+## CAM link (Vectric)
+
+The dashboard can ask a CAM program on a PC to rework a toolpath; the result
+comes back as an ordinary job. `cam_link.js` holds the requests in memory,
+`routes/cam.js` serves both sides, `dashboard/apps/vectric_link.fma` is the
+app, and `doc/cam_link.md` is the protocol the gadget inside Vectric follows
+(the gadget's source is not in this repo). The PC always calls the tool. A
+request is handed to the gadget once only, so a change to a cut is never made
+twice; do not add redelivery. State reaches the dashboard as the `"cam"`
+change topic. Nothing here may start a job.
+
 ## Sending diagnostic logs
 
 General tab → Logging → "Send Logs to ShopBot Support"
