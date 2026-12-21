@@ -155,3 +155,63 @@ plane over a larger depth range should help.
 Pale wood clips the red channel over a wide band around the stripe; the
 line still shows as a sharp green dip, so `sweep.py` extracts with
 `stripe.extract(..., signal="rg")` (red change minus green change).
+
+## Camera services for other apps (Dec 2026)
+
+scand owns the head's camera, so another app (print registration is the
+first) asks scand for pictures instead of opening the device or the
+camera-server stream on :3142. Code in `vision.py`; routes in `scand.py`.
+All are GETs with `Access-Control-Allow-Origin: *`, none moves the machine or
+switches the laser, and all answer **409** while a scan or calibration job
+has the camera and **503** when there is no picture.
+
+| Route | Returns |
+|---|---|
+| `/camera/info` | `{busy, op, open, lens_calibrated, exposure, width, height, rms_px, fx, fy, cx, cy}`. Does not open the camera. |
+| `/camera/frame.jpg` | One fresh frame as a JPEG, lens distortion removed when `camera.json` exists. |
+| `/camera/dot` | A fresh frame searched for printed dots; JSON. |
+
+Query options: `undistort=0` (raw frame), `flush=N` (stale frames to drop,
+default 4); for the picture `max=W` (shrink to W wide), `q=` (JPEG quality,
+default 90), `dots=1` (draw the found dots in); for the dot finder
+`dia_px=D` (only dots 0.6x-1.6x that size), `all=1` (every dot as `dots`,
+nearest the centre first).
+
+`/camera/dot` answers in the shape of registration.fma's
+`regcore.detectDot` - `{found, x, y, u, v, diaPx, threshold, candidates}`,
+same pixel convention, same tests - plus `frame`:
+`{width, height, undistorted, machine: {state, x, y, z, unit}, still, time}`.
+`still` is false when the machine was not idle or its position changed
+across the exposure: take the picture again. The picture route carries the
+same facts as `X-Frame-*`, `X-Undistorted`, `X-Still`, `X-Machine-State` and
+`X-Machine-Position` headers (readable cross-origin).
+
+The first request after a sweep switches the camera back to the long
+("calib") exposure and waits about a second for it.
+
+With the lens corrected and the camera square to the sheet, a distance on
+the sheet is the same number of pixels anywhere in the picture, so the
+registration app's own camera model (pixels per unit, rotation, offset from
+the bit) holds across the whole frame rather than only near the centre.
+
+Checked only against simulated frames (dot centres within 0.2 px after lens
+correction; identical to the app's finder on the same picture). Not yet run
+on the real camera.
+
+## Checking a cut against its toolpath (Dec 2026, measuring half only)
+
+`cutcheck.py` measures the groove along a toolpath centreline in a processed
+scan and compares it with the bit diameter and depth asked for:
+
+    POST /cutcheck {session, path: [[x, y], ...], bit_dia, depth,
+                    units: "in" | "mm", tolerance_mm: {depth, width, position}}
+
+Answers `{match, message, summary: {depth_mm, depth_error_mm, width_mm,
+width_error_mm, shift_mm: [x, y], shift_known: "xy" | "across" | "none"},
+stations: [...], skipped: {...}}`; `match` is null when the scan could not
+answer (does not cover the cut, floor in shadow). A straight cut gives the
+shift across it only; a path with two directions gives X and Y.
+
+Not built: pausing the job, moving the head over the cut and taking the scan.
+Tested on simulated height grids only (0.25 mm cells: about 0.15 mm error);
+default tolerances of 0.5 mm are guesses.

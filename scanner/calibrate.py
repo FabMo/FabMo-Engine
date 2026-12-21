@@ -377,6 +377,104 @@ def mount_fit(check_abort, note, progress):
             "grade": _grade(float(err.mean()), 0.3, 0.6)}
 
 
+# ------------------------------------------------ laser alignment (live)
+
+ALIGN_MAX_S = 600           # the laser is switched off again after this long, whatever happens
+ALIGN_GOOD_DEG, ALIGN_OK_DEG = 0.1, 0.3
+
+
+def stripe_line(on, off, colour="red", step=4, thr=10.0):
+    """The laser line in one laser-on frame against a laser-off frame of the
+    same scene: the line's row in every step-th column (sub-pixel centroid of
+    the laser colour's rise around its peak, as laser_align.py), and a
+    straight line through them. -> dict, or None when there is no line.
+      angle_deg   tilt of the line from the image's horizontal; positive =
+                  its right end is LOWER in the picture
+      rise_px     the same as a height difference across the full width
+      row         where the line is at mid-width (row / image height: row_frac)
+      rms_px      how far the line strays from straight
+      coverage    fraction of the width the line is seen across
+      signal      median brightness of the line over the scene (0..255)
+      clipped     fraction of the line's columns that are saturated"""
+    ch = 0 if colour == "blue" else 2                    # BGR
+    d = cv2.GaussianBlur(on[:, ::step, ch].astype(np.float32) -
+                         off[:, ::step, ch].astype(np.float32), (1, 5), 0)
+    h, n = d.shape
+    peak = d.argmax(0)
+    pk = d[peak, np.arange(n)]
+    k = np.arange(-12, 13)
+    rows = np.clip(peak[None, :] + k[:, None], 0, h - 1)            # (25, n) window round the peak
+    seg = d[rows, np.arange(n)[None, :]]
+    w = np.clip(seg - 0.3 * pk[None, :], 0, None)
+    cen = (w * rows).sum(0) / np.maximum(w.sum(0), 1e-6)
+    ok = pk > thr
+    if ok.sum() < max(20, 0.1 * n):
+        return None
+    x = np.arange(n) * step
+    a, b = np.polyfit(x[ok], cen[ok], 1)
+    res = cen[ok] - (a * x[ok] + b)
+    keep = np.abs(res - np.median(res)) < max(3.0, 3 * np.std(res))  # off a block's edge, a reflection
+    if keep.sum() >= 20:
+        a, b = np.polyfit(x[ok][keep], cen[ok][keep], 1)
+        res = (cen[ok] - (a * x[ok] + b))[keep]
+    width = on.shape[1]
+    raw = on[peak, np.arange(n) * step, ch]
+    return {"angle_deg": float(np.degrees(np.arctan(a))), "rise_px": float(a * width),
+            "row": float(a * width / 2 + b), "row_frac": float((a * width / 2 + b) / h),
+            "rms_px": float(np.sqrt((res ** 2).mean())), "coverage": float(ok.mean()),
+            "signal": float(np.median(pk[ok])), "clipped": float((raw[ok] >= 250).mean()),
+            "_line": (float(a), float(b))}
+
+
+def laser_align(fabmo, grab, laser_out, colour, check_abort, note, report):
+    """Live readout for setting the laser up on the head: with the laser on,
+    how far its line is from level in the camera's picture (it must run
+    straight across, square to the way the camera is canted), where it sits
+    and how bright it is. No motion. Runs until stopped (or ALIGN_MAX_S); the
+    laser is switched off at the end."""
+    note("Taking a picture with the laser off")
+    fabmo.set_output(laser_out, 0)
+    time.sleep(0.7)
+    off = grab()
+    t0 = time.time()
+    try:
+        fabmo.set_output(laser_out, 1)
+        time.sleep(0.7)
+        while time.time() - t0 < ALIGN_MAX_S:
+            check_abort()
+            on = grab()
+            r = stripe_line(on, off, colour)
+            k = 480.0 / on.shape[1]
+            small = cv2.resize(on, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+            hh, ww = small.shape[:2]
+            cv2.line(small, (0, hh // 2), (ww, hh // 2), (90, 90, 90), 1)       # level, for the eye
+            if r is None:
+                note("No laser line found - is the laser on and in the picture?")
+                report(None)
+            else:
+                a, b = r.pop("_line")
+                good = abs(r["angle_deg"]) <= ALIGN_GOOD_DEG
+                col = (80, 220, 80) if good else (0, 200, 255) if abs(r["angle_deg"]) <= ALIGN_OK_DEG \
+                    else (60, 60, 255)
+                y0, y1 = b * k, (a * on.shape[1] + b) * k
+                cv2.line(small, (0, int(round(y0))), (ww, int(round(y1))), col, 2)
+                # the same slope ten times over, so a small tilt can be seen
+                mid = (y0 + y1) / 2
+                cv2.line(small, (0, int(round(mid - (y1 - y0) * 5))),
+                         (ww, int(round(mid + (y1 - y0) * 5))), col, 1)
+                r["grade"] = "good" if good else "ok" if abs(r["angle_deg"]) <= ALIGN_OK_DEG else "poor"
+                note("Laser on - adjust until the line is level")
+                report(r)
+            ok, buf = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 70])
+            if ok:
+                PREVIEW["jpg"], PREVIEW["t"] = buf.tobytes(), time.time()
+            time.sleep(0.15)
+    finally:
+        report(None)
+        fabmo.set_output(laser_out, 0)
+    return {"message": "Laser alignment stopped after %d minutes; laser off" % (ALIGN_MAX_S // 60)}
+
+
 # ------------------------------------------------------------ 3. laser
 
 def laser_run(note):
