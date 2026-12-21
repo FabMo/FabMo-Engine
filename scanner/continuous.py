@@ -1468,6 +1468,10 @@ def _tri(args):
     pix = len(args) > 7 and args[7]         # also return each point's image row, column
     group = args[8] if len(args) > 8 else None      # neighbouring frames to average in
     dark = args[9] if len(args) > 9 else None       # paired dark-surface frame (run_dark_pass)
+    halves = args[10] if len(args) > 10 else None   # the centre frame's place in the group + 1
+    dither = args[11] if len(args) > 11 else None   # {"axis": column of P, "places": mm per group frame, "at": centre's place}
+    hdiff = None                                    # per image column (average_stripes)
+    place = None                                    # per image column, mm along the sweep (dithered_stripes)
     if "cal" not in _CAL:
         _CAL["cal"] = sweep.load_cal()
         cv2.setNumThreads(1)          # one process per core instead of oversubscribing
@@ -1488,8 +1492,16 @@ def _tri(args):
         return pts
     pts = stripe_of(path, off)
     if pts is None:
-        return i, np.zeros((0, 6 if pix else 4))
-    if group:
+        return (i, np.zeros((0, 6 if pix else 4))) + ((None,) if halves else ())
+    if group and dither:
+        fr = [stripe_of(p, o) for p, o in group]
+        at = dither["at"]
+        pts, place, hdiff = dithered_stripes(fr[:at] + [pts] + fr[at:],
+                                             dither["places"][:at] + [0.0] + dither["places"][at:],
+                                             seed=i, halves=bool(halves), centre=at)
+    elif group and halves:
+        pts, hdiff = average_stripes(pts, [stripe_of(p, o) for p, o in group], halves=halves)
+    elif group:
         pts = average_stripes(pts, [stripe_of(p, o) for p, o in group])
     if dark:
         # columns the scan exposure found nothing in, from the longer one
@@ -1504,12 +1516,15 @@ def _tri(args):
             if len(pts):
                 pts[:, 0] += r0
     if len(pts) == 0:
-        return i, np.zeros((0, 6 if pix else 4))
-    u = cv2.undistortPoints(pts[:, [1, 0]].reshape(-1, 1, 2).astype(np.float64),
-                            cal["K"], cal["D"]).reshape(-1, 2)
-    r = np.c_[u, np.ones(len(u))]
-    X = r * (cal["c"] / (r @ cal["m"]))[:, None]
-    Pc = X @ cal["R_mc"]
+        return (i, np.zeros((0, 6 if pix else 4))) + ((None,) if halves else ())
+
+    def on_sheet(pts):
+        u = cv2.undistortPoints(pts[:, [1, 0]].reshape(-1, 1, 2).astype(np.float64),
+                                cal["K"], cal["D"]).reshape(-1, 2)
+        r = np.c_[u, np.ones(len(u))]
+        X = r * (cal["c"] / (r @ cal["m"]))[:, None]
+        return X @ cal["R_mc"]
+    Pc = on_sheet(pts)
     k = sweep.line_keep(Pc, cal)                         # not the uncalibrated ends of the line
     if k is not None:
         Pc, pts = Pc[k], pts[k]
@@ -1517,15 +1532,132 @@ def _tri(args):
     if R_cm is not None:                                 # head turned: M from sweep.head_turn
         P = P @ R_cm.T
     P = P + dp
-    if pix:
-        return i, np.c_[P, pts[:, 2], pts[:, 0], pts[:, 1]]
-    return i, np.c_[P, pts[:, 2]]
+    if place is not None and len(pts):               # each point where its frames were
+        c = np.clip(pts[:, 1].astype(int), 0, len(place) - 1)
+        P[:, dither["axis"]] += np.nan_to_num(np.where(pts[:, 1] < len(place), place[c], 0.0), nan=0.0)
+    out = np.c_[P, pts[:, 2], pts[:, 0], pts[:, 1]] if pix else np.c_[P, pts[:, 2]]
+    if not halves:
+        return i, out
+    # the half difference as a height: the same points with the line moved
+    # by it, less the points themselves -> (n, 3) [x, y, dz], float32
+    H = None
+    if hdiff is not None and len(pts):
+        c = np.clip(pts[:, 1].astype(int), 0, len(hdiff) - 1)
+        d = np.where(pts[:, 1] < len(hdiff), hdiff[c], np.nan)
+        m = np.isfinite(d)
+        if m.any():
+            moved = pts[m].copy()
+            moved[:, 0] += d[m]
+            P2 = sweep.line_correct(on_sheet(moved), cal)
+            if R_cm is not None:
+                P2 = P2 @ R_cm.T
+            H = np.c_[P[m, :2], (P2 + dp)[:, 2] - P[m, 2]].astype(np.float32)
+    return i, out, H
 
 
 AVG_AGREE_PX = 1.5     # frames whose line is this close to the centre frame's are averaged
 
 
-def average_stripes(centre, others):
+DITHER_RUN = 0.5       # dithered_stripes: about this share of a line's frames go into each point
+
+
+def dithered_stripes(frames, places, seed=0, halves=False, centre=None):
+    """The frames of one line (its own and the ones between it and its
+    neighbours, in sweep order; None for a missing one) made into ONE line
+    of points that are spread over the travel of those frames instead of
+    all sitting at the middle frame's place.
+
+    For every image column a frame is drawn at random; the frames within a
+    short run around it (DITHER_RUN of them all) whose line agrees with its
+    own (AVG_AGREE_PX) are averaged, and the point belongs where those
+    frames were on average. average_stripes puts every column of every
+    frame at the middle frame's place: the cloud is then rows of points a
+    line step apart, detail along the sweep is blurred by a line step, and
+    an edge crossing the sweep at an angle is found at the same travel in
+    every column until it jumps a whole line - a stair. Here neighbouring
+    columns sample different places, so the edge is found to a frame's
+    travel. The price is noise: a run is about half the frames, so a point
+    is about 1.4 times noisier than the full average.
+
+    places: where each frame was along the sweep, any unit, relative to
+    whatever the caller adds the result to.
+    -> (stripe [row, col, signal], place per image column (NaN: no point),
+    half difference per image column or None - as average_stripes(halves=),
+    from the frames of the run: every other one, counted from the drawn
+    frame, which is balanced along the sweep for a whole run)."""
+    n = len(frames)
+    have = [f for f in frames if f is not None and len(f)]
+    if not have:
+        return np.zeros((0, 3)), np.zeros(0, np.float32), None
+    W = int(max(f[:, 1].max() for f in have)) + 1
+    R = np.full((n, W), np.nan, np.float32)
+    S = np.full((n, W), np.nan, np.float32)
+    for k, f in enumerate(frames):
+        if f is not None and len(f):
+            c = f[:, 1].astype(int)
+            R[k, c] = f[:, 0]
+            S[k, c] = f[:, 2]
+    present = np.isfinite(R)
+    cnt_p = present.sum(0)
+    rng = np.random.default_rng(seed)
+    pick = np.minimum((rng.random(W) * cnt_p).astype(int), np.maximum(cnt_p - 1, 0))
+    r = (np.cumsum(present, axis=0) <= pick[None, :]).sum(0)      # the pick-th frame that has the column
+    r = np.minimum(r, n - 1)
+    cols_all = np.arange(W)
+    ref = R[r, cols_all]
+    kk = np.arange(n)[:, None]
+    h = max(1, int(round((n * DITHER_RUN - 1) / 2.0)))
+    with np.errstate(invalid="ignore", divide="ignore"):
+        ok = present & (np.abs(kk - r[None, :]) <= h) & (np.abs(R - ref[None, :]) <= AVG_AGREE_PX)
+        cnt = ok.sum(0)
+        row = np.where(ok, R, 0).sum(0) / np.maximum(cnt, 1)
+        sig = np.where(ok, S, 0).sum(0) / np.maximum(cnt, 1)
+        pl = np.asarray(places, np.float32)[:, None]
+        place = (np.where(ok, pl, 0).sum(0) / np.maximum(cnt, 1)).astype(np.float32)
+        # a column is kept as average_stripes keeps it: the line's own frame
+        # (index `centre`) has it, or at least half the frames do
+        keep = (cnt > 0) & (cnt_p * 2 >= n)
+        if centre is not None:
+            keep |= (cnt > 0) & present[centre]
+        diff = None
+        if halves:
+            a = ok & (((kk - r[None, :]) % 2) == 0)
+            b = ok & ~a
+            na, nb = a.sum(0), b.sum(0)
+            diff = (np.where(a, R, 0).sum(0) / na - np.where(b, R, 0).sum(0) / nb) \
+                * np.sqrt(na * nb) / (na + nb)
+            diff = np.where((na > 0) & (nb > 0), diff, np.nan).astype(np.float32)
+    cols = np.nonzero(keep)[0]
+    place = np.where(keep, place, np.nan)
+    return np.c_[row[cols], cols, sig[cols]].astype(np.float64), place, diff
+
+
+_SIDES = {}
+
+
+def _half_sides(n):
+    """Which of n frames, in sweep order, go to half A (True) and which to
+    half B: as equal in number as possible and, among those, with the two
+    halves' mean places as close as possible (3: A B A; 4: A B B A)."""
+    if n not in _SIDES:
+        if n > 14:
+            _SIDES[n] = [(k % 4) in (0, 3) for k in range(n)]
+        else:
+            import itertools
+            best = None
+            for a in itertools.combinations(range(n), n // 2):
+                rest = [k for k in range(n) if k not in a]
+                if not a or not rest:
+                    continue
+                gap = abs(sum(a) / len(a) - sum(rest) / len(rest))
+                if best is None or gap < best[0] - 1e-9:
+                    best = (gap, a)
+            a = best[1] if best else ()
+            _SIDES[n] = [k in a for k in range(n)]
+    return _SIDES[n]
+
+
+def average_stripes(centre, others, halves=False):
     """The line of one frame averaged with its neighbours' (frames between
     this processed line and the next, otherwise unused), column by column.
     A neighbour counts where its line is within AVG_AGREE_PX of the centre
@@ -1533,10 +1665,31 @@ def average_stripes(centre, others):
     noise drops; across a step or on a steep wall they disagree and the
     centre frame's own value stands, so nothing is lost or smeared. Columns
     the centre frame missed are filled from the neighbours' median when at
-    least half of them have the line there. -> [row, col, signal]"""
+    least half of them have the line there. -> [row, col, signal]
+
+    halves: the centre frame's place among `others` plus one (others must
+    then be in sweep order, None kept for a missing frame). Also returns,
+    per image column, how far apart two halves of the frames put the line
+    (rows; NaN where a half has no frame): -> (stripe, diff). The frames
+    are shared out so that both halves sit at the same place along the
+    sweep on average (_half_sides), or a slope would show up as a
+    difference; with two frames, or six, that cannot be done exactly. diff is scaled to be one draw of the noise of
+    the averaged line: (A - B) * sqrt(nA nB) / (nA + nB). It is unrelated to
+    the average's own noise, so average + diff and average - diff are two
+    independent measurements of the surface with the right noise between
+    them (surface_features.analyse)."""
+    centre_at = None
+    if halves:
+        centre_at = int(halves) - 1
+        order = [o if o is not None and len(o) else None for o in others]
+        order = order[:centre_at] + ["c"] + order[centre_at:]
+        order = [o for o in order if o is not None]              # the frames there are
+        side = _half_sides(len(order))
+        in_a = [s for o, s in zip(order, side) if not isinstance(o, str)]
+        centre_a = side[[isinstance(o, str) for o in order].index(True)]
     others = [o for o in others if o is not None and len(o)]
     if not others:
-        return centre
+        return (centre, None) if centre_at is not None else centre
     W = int(max([centre[:, 1].max() if len(centre) else 0] +
                 [o[:, 1].max() for o in others])) + 1
     n = len(others)
@@ -1563,7 +1716,19 @@ def average_stripes(centre, others):
         sig = (np.where(ok, S, 0).sum(0) + np.nan_to_num(sc)) / np.maximum(cnt, 1)
     keep = np.isfinite(ref) & (cnt > 0)
     cols = np.nonzero(keep)[0]
-    return np.c_[row[cols], cols, sig[cols]].astype(np.float64)
+    out = np.c_[row[cols], cols, sig[cols]].astype(np.float64)
+    if centre_at is None:
+        return out
+    with np.errstate(invalid="ignore", divide="ignore"):
+        a = np.array(in_a, bool)[:, None]
+        have_c = np.isfinite(rc)
+        na = (ok & a).sum(0) + (have_c if centre_a else 0)
+        nb = (ok & ~a).sum(0) + (0 if centre_a else have_c)
+        sa = np.where(ok & a, R, 0).sum(0) + (np.nan_to_num(rc) if centre_a else 0)
+        sb = np.where(ok & ~a, R, 0).sum(0) + (0 if centre_a else np.nan_to_num(rc))
+        diff = (sa / na - sb / nb) * np.sqrt(na * nb) / (na + nb)
+    diff = np.where((na > 0) & (nb > 0), diff, np.nan).astype(np.float32)
+    return out, diff
 
 
 def _tri_live(args):
@@ -1677,7 +1842,8 @@ def enrich_ranges(Pa, Pb, cross, step_mm, run_mm, margin_mm=1.5):
 
 
 def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour="red",
-                       head=None, pix=False, average=False, enrich=None, log=print):
+                       head=None, pix=False, average=False, enrich=None, log=print,
+                       halves=None, dither=False):
     """-> list of (N, 4) per used frame, list of shot indices used.
     average: the frames between the used ones are not skipped but averaged
     into the nearest used frame's line (average_stripes).
@@ -1692,7 +1858,15 @@ def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour=
     a line step, for a few per cent more points. With average too: across
     a step the frames disagree and are not averaged in, so the edge would
     stay a line step wide (the caller leaves it out at best detail, whose
-    lines are close already). ENRICHED[0] says what was added."""
+    lines are close already). ENRICHED[0] says what was added.
+    halves: a file path. With average, the difference between two halves of
+    the frames averaged into each line (average_stripes) is written there,
+    one float32 [x, y, dz] per point that has one - the noise of the points,
+    measured (sweep.half_difference_grid reads it). HALVES[0] is the number
+    of records written.
+    dither: with average, each line's points are spread over the travel of
+    the frames averaged into it (dithered_stripes) instead of all placed at
+    the used frame."""
     from multiprocessing import Pool
     p0 = np.array([shots[0]["pose"][a] for a in AXES])
     turned = {}
@@ -1719,6 +1893,8 @@ def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour=
             off = (os.path.join(capdir, s["off_a"]), os.path.join(capdir, s["off_b"]),
                    float(s.get("off_w", 0.0)))
         group = []
+        places = []
+        centre_at = 0
         if average and every > 1:
             ax_ = None
             for a in AXES:                           # the sweep axis: the one that changes
@@ -1731,19 +1907,31 @@ def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour=
                     continue
                 if abs(t["pose"][ax_] - s["pose"][ax_]) > 0.75 * every * step_guess:
                     continue                         # not a neighbour in position (rescan seams)
+                if j < i:
+                    centre_at += 1
                 o = None
                 if t.get("off_a"):
                     o = (os.path.join(capdir, t["off_a"]), os.path.join(capdir, t["off_b"]),
                          float(t.get("off_w", 0.0)))
                 group.append((os.path.join(capdir, t["img_on"]), o))
+                places.append(float(t["pose"][ax_] - s["pose"][ax_]) * IN_TO_MM)
         dark = os.path.join(capdir, s["img_on2"]) if s.get("img_on2") else None
-        jobs.append((i, os.path.join(capdir, s["img_on"]), M, dp, off, group, dark))
+        jobs.append((i, os.path.join(capdir, s["img_on"]), M, dp, off, group, dark,
+                     (centre_at + 1) if (halves and group) else None,
+                     {"axis": AXES.index(ax_), "places": places, "at": centre_at}
+                     if (dither and len(group) >= 2) else None))
     out = {}
+    HALVES[0] = 0
+    hf = open(halves, "wb") if halves else None
     with Pool(workers) as pool:
         band = _stripe_band(jobs, pool, colour=colour)
         BAND[0] = band
-        jobs = [j[:4] + (band, colour, j[4], pix, j[5], j[6]) for j in jobs]
-        for n, (i, P) in enumerate(pool.imap_unordered(_tri, jobs, chunksize=4)):
+        jobs = [j[:4] + (band, colour, j[4], pix, j[5], j[6], j[7], j[8]) for j in jobs]
+        for n, res in enumerate(pool.imap_unordered(_tri, jobs, chunksize=4)):
+            i, P = res[0], res[1]
+            if hf is not None and len(res) > 2 and res[2] is not None:
+                res[2].astype("<f4").tofile(hf)      # to disk: no memory for another cloud
+                HALVES[0] += len(res[2])
             out[i] = P.astype(np.float32)        # 25 M points of a 6-row scan: half the memory
             if progress:
                 progress(n + 1, len(jobs))
@@ -1751,11 +1939,14 @@ def triangulate_frames(capdir, shots, every=1, progress=None, workers=4, colour=
         if enrich and every > 1 and not turned:
             ENRICHED[0] = _enrich(capdir, shots, every, out, pool, band, colour, pix, p0,
                                   step_guess, enrich, progress, log)
+    if hf is not None:
+        hf.close()
     idx = sorted(out)
     return [out[i] for i in idx], idx
 
 
 ENRICHED = [None]
+HALVES = [0]
 
 
 def _enrich(capdir, shots, every, out, pool, band, colour, pix, p0, step_guess, cfg, progress, log):

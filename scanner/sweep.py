@@ -1372,6 +1372,71 @@ def smooth_surface(grid, cell, sigma_mm=0.4, sigma_z=0.12, iters=2, slope=True):
     return g
 
 
+HALF_DIFF_FILE = "half_diff.f32"     # continuous.triangulate_frames(halves=): [x, y, dz] float32
+HALF_MIN_COVER = 0.5                 # of the surface's cells must have a half difference
+
+
+def half_difference_grid(path, lo, cell, shape, sweep_axis="y", max_gap_mm=0.75, chunk=2000000):
+    """The half differences written during triangulation (one draw of the
+    points' noise each), averaged into the cells of the surface grid: (H, W)
+    float32, NaN where no point with a difference fell. grid + this and
+    grid - this are the two half grids surface_features.analyse takes. Gaps
+    between lines are bridged like the surface's own. Read in chunks: the
+    file is as long as the cloud."""
+    H, W = shape
+    num = np.zeros(H * W, np.float64)
+    cnt = np.zeros(H * W, np.int32)
+    rec = np.memmap(path, "<f4", "r").reshape(-1, 3)
+    for k0 in range(0, len(rec), chunk):
+        r = np.asarray(rec[k0:k0 + chunk])
+        ij = np.floor((r[:, :2] - lo) / cell).astype(np.int64)
+        ok = (ij[:, 0] >= 0) & (ij[:, 0] < W) & (ij[:, 1] >= 0) & (ij[:, 1] < H) & np.isfinite(r[:, 2])
+        key = ij[ok, 1] * W + ij[ok, 0]
+        num += np.bincount(key, weights=r[ok, 2], minlength=H * W)
+        cnt += np.bincount(key, minlength=H * W).astype(np.int32)
+    del rec
+    D = np.where(cnt > 0, num / np.maximum(cnt, 1), np.nan).astype(np.float32).reshape(H, W)
+    gap = int(round(max_gap_mm / cell))
+    if sweep_axis in ("y", "both"):
+        for col in range(W):
+            _fill_runs(D[:, col], gap)
+    if sweep_axis in ("x", "both"):
+        for row in range(H):
+            _fill_runs(D[row, :], gap)
+    return D
+
+
+def _adaptive_surface(capdir, grid, lo, dcfg, grid_axis, mode, stats, log=print):
+    """What the surface is made of, from the scan's own measured noise
+    (surface_features): maps and numbers into the scan's folder, and - mode
+    "on" - the surface smoothed accordingly (else None: the usual smoothing
+    follows)."""
+    import surface_features
+    path = os.path.join(capdir, HALF_DIFF_FILE)
+    if not os.path.exists(path) or os.path.getsize(path) < 12:
+        log("surface: no half differences were recorded; usual smoothing")
+        return None
+    cell = dcfg["cell_mm"]
+    D = half_difference_grid(path, lo, cell, grid.shape, grid_axis, dcfg["max_gap_mm"])
+    have = np.isfinite(grid)
+    cover = float((np.isfinite(D) & have).sum()) / max(int(have.sum()), 1)
+    if cover < HALF_MIN_COVER:
+        log("surface: half differences cover only %.0f%% of the surface; usual smoothing" % (100 * cover))
+        stats["features"] = {"cover": round(cover, 3)}
+        return None
+    a = np.where(np.isfinite(D), grid + D, grid)
+    b = np.where(np.isfinite(D), grid - D, grid)
+    b = np.where(np.isfinite(D), b, np.nan)             # one half only where nothing was measured twice
+    out, found = surface_features.adaptive_smooth(a, b, cell)
+    s = surface_features.summary(found)
+    s["cover"] = round(cover, 3)
+    s["maps"] = surface_features.write_maps(found, capdir)
+    stats["features"] = s
+    log("surface: noise %.3f mm; %s" % (s["noise_mm"], ", ".join(
+        "%s %.0f%%" % (k, 100 * v) for k, v in s["share"].items())))
+    return out if mode == "on" else None
+
+
 STRONG_SIGMA_MM = 1.0      # smooth_surface_strong: reach ...
 STRONG_SIGMA_Z = 0.5       # ... and the height difference it still smooths across
 
@@ -1524,13 +1589,15 @@ def _gather_points(capdir, man, signal=None, log=print, progress=None, precomput
         import scan_settings
         st_ = scan_settings.load()
         enrich = {"step_mm": st_["edge_enrich_step_mm"], "run_mm": st_["edge_enrich_run_mm"]} \
-            if st_["edge_enrich"] and man.get("mount") != "side" and \
+            if st_["edge_enrich"] and man.get("mount") != "side" and not man.get("_dither") and \
             (not man.get("_average") or man.get("_enrich_averaged")) else None
         Ps, used = continuous.triangulate_frames(capdir, shots, every, progress,
                                                  colour=colour, head=head_turn,
                                                  pix=texture.has_texture(capdir),
                                                  average=bool(man.get("_average")),
-                                                 enrich=enrich, log=log)
+                                                 enrich=enrich, log=log,
+                                                 halves=man.get("_halves"),
+                                                 dither=bool(man.get("_dither")))
         if continuous.ENRICHED[0]:
             man["edge_enriched"] = continuous.ENRICHED[0]
         else:
@@ -2225,6 +2292,21 @@ def _process_dir(capdir, signal=None, log=print, progress=None, precomputed=None
                                          dcfg["line_step_in"]))
     man = dict(man, _average=bool(dcfg.get("average")),
                _enrich_averaged=bool(dcfg.get("enrich_averaged")))
+    import scan_settings
+    adaptive = str(scan_settings.load().get("surface_adaptive") or "off")
+    half_path = os.path.join(capdir, HALF_DIFF_FILE)
+    if os.path.exists(half_path):
+        os.remove(half_path)                 # of an earlier processing
+    # the measured noise of the points, for surface_features: only where the
+    # frames are averaged, and not for scans whose points are moved about
+    # after triangulation (two directions, objects beside the machine)
+    # each line's points spread over the travel of its frames (trial setting)
+    if scan_settings.load().get("frame_dither") and dcfg.get("average") \
+            and man.get("kind") != "cross":
+        man = dict(man, _dither=True)
+    if adaptive in ("maps", "on") and dcfg.get("smooth") and dcfg.get("average") \
+            and man.get("kind") != "cross" and man.get("mount") != "side":
+        man = dict(man, _halves=half_path)
     if man.get("kind") == "cross":
         P, registration, n_shots, signal, colour = _cross_points(capdir, man, signal, log,
                                                                  progress)
@@ -2354,10 +2436,22 @@ def _process_dir(capdir, signal=None, log=print, progress=None, precomputed=None
         log("surface: %d cells in the shadow of drop-offs closed with vertical faces "
             "(%.0f mm2)" % (n_fill, n_fill * dcfg["cell_mm"] ** 2))
     if dcfg.get("smooth"):
-        import scan_settings
         strong = bool(scan_settings.load().get("surface_smooth_strong"))
-        grid = (smooth_surface_strong if strong else smooth_surface)(grid, dcfg["cell_mm"])
-        stats["smooth"] = "strong" if strong else "standard"
+        smoothed = None
+        if man.get("_halves"):
+            try:
+                smoothed = _adaptive_surface(capdir, grid, lo, dcfg, grid_axis, adaptive, stats, log)
+            except Exception as e:
+                log("surface: features not worked out (%s)" % e)
+                stats["features"] = {"error": str(e)}
+            if os.path.exists(half_path):
+                os.remove(half_path)
+        if smoothed is not None:
+            grid = smoothed
+            stats["smooth"] = "adaptive"
+        else:
+            grid = (smooth_surface_strong if strong else smooth_surface)(grid, dcfg["cell_mm"])
+            stats["smooth"] = "strong" if strong else "standard"
     stats["detail"] = detail
     if man.get("edge_enriched"):
         stats["edge_enriched"] = man["edge_enriched"]

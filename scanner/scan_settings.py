@@ -90,6 +90,20 @@ DEFAULTS = {
     # Best detail: smooth the surface harder (sweep.smooth_surface_strong).
     # Flat areas come out flat; real relief under ~0.5 mm is lost with the noise.
     "surface_smooth_strong": False,
+    # Trial (2026-12): at Best detail, work out from the scan itself what is
+    # noise and what is real detail (surface_features) - "off"; "maps" writes
+    # features_*.png and the numbers into the scan's folder and leaves the
+    # surface as it is; "on" also smooths the surface by what was found.
+    # Not for two-direction scans or objects beside the machine yet.
+    "surface_adaptive": "off",
+    # Trial (2026-12): at the detail levels that average frames (Averaged,
+    # Best), spread each line's points over the travel of the frames that
+    # went into it instead of putting them all on the line
+    # (continuous.dithered_stripes): an even cloud, and edges that cross the
+    # sweep at an angle found to a frame's travel instead of a line step
+    # (no stairs), for about 1.4 times the noise per point. Needs three or
+    # more frames per line. Edge enrichment is left out while it is on.
+    "frame_dither": False,
     # Continuous scans below Best detail use one frame in several (a line
     # about every millimetre at Standard). Where two neighbouring lines differ
     # in height by more than edge_enrich_step_mm over more than
