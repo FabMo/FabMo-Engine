@@ -2452,6 +2452,17 @@ def _process_dir(capdir, signal=None, log=print, progress=None, precomputed=None
         else:
             grid = (smooth_surface_strong if strong else smooth_surface)(grid, dcfg["cell_mm"])
             stats["smooth"] = "strong" if strong else "standard"
+    if scan_settings.load().get("edge_subcell"):
+        # edges that cross the grid at an angle, placed between its cells
+        try:
+            import edge_place
+            grid, placed = edge_place.straighten(grid, dcfg["cell_mm"])
+            stats["edges_placed"] = placed
+            log("surface: %d cells of edge placed between the grid's cells (of %d found)"
+                % (placed["placed"], placed["edge_cells"]))
+        except Exception as e:
+            log("surface: edges not placed (%s)" % e)
+            stats["edges_placed"] = {"error": str(e)}
     stats["detail"] = detail
     if man.get("edge_enriched"):
         stats["edge_enriched"] = man["edge_enriched"]

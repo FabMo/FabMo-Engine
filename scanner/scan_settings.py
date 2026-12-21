@@ -104,6 +104,13 @@ DEFAULTS = {
     # (no stairs), for about 1.4 times the noise per point. Needs three or
     # more frames per line. Edge enrichment is left out while it is on.
     "frame_dither": False,
+    # Trial (2026-12): edges of the surface that cross its grid at an angle
+    # (a watch strap, the rim of a part) come out as a staircase, a cell at
+    # a time. On: each such edge is put on the line through its staircase
+    # and the cells beside it get in-between heights (edge_place), so the
+    # viewer, the OBJ and sections show a straight edge. The surface only;
+    # the points are not changed. Walls lean by up to 0.5 mm over their height.
+    "edge_subcell": False,
     # Continuous scans below Best detail use one frame in several (a line
     # about every millimetre at Standard). Where two neighbouring lines differ
     # in height by more than edge_enrich_step_mm over more than
