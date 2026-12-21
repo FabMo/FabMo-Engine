@@ -43,6 +43,7 @@ CHANCE = (1.0, 3.0)        # agreement of the halves, in spreads of chance: none
 RELIEF_WINDOWS_MM = (0.25, 0.6)   # the sizes relief is looked for at
 NULL_SHIFT_CELLS = 5       # lines this far apart share no noise
 DETAIL_MM = 0.3            # detail is what is left after a blur this wide
+DETAIL_MIN_WEIGHT = 0.3    # ... made of at least this share of twice-measured cells on the cell's own side of any step
 STEPS = "light"            # what a step gets: the "light" smoothing or the strong "base"
 BASE_REACH_MM = 1.0        # the strong smoothing's reach ...
 BASE_NOISES = 3.0          # ... and its height tolerance, in noise-widths
@@ -107,9 +108,29 @@ def analyse(a, b, cell):
     # edge-keeping filter: that one cannot tell relief lower than its height
     # tolerance from noise and flattens it (0.15 mm pads came through at a
     # third of their height), which is the very thing to be decided here.
+    #
+    # The blur must not reach across a step, and must not be stretched over
+    # cells it has nothing for: it is a mean of the cells that have both
+    # halves, and beside an edge those are often missing (the frames
+    # disagree there), so the nearest ones can be on the far side of the
+    # edge - table cells beside a hand got the hand's height (hand scan,
+    # 2026-12-21: 1,230 cells up to 65 mm out). Step cells are left out of
+    # it, and a cell where too little of the blur is real (`thin`) gets no
+    # verdict: it comes out as sweep.smooth_surface would have left it, the
+    # same as with this turned off. (Not the light smoothing a step gets:
+    # its height tolerance follows the level-surface noise, and on the
+    # steep skin beside an edge, where most thin cells are, that left the
+    # noise in.)
     sd = DETAIL_MM / cell
-    la = _blur(np.where(both, a, np.nan), sd) - base
-    lb = _blur(np.where(both, b, np.nan), sd) - base
+    src = both & ~step
+    weight = cv2.GaussianBlur(src.astype(np.float32), (0, 0), max(float(sd), 0.3))
+    thin = have & ~step & (weight < DETAIL_MIN_WEIGHT)
+    # What is blurred is each half's difference from the base, not its
+    # height: with step cells left out the blur is one-sided beside them,
+    # and a one-sided mean of heights on a slope is off by the slope times
+    # its lean (0.2-0.5 mm on the steep skin beside the hand's edges).
+    la = np.where(thin, np.nan, _blur(np.where(src, a - base, np.nan), sd))
+    lb = np.where(thin, np.nan, _blur(np.where(src, b - base, np.nan), sd))
     detail = 0.5 * (la + lb)
     dn = 0.5 * (la - lb)                                   # the noise left in the detail
     dn2 = _blur(np.where(step, np.nan, np.minimum(dn * dn, cap)), NOISE_WINDOW_MM / cell)
@@ -138,7 +159,7 @@ def analyse(a, b, cell):
         r2 = sure * r2
         relief2 = np.where(k > keep, r2, relief2)
         keep = np.maximum(keep, k)
-    keep = np.clip(np.nan_to_num(_blur(np.where(have & ~step, keep, np.nan), 1.0), nan=0.0), 0.0, 1.0)
+    keep = np.clip(np.nan_to_num(_blur(np.where(have & ~step & ~thin, keep, np.nan), 1.0), nan=0.0), 0.0, 1.0)
     detail = np.where(np.isfinite(detail), detail, mean - base).astype(np.float32)  # seen by one half only
     # at a step a blur would smear the edge: there the detail is the
     # edge-keeping light smoothing's, all of it
@@ -148,12 +169,15 @@ def analyse(a, b, cell):
         keep = np.where(step, 1.0, keep)
     else:                                                  # "base": the strong smoothing as it is
         keep = np.where(step, 0.0, keep)
+    if thin.any():
+        detail = np.where(thin, sweep.smooth_surface(mean, cell) - base, detail)
+        keep = np.where(thin, 1.0, keep)
     keep = np.where(have, keep, 0.0).astype(np.float32)
 
     btx, bty = sweep.local_tilt(base, cell)
     kind = np.full(mean.shape, PLAIN, np.uint8)
     kind[np.hypot(btx, bty) > SLOPED_FROM] = SLOPED
-    kind[keep > 0.5] = RELIEF
+    kind[(keep > 0.5) & ~thin] = RELIEF                    # thin: nothing was found out, not relief
     kind[step] = STEP
     kind[~have] = EMPTY
     return {"mean": mean, "noise": np.sqrt(noise2), "relief": np.sqrt(relief2).astype(np.float32),
