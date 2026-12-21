@@ -1729,7 +1729,14 @@
             "clip_y": "Clip Y",
             "clip_z": "Clip Z",
             "measured": "Measured",
-            "measured_title": "The bit length recorded by Measure Tool"
+            "measured_title": "The bit length recorded by Measure Tool",
+            "clip_edit": "Change this clip's location",
+            "clip_edit_undo": "Put this clip's location back",
+            "clip_note": "Clip locations come from calibration. Change one by a small amount only: at a wrong location the tool holder will hit the clip.",
+            "clip_bad": "Enter a number for each clip location being changed.",
+            "clip_busy": "Clip locations can only be changed while the tool is idle.",
+            "clip_big": "A clip location is changing by more than {limit}. Check the numbers, then press Save Anyway.",
+            "save_anyway": "Save Anyway"
         },
         "tc_mode": {
             "manual_title": "Manual Tool Change",
