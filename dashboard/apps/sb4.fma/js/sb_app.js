@@ -139,10 +139,29 @@ function setSafeCmdFocus(site) {     // too easy to walk on Manual Keypad (not s
         //  $("#fi_1").focus();
         return;
     }
-    if (globals.INject_inputbox_open) {
-        $("#insert-input").focus();
-    } else {
-        $("#cmd-input").focus();
+    // Take the keyboard without moving the page: the user may be working in a
+    // card further down, and a plain focus() scrolls the command line back
+    // into view under them. The line is brought into view when a key is
+    // actually typed into it (init_setActions.js).
+    sb4FocusQuietly(document.getElementById(globals.INject_inputbox_open ? "insert-input" : "cmd-input"));
+}
+
+function sb4FocusQuietly(el) {
+    if (!el || document.activeElement === el) { return; }
+    try {
+        el.focus({ preventScroll: true });
+    } catch (e) {
+        el.focus();
+    }
+}
+
+// Bring a field into view if any of it is off screen (no movement if it is all showing)
+function sb4ShowField(el) {
+    if (!el || !el.getBoundingClientRect) { return; }
+    var r = el.getBoundingClientRect();
+    var h = window.innerHeight || document.documentElement.clientHeight;
+    if (r.top < 0 || r.bottom > h) {
+        el.scrollIntoView({ block: "center" });
     }
 }
 

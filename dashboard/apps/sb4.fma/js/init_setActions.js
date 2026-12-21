@@ -395,6 +395,15 @@ $(document).ready(function () {
         updateCmdCaret();
     }
 
+    // The command line takes the keyboard back without scrolling to itself (setSafeCmdFocus), so
+    // it can hold focus while out of sight. A character typed into it brings it into view.
+    $("#cmd-input, #insert-input").on("keydown", function (event) {
+        if (event.ctrlKey || event.metaKey || event.altKey) { return; }
+        if (event.key && (event.key.length === 1 || event.key === "Backspace")) {
+            sb4ShowField(this);
+        }
+    });
+
     $("#cmd-input").keydown(function (event) {
         if (!this.readOnly) {                        // touch/pen: field is natively editable
             return;
