@@ -179,3 +179,97 @@ describe("restoring a saved position (instance config)", () => {
         });
     });
 });
+
+describe("rotaryAngleTurns", () => {
+    test("angle is always 0 up to 360; turns carry the rest", () => {
+        expect(u.rotaryAngleTurns(756)).toEqual({ turns: 2, angle: 36 });
+        expect(u.rotaryAngleTurns(36)).toEqual({ turns: 0, angle: 36 });
+        expect(u.rotaryAngleTurns(0)).toEqual({ turns: 0, angle: 0 });
+        expect(u.rotaryAngleTurns(360)).toEqual({ turns: 1, angle: 0 });
+        expect(u.rotaryAngleTurns(-90)).toEqual({ turns: -1, angle: 270 });
+        expect(u.rotaryAngleTurns(-360)).toEqual({ turns: -1, angle: 0 });
+        expect(u.rotaryAngleTurns(-7465.9)).toEqual({ turns: -21, angle: 94.1 });
+    });
+
+    test("a hair under a whole turn is that turn, not 360", () => {
+        expect(u.rotaryAngleTurns(359.9999999)).toEqual({ turns: 1, angle: 0 });
+        expect(u.rotaryAngleTurns(-0.0000001)).toEqual({ turns: 0, angle: 0 });
+    });
+
+    test("turns * 360 + angle is the position", () => {
+        [-131600.123, 9242.5, 400, -361, 719.99999].forEach((v) => {
+            var r = u.rotaryAngleTurns(v);
+            expect(r.turns * 360 + r.angle).toBeCloseTo(v, 4);
+            expect(r.angle).toBeGreaterThanOrEqual(0);
+            expect(r.angle).toBeLessThan(360);
+        });
+    });
+
+    test("not a number", () => {
+        [undefined, null, NaN, "x"].forEach((v) => expect(u.rotaryAngleTurns(v)).toBeNull());
+    });
+});
+
+describe("ZR (drop whole turns)", () => {
+    var zero = require("../runtime/opensbp/commands/zero");
+
+    // Run ZR against a fake runtime; resolves to the g-code emitted and the offsets set.
+    function runZR(cache, MPO) {
+        return new Promise(function (resolve) {
+            var out = { gcode: [], g55: null };
+            var saved = global.CUR_RUNTIME;
+            var runtime = {
+                emit_gcode: function (line) {
+                    out.gcode.push(line);
+                    return Promise.resolve();
+                },
+            };
+            global.CUR_RUNTIME = runtime; // machineLoc reaches the runtime through the global
+            var config = require("../config");
+            var savedDriver = config.driver;
+            config.driver = {
+                _cache: cache,
+                setManyWrapper: function (data) {
+                    out.g55 = data;
+                    return Promise.resolve();
+                },
+            };
+            // As in the engine: the G2 driver calls the "mpo" callback bound to itself, and
+            // carries the config tree and the current runtime.
+            var self = {
+                driver: {
+                    config: { machine: { _cache: { units: "in" } }, driver: { _cache: cache } },
+                    CUR_RUNTIME: runtime,
+                    get: function (key, cb) {
+                        cb.call(this, null, MPO);
+                    },
+                },
+            };
+            zero.ZR.call(self, [], function () {
+                global.CUR_RUNTIME = saved;
+                config.driver = savedDriver;
+                out.self = self.driver;
+                resolve(out);
+            });
+        });
+    }
+
+    test("B at -7465.9: reads 94.1 afterwards, machine position reduced, nothing else touched", () => {
+        var cache = { aam: 0, bam: 1, cam: 0, g55a: 0, g55b: 100, g55c: 0 };
+        return runZR(cache, { x: 1, y: 2, z: 3, a: 0, b: -7365.9, c: 0 }).then(function (out) {
+            // machine -7365.9 reduces to -165.9; location 94.1 = -165.9 - g55b
+            expect(out.gcode[0]).toBe("G28.3 B-165.9");
+            expect(out.g55).toEqual({ g55b: -260 });
+            expect(out.gcode.some((l) => /^G10 L2 P2 B-260 $/.test(l))).toBe(true);
+            expect(out.self.posb).toBe(94.1);
+        });
+    });
+
+    test("axis within its first turn, or not rotary: no change at all", () => {
+        var cache = { aam: 2, bam: 1, cam: 0, g55a: 0, g55b: 0, g55c: 0 };
+        return runZR(cache, { x: 0, y: 0, z: 0, a: 5000, b: 200, c: 5000 }).then(function (out) {
+            expect(out.g55).toBeNull();
+            expect(out.gcode.filter((l) => /G28.3|G10/.test(l))).toEqual([]);
+        });
+    });
+});

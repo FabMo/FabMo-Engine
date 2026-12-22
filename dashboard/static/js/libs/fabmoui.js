@@ -253,6 +253,59 @@ const { last } = require("underscore");
         }
     };
 
+    // Split a rotary position into whole turns and the angle within the turn (0 up to 360,
+    // so -90 is turn -1, 270). Rounded to the 2 places shown first, so 359.999 reads as
+    // 0.00 in the next turn, not 360.00. Same rule as rotaryAngleTurns in the engine's util.js.
+    FabMoUI.prototype.rotaryAngleTurns = function (position) {
+        var value = Number(position);
+        if (position === null || position === undefined || !isFinite(value)) {
+            return null;
+        }
+        value = Number(value.toFixed(2));
+        var turns = Math.floor(value / 360);
+        var angle = Number((value - turns * 360).toFixed(2));
+        if (angle >= 360) {
+            angle = 0;
+            turns += 1;
+        }
+        return { turns: turns, angle: angle };
+    };
+
+    // Show (or clear) the turn count beside a rotary axis read-out. The tag is appended to
+    // the small unit/degree marker that already follows each read-out, so no page markup
+    // changes. Nothing is shown while the axis is within its first turn.
+    //    axis - "a", "b" or "c" (anything else, or a null split, clears)
+    //   split - { turns, angle } from rotaryAngleTurns, or null for a non-rotary axis
+    FabMoUI.prototype.updateTurns = function (axis, split) {
+        if (axis !== "a" && axis !== "b" && axis !== "c") {
+            return;
+        }
+        var text = split && split.turns ? "T" + split.turns : "";
+        this._turnsShown = this._turnsShown || {};
+        var $marks = $("." + axis + "-rotunits, ." + axis + "axis.machine-pos-large .dro-deg");
+        // The markers are rewritten on every status report (see the unit markers above),
+        // so the tag has to be put back each time; skip the work when there is none.
+        if (!text && !this._turnsShown[axis]) {
+            return;
+        }
+        this._turnsShown[axis] = !!text;
+        $marks.find(".dro-turns").remove();
+        if (text) {
+            // Beside a read-out the number is already the angle, so the tag is just "T2".
+            // Beside a Keypad entry box the number is the full value, so the tag spells
+            // out what it comes to: "= T2 36.00".
+            var full = "= " + text + " " + split.angle.toFixed(2);
+            $marks.each(function () {
+                var besideEntry = $(this).siblings("input").length > 0;
+                $(this).append(
+                    $("<span>")
+                        .addClass("dro-turns")
+                        .text(besideEntry ? full : text)
+                );
+            });
+        }
+    };
+
     FabMoUI.prototype.updateStatusContent = function (status) {
         // Kept so a spinner clear that came too soon can redraw from the latest status (clearSpinners)
         this._lastStatusDrawn = status;
@@ -355,7 +408,20 @@ const { last } = require("underscore");
                 } catch (e) {
                     var posText = (pos + "." + pos + pos + pos).toUpperCase();
                 }
-                that.updateText($("." + pos), posText);
+                // A rotary axis reads as the angle within the turn (0 to 360) plus a
+                // count of whole turns, eg: 756 shows as 36.00 T2. Only the read-outs
+                // change: the Keypad entry boxes keep the full value, because Go To and
+                // Set send whatever is in every box and commands count total degrees.
+                var split = axDigits === 2 ? that.rotaryAngleTurns(status[pos]) : null;
+                if (split) {
+                    var $pos = $("." + pos);
+                    that.updateText($pos.filter("input"), posText);
+                    that.updateText($pos.not("input"), split.angle.toFixed(2));
+                    $pos.not("input").attr("title", split.turns ? posText.trim() + "\u00B0 in all" : null);
+                } else {
+                    that.updateText($("." + pos), posText);
+                }
+                that.updateTurns(axis, split);
             } else {
                 if (axis === "a") {
                     $(".a-pad").hide();

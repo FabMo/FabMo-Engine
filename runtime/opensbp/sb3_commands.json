@@ -2062,6 +2062,10 @@
       "cmd": "ZT",
       "name": "Zero Table base coordinates"
    },
+   "ZR": {
+      "cmd": "ZR",
+      "name": "Zero Rotations (drop whole turns from rotary axes, keeping the angle)"
+   },
    "SA": {
       "cmd": "SA",
       "name": "Set to Absolute mode"
