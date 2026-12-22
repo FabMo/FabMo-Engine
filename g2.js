@@ -2463,6 +2463,8 @@ G2.prototype._axisModes = function () {
 
 // Set the position of the motion system using the G28.3 code (on start)
 // position - An object mapping axes to position values. Axes that are not included will not be updated.
+// For why a rotary axis's position is reduced to within one turn before it gets here, and
+// what G2's 32-bit floats do to a long rotary run, see doc/rotary_axis_precision.md.
 G2.prototype.setMachinePosition = function (position, callback) {
     var axes = ["x", "y", "z", "a", "b", "c"];
     var gcodes = new stream.Readable();
