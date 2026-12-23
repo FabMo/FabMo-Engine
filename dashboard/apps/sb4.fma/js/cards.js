@@ -1956,6 +1956,21 @@ function toolTable() {
     return (t && t[unitIdx()]) || {};
 }
 
+// Split a rotary position into whole turns and the angle within the turn (0 up to
+// 360, so -90 is turn -1, 270), rounded to the 2 places shown. Same rule as the
+// dashboard read-outs (fabmoui.js rotaryAngleTurns). Null if not a number.
+function rotaryAngleTurns(position) {
+    if (typeof position !== "number" || !isFinite(position)) return null;
+    var value = Number(position.toFixed(2));
+    var turns = Math.floor(value / 360);
+    var angle = Number((value - turns * 360).toFixed(2));
+    if (angle >= 360) {
+        angle = 0;
+        turns += 1;
+    }
+    return { turns: turns, angle: angle };
+}
+
 function fmt(v) {
     if (typeof v !== "number" || !isFinite(v)) return "—";
     return v.toFixed(state.unit === "mm" ? 2 : 3);
@@ -2196,7 +2211,18 @@ function renderPosition() {
     ["a", "b"].forEach(function (ax) {
         var mode = state.axisModes[ax];
         $("#posrow-" + ax).prop("hidden", !mode);
-        $("#unit-" + ax).text(mode && mode !== 2 ? "\u00b0" : "");
+        // A rotary axis reads as the angle within the turn plus a count of whole
+        // turns (756 shows as 36.00 with T2 after the degree mark), as on the
+        // dashboard read-outs; the full value is the tooltip.
+        var split = Number(mode) === 1 ? rotaryAngleTurns(state.pos[ax]) : null;
+        if (split) {
+            $("#pos-" + ax)
+                .text(split.angle.toFixed(2))
+                .attr("title", split.turns ? state.pos[ax].toFixed(2) + "\u00b0 in all" : null);
+        } else {
+            $("#pos-" + ax).removeAttr("title");
+        }
+        $("#unit-" + ax).text((mode && mode !== 2 ? "\u00b0" : "") + (split && split.turns ? " T" + split.turns : ""));
     });
     $("#units-label").text(state.unit);
     $(".st-units").text(state.unit);

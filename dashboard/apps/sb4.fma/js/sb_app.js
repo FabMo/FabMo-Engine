@@ -310,6 +310,7 @@ function processCommandInput(command) {
         case "Z5":
         case "Z6":
         case "ZT":    
+        case "ZR":
         case "C1":
         case "C2":
         case "C3":

@@ -554,6 +554,27 @@ var rotaryRebase = function (mpo) {
     return { position: Number((value - shift).toFixed(5)), shift: shift };
 };
 
+// Split a rotary position into whole turns and the angle within the turn.
+// The angle is always 0 up to (not including) 360, so -90 is turn -1, 270 degrees.
+// Rounded to 5 places first so that a value a hair under a whole turn does not
+// come out as "360" less a rounding error.
+//   position - degrees
+// Returns { turns: whole turns (may be negative), angle: 0 <= angle < 360 }, or null if not a number
+var rotaryAngleTurns = function (position) {
+    var value = Number(position);
+    if (position === null || position === undefined || !isFinite(value)) {
+        return null;
+    }
+    value = Number(value.toFixed(5));
+    var turns = Math.floor(value / ROTARY_TURN);
+    var angle = Number((value - turns * ROTARY_TURN).toFixed(5));
+    if (angle >= ROTARY_TURN) {
+        angle = 0;
+        turns += 1;
+    }
+    return { turns: turns || 0, angle: angle || 0 }; // "|| 0" turns a negative zero into plain 0
+};
+
 // Rotary axes whose machine position is beyond what G2 can hold to the step.
 //         mpo - machine position object from G2, eg: {a:0, b:-131600, c:0}
 //   g2Config  - the driver config values (axis modes "aam".., motor maps "1ma".., steps per unit "1su"..)
@@ -859,6 +880,7 @@ exports.unitType = unitType;
 exports.isLinearAxisMode = isLinearAxisMode;
 exports.isRotaryAxisMode = isRotaryAxisMode;
 exports.rotaryRebase = rotaryRebase;
+exports.rotaryAngleTurns = rotaryAngleTurns;
 exports.rotaryAxesPastStepLimit = rotaryAxesPastStepLimit;
 exports.ROTARY_STEP_LIMIT = ROTARY_STEP_LIMIT;
 exports.driverLengthScale = driverLengthScale;

@@ -39,6 +39,28 @@ function rebaseRotary(args, MPO, axis, axisMode) {
     }
 }
 
+// ZR - drop the whole turns from the location of a rotary axis. The axis keeps its angle
+// (36 degrees stays 36 degrees) but is no longer 2, or 26, turns away from zero, so a move
+// back to 0 is less than a turn instead of an unwind. Nothing moves.
+// The current location is worked out from the same machine position read that the offset
+// will be computed from (location = machine position - offset), not from a status report.
+//   args     - the 12-parameter location array; the location slot is filled in here
+//   MPO      - machine positions from G2
+//   axis     - "a", "b" or "c"
+//   axisMode - G2 axis mode for that axis (aam/bam/cam)
+//   offset   - the current g55 offset for that axis
+function dropTurns(args, MPO, axis, axisMode, offset) {
+    var lower = { a: 3, b: 4, c: 5 }[axis];
+    if (!u.isRotaryAxisMode(axisMode) || typeof offset !== "number" || !isFinite(offset)) {
+        return;
+    }
+    var split = u.rotaryAngleTurns(MPO[axis] - offset);
+    if (split && split.turns !== 0) {
+        log.info("Rotary " + axis.toUpperCase() + ": dropping " + split.turns + " turn(s); location now " + split.angle);
+        args[lower] = split.angle;
+    }
+}
+
 // Process G55 Offsets for a location change
 //   * Started first, but this function completed only after Machine Base Location (from upper register) is set with G28.3
 //   ... because the final offset needs to be applied after machine zeroing or location setting (e.g. ZT requires both)
@@ -61,6 +83,13 @@ function offsets(args, callback) {
             var unitConvA = u.isLinearAxisMode(this.config.driver._cache.aam) ? unitConv : 1;
             var unitConvB = u.isLinearAxisMode(this.config.driver._cache.bam) ? unitConv : 1;
             var unitConvC = u.isLinearAxisMode(this.config.driver._cache.cam) ? unitConv : 1;
+
+            // ZR: work out the new location of each rotary axis first (fills args[3..5])
+            if (args.dropTurns) {
+                dropTurns(args, MPO, "a", this.config.driver._cache.aam, this.config.driver._cache.g55a);
+                dropTurns(args, MPO, "b", this.config.driver._cache.bam, this.config.driver._cache.g55b);
+                dropTurns(args, MPO, "c", this.config.driver._cache.cam, this.config.driver._cache.g55c);
+            }
 
             // Take whole turns out of the machine position of any rotary axis being set (fills args[9..11])
             rebaseRotary(args, MPO, "a", this.config.driver._cache.aam);
