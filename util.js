@@ -575,6 +575,28 @@ var rotaryAngleTurns = function (position) {
     return { turns: turns || 0, angle: angle || 0 }; // "|| 0" turns a negative zero into plain 0
 };
 
+// The first G2 firmware that rolls a rotary axis over inside the controller and keeps its
+// step counts small, so a long way turned no longer costs precision (see
+// doc/rotary_axis_precision.md).
+var ROTARY_ROLLOVER_FIRMWARE = [101, 57, 69];
+
+// True if this firmware version has rotary roll-over.
+//   version - firmware version string, eg: "101.57.69", "v101.57.69" or "101.57.70-3-g1a2b3c"
+// An unknown or unreadable version counts as not having it.
+var firmwareHasRotaryRollover = function (version) {
+    var match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(version || "").trim());
+    if (!match) {
+        return false;
+    }
+    for (var i = 0; i < 3; i++) {
+        var part = Number(match[i + 1]);
+        if (part !== ROTARY_ROLLOVER_FIRMWARE[i]) {
+            return part > ROTARY_ROLLOVER_FIRMWARE[i];
+        }
+    }
+    return true;
+};
+
 // Rotary axes whose machine position is beyond what G2 can hold to the step.
 //         mpo - machine position object from G2, eg: {a:0, b:-131600, c:0}
 //   g2Config  - the driver config values (axis modes "aam".., motor maps "1ma".., steps per unit "1su"..)
@@ -882,6 +904,7 @@ exports.isRotaryAxisMode = isRotaryAxisMode;
 exports.rotaryRebase = rotaryRebase;
 exports.rotaryAngleTurns = rotaryAngleTurns;
 exports.rotaryAxesPastStepLimit = rotaryAxesPastStepLimit;
+exports.firmwareHasRotaryRollover = firmwareHasRotaryRollover;
 exports.ROTARY_STEP_LIMIT = ROTARY_STEP_LIMIT;
 exports.driverLengthScale = driverLengthScale;
 exports.diskSync = diskSync;
