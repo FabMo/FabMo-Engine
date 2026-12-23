@@ -2221,6 +2221,24 @@ G2.prototype.command = function (obj) {
     this.sendMore();
 };
 
+// Send one JSON command to G2 right now, bypassing command_queue.
+//
+// command() queues, and sendMore() sends nothing while pause_flag is set, so a
+// queued command issued during a feedhold only reaches G2 after the resume.
+// That is wrong for something that must happen BECAUSE of the hold (turning a
+// laser off). G2 treats a line starting with "{" as a control and acts on it
+// during a hold. Same accounting as _sendSilentProbe: the reply is not a
+// completed g-code line, so _ignored_responses is incremented.
+// Returns false when there is no open port (nothing was sent).
+G2.prototype.commandNow = function (obj) {
+    if (!this.connected || !this._serialPort || !this._serialPort.isOpen) {
+        return false;
+    }
+    this._ignored_responses += 1;
+    this._write(JSON.stringify(obj) + "\n", function () {});
+    return true;
+};
+
 // Velocity-mode jog (CYCLE_JGV in firmware ≥ this build).
 // Sends per-axis target velocities directly to G2's velocity-jog cycle.
 //

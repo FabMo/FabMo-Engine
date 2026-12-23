@@ -1977,6 +1977,7 @@ Machine.prototype.setState = function (source, newstate, stateinfo) {
                             this.driver.command({ out1: 0 });
                             this.driver.command({ out2: 0 });
                             this.driver.command({ out4: 0 }); // Permissive relay
+                            this.laserOff("idle");
                             outputPolicy.onFileEnd(this); // Configurable per-output file-end policy (skips 1/2/4)
                             this.driver.command({ gc: "m30" }); // Generate End
                             log.debug("call MPO from machine");
@@ -2026,6 +2027,9 @@ Machine.prototype.setState = function (source, newstate, stateinfo) {
                 if (this.status.state != newstate) {
                     //set driver in paused state
                     this.driver.pause_hold = true;
+                    // A stopped head with the beam on burns one spot. Not restored on
+                    // resume: see laserOff.
+                    this.laserOff("paused");
                     // Save the position to the instance configuration.  See note above.
                     this.driver.get("mpo", function (err, mpo) {
                         if (config.instance) {
@@ -2204,8 +2208,43 @@ Machine.prototype.pause = function (callback) {
     }
 };
 
+// Laser PWM output on the sbv300 laser firmware (G2 output 15; see
+// FabMo-G2-Core settings_shopbot_sbv300.h, LASER_FIRE_PIN_NUMBER).
+var LASER_PWM_OUTPUT = 15;
+
+// Turn the laser PWM output off, now. Does nothing unless machine.features.laser
+// is on, so machines without a laser (and firmware without output 15) see no
+// new traffic.
+//
+// Called when the tool stops moving for a reason the file did not plan: a pause
+// or feedhold (incl. stop/interlock/limit inputs), a quit, and the return to
+// idle. Sent with driver.commandNow because queued commands are held back for
+// the length of a feedhold.
+//
+// The duty is NOT put back on resume. A file that drives the output itself
+// (M100 ({out15:n})) continues with the beam off after a pause; the firmware's
+// laser toolhead (tool 5, M4) fires from motion and is not affected by this.
+Machine.prototype.laserOff = function (reason) {
+    var features = config.machine && config.machine.get && config.machine.get("features");
+    if (!features || !features.laser) {
+        return;
+    }
+    if (!this.driver || typeof this.driver.commandNow !== "function") {
+        return;
+    }
+    var cmd = {};
+    cmd["out" + LASER_PWM_OUTPUT] = 0;
+    if (this.driver.commandNow(cmd)) {
+        log.info("Laser output off (" + reason + ")");
+    } else {
+        log.warn("Laser output off (" + reason + ") could not be sent: no connection to G2");
+    }
+};
+
 // Quit
 Machine.prototype.quit = function (callback) {
+    // First thing, before anything that can return early or wait on G2.
+    this.laserOff("quit");
     // Release Pause hold if present
     this.driver.pause_hold = false;
     this.status.inFeedHold = false;
