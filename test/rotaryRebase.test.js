@@ -273,3 +273,23 @@ describe("ZR (drop whole turns)", () => {
         });
     });
 });
+
+describe("firmwareHasRotaryRollover", () => {
+    test("true from 101.57.69 on, in any of the forms the version comes in", () => {
+        expect(u.firmwareHasRotaryRollover("101.57.69")).toBe(true);
+        expect(u.firmwareHasRotaryRollover("v101.57.69")).toBe(true);
+        expect(u.firmwareHasRotaryRollover("101.57.69-2-g1a2b3c4-dirty")).toBe(true);
+        expect(u.firmwareHasRotaryRollover("101.57.70")).toBe(true);
+        expect(u.firmwareHasRotaryRollover("101.58.01")).toBe(true);
+        expect(u.firmwareHasRotaryRollover("102.00.00")).toBe(true);
+    });
+
+    test("false for earlier firmware and for a version that cannot be read", () => {
+        expect(u.firmwareHasRotaryRollover("101.57.68")).toBe(false);
+        expect(u.firmwareHasRotaryRollover("101.56.99")).toBe(false);
+        expect(u.firmwareHasRotaryRollover("100.99.99")).toBe(false);
+        expect(u.firmwareHasRotaryRollover(null)).toBe(false);
+        expect(u.firmwareHasRotaryRollover("")).toBe(false);
+        expect(u.firmwareHasRotaryRollover("unknown")).toBe(false);
+    });
+});

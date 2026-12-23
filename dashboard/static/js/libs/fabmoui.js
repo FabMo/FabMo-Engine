@@ -271,9 +271,11 @@ const { last } = require("underscore");
         return { turns: turns, angle: angle };
     };
 
-    // Show (or clear) the turn count beside a rotary axis read-out. The tag is appended to
-    // the small unit/degree marker that already follows each read-out, so no page markup
-    // changes. Nothing is shown while the axis is within its first turn.
+    // Show (or clear) the turn count of a rotary axis. The read-outs (top bar and large DRO)
+    // have a place for it in the page: <span class="a-turns">, which gets "T2". Nothing is
+    // shown while the axis is within its first turn. Beside a Keypad entry box the number
+    // is the full value, so there the tag spells out what it comes to ("= T2 36.00") and
+    // is appended to the unit marker that follows the box.
     //    axis - "a", "b" or "c" (anything else, or a null split, clears)
     //   split - { turns, angle } from rotaryAngleTurns, or null for a non-rotary axis
     FabMoUI.prototype.updateTurns = function (axis, split) {
@@ -281,28 +283,28 @@ const { last } = require("underscore");
             return;
         }
         var text = split && split.turns ? "T" + split.turns : "";
+        var $tags = $("." + axis + "-turns");
+        if ($tags.first().text() !== text) {
+            $tags.text(text);
+        }
         this._turnsShown = this._turnsShown || {};
-        var $marks = $("." + axis + "-rotunits, ." + axis + "axis.machine-pos-large .dro-deg");
-        // The markers are rewritten on every status report (see the unit markers above),
-        // so the tag has to be put back each time; skip the work when there is none.
+        // The unit markers are rewritten on every status report (see the unit markers in
+        // updateStatusContent), so the Keypad tag has to be put back each time; skip the
+        // work when there is none.
         if (!text && !this._turnsShown[axis]) {
             return;
         }
         this._turnsShown[axis] = !!text;
+        var $marks = $("." + axis + "-rotunits").filter(function () {
+            return $(this).siblings("input").length > 0;
+        });
         $marks.find(".dro-turns").remove();
         if (text) {
-            // Beside a read-out the number is already the angle, so the tag is just "T2".
-            // Beside a Keypad entry box the number is the full value, so the tag spells
-            // out what it comes to: "= T2 36.00".
-            var full = "= " + text + " " + split.angle.toFixed(2);
-            $marks.each(function () {
-                var besideEntry = $(this).siblings("input").length > 0;
-                $(this).append(
-                    $("<span>")
-                        .addClass("dro-turns")
-                        .text(besideEntry ? full : text)
-                );
-            });
+            $marks.append(
+                $("<span>")
+                    .addClass("dro-turns")
+                    .text("= " + text + " " + split.angle.toFixed(2))
+            );
         }
     };
 
@@ -372,7 +374,10 @@ const { last } = require("underscore");
         // Large DRO: degree mark on rotary rows only (linear A/B/C get none;
         // their unit is in the header bar)
         ["a", "b", "c"].forEach(function (ax) {
-            $("." + ax + "axis.machine-pos-large .dro-deg").text(that.tool.config.driver[ax + "am"] === 1 ? "\u00B0" : "");
+            var rotary = that.tool.config.driver[ax + "am"] === 1;
+            $("." + ax + "axis.machine-pos-large .dro-deg").text(rotary ? "\u00B0" : "");
+            // dro-rotary makes room right of the number for the degree mark and turn count
+            $("." + ax + "axis.machine-pos-large").toggleClass("dro-rotary", rotary);
         });
 
         // What follows is a bit of a kludge to make sure key display items keep updated
@@ -415,7 +420,16 @@ const { last } = require("underscore");
                 var split = axDigits === 2 ? that.rotaryAngleTurns(status[pos]) : null;
                 if (split) {
                     var $pos = $("." + pos);
-                    that.updateText($pos.filter("input"), posText);
+                    // The entry box is written only when the position has changed, never on
+                    // the once-a-second refresh, or it would wipe out what is being typed
+                    // for Go To or Set. (The linear boxes get the same from updateText,
+                    // which sees no change while the read-outs are unchanged.)
+                    that._entryShown = that._entryShown || {};
+                    var $entry = $pos.filter("input");
+                    if (that._entryShown[pos] !== posText && !$entry.is(":focus")) {
+                        that._entryShown[pos] = posText;
+                        $entry.val(posText);
+                    }
                     that.updateText($pos.not("input"), split.angle.toFixed(2));
                     $pos.not("input").attr("title", split.turns ? posText.trim() + "\u00B0 in all" : null);
                 } else {

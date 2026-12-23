@@ -1921,6 +1921,11 @@ Machine.prototype.getRuntime = function (name) {
 Machine.prototype._warnRotaryPrecision = function (mpo) {
     var past;
     try {
+        // Firmware from 101.57.69 rolls rotary axes over itself: nothing to warn about.
+        // (engine is required here, not at the top: engine.js requires this file.)
+        if (u.firmwareHasRotaryRollover((require("./engine").firmware || {}).version)) {
+            return;
+        }
         past = u.rotaryAxesPastStepLimit(mpo, config.driver._cache);
     } catch (e) {
         return;

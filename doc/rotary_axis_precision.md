@@ -4,12 +4,10 @@ Notes for developers on why a rotary axis (A, B or C) could go rough after many
 turns, what the engine and firmware now do about it, and what is still open.
 Written December 2026.
 
-**Status when written.** The engine work in "Engine: first round" is merged and
-was tested on a physical tool. The engine read-out and `ZR` command, and both
-firmware changes, were committed on branches (`th_rotary_turns` in FabMo-Engine,
-`th_rotary_rollover` in FabMo-G2-Core) and had **not** been run on a controller:
-the firmware was compile-checked and its arithmetic modelled, nothing more.
-Update this note when that changes.
+**Status (23 December 2026).** All of the engine work is merged. The firmware
+changes shipped as build **101.57.69** (in the engine as of PR #1709) and are
+under test on a physical tool; the tests listed under "Still open" are not all
+done. Update this note when that changes.
 
 ## The problem
 
@@ -43,7 +41,9 @@ Linear axes never get far enough from zero for either to matter.
 - Restoring the saved position at startup or reconnect does the same and shifts
   `g55` to match (`config/instance_config.js`). Work position is unchanged.
 - A one-time warning at idle when a rotary axis is past 2^23 steps of machine
-  position (`machine.js` `_warnRotaryPrecision`).
+  position (`machine.js` `_warnRotaryPrecision`), shown only with firmware
+  older than 101.57.69 (`util.js` `firmwareHasRotaryRollover`): from that build
+  on the firmware rolls over itself and the distance turned costs nothing.
 
 Only axes in rotary mode (`aam`/`bam`/`cam` = 1) are touched.
 
@@ -133,10 +133,6 @@ problem only rotary axes have.
   (watch for a tick or pause at the roll-over); feedhold/resume and stop near a
   roll-over; holding a Keypad direction past 10 turns; `ZB`, `ZR` and Keypad Set
   afterwards; a restart.
-- **The engine warning.** With roll-over firmware, total degrees still grow but
-  no longer cost precision, so `_warnRotaryPrecision` will fire needlessly. It
-  should be switched off for firmware builds that have roll-over once that build
-  has a number.
 - **Radius mode (3).** The engine-side rebase covers rotary mode (1) only. The
   firmware roll-over covers both.
 - **Continuous spinning** (lathe-style, e.g. turning a bat). Deferred. Coordinated

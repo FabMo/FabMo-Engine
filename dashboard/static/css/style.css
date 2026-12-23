@@ -558,14 +558,26 @@ box-shadow: 0px 2px 3px 0px rgba(235,228,235,1);
 	text-align: right;
 }
 
-/* Whole-turn count beside a rotary axis read-out ("T2"), added by fabmoui.js
-   (updateTurns) inside the unit/degree marker that follows the number. */
+/* Whole-turn count beside a rotary axis read-out ("T2"); fabmoui.js
+   (updateTurns) fills it. */
 .dro-turns {
-	margin-left: 0.35em;
-	font-size: 0.85em;
 	font-weight: bold;
 	text-transform: none;
 	white-space: nowrap;
+	color: #fff;
+}
+/* Top bar: in line after the degree mark (which is absolute, 10px wide) */
+.machine-pos .dro-turns {
+	font-size: 12px;
+	margin-left: 9px;
+}
+.machine-pos .dro-turns:empty {
+	display: none;
+}
+/* Keypad: after the entry box, "= T2 36.00" */
+.read-out-container .dro-turns {
+	margin-left: 0.35em;
+	font-size: 0.85em;
 	opacity: 0.8;
 }
 
@@ -603,18 +615,39 @@ box-shadow: 0px 2px 3px 0px rgba(235,228,235,1);
 }
 /* No per-axis unit marks here: the units live in the header bar above
    (#dro-header), and the numbers stay full size so they read from across
-   the shop. nowrap on the label (above) keeps a wide rotary value from
-   dropping to a second line. Rotary A/B/C rows get a small degree mark
-   tucked into the row's right padding (absolute: takes no space, so the
-   numbers stay column-aligned with X/Y/Z); fabmoui.js fills it. */
-.machine-pos-large .dro-deg {
-	float: none;
-	position: absolute;
-	right: 1px;
-	top: 7px;
-	font-size: 1.1rem;
+   the shop. nowrap on the label (above) keeps a wide value from dropping to
+   a second line. A rotary A/B/C row (dro-rotary, set by fabmoui.js) reads
+   two characters further left; the space that opens on the right holds the
+   degree mark, directly after the number, and the turn count ("T2"). */
+.machine-pos-large .dro-tail {
+	display: none;
+}
+.machine-pos-large.dro-rotary .dro-tail {
+	display: block;
+	/* two digit places of the label font, reaching 6px into the row's right
+	   padding; a long turn count (T-365) widens it and the number gives way */
+	min-width: calc(2ch + 6px);
+	margin-right: -6px;
 	line-height: 1;
+	text-align: left;
+}
+.machine-pos-large .dro-tail span {
+	float: none;
+	display: inline-block;
+	position: relative;
+	vertical-align: top;
+	line-height: 1;
+}
+.machine-pos-large .dro-deg {
+	top: 11px;
+	width: 11px;
+	font-size: 1.1rem;
 	color: #e6e6e6;
+}
+.machine-pos-large .dro-tail .dro-turns {
+	top: 3px;
+	font-family: Arial, Helvetica, sans-serif;
+	font-size: 1rem;
 }
 /* The header bar's tip opens downward (no room above, under the top bar);
    keep its arrow on the right-anchored balloon */
