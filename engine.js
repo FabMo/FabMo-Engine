@@ -1312,7 +1312,6 @@ Engine.prototype.start = function (callback) {
 
                 // Configure authentication
                 log.info("Configuring authentication...");
-                log.info("Secret Key: " + this.auth_secret.slice(0, 5) + "..." + this.auth_secret.slice(-5));
                 server.cookieSecret = this.auth_secret;
                 server.use(
                     sessions({
@@ -1325,7 +1324,8 @@ Engine.prototype.start = function (callback) {
                         cookie: {
                             maxAge: 31 * 24 * 60 * 60 * 1000, // duration of the cookie in milliseconds, defaults to duration above
                             ephemeral: false,
-                            httpOnly: false, // when true, cookie is not accessible from javascript
+                            httpOnly: true, // page scripts never read it; keeps an injected script from stealing the login
+                            sameSite: "lax", // not sent with POSTs from other sites
                             secure: false, // when true, cookie will only be sent over SSL. use key 'secureProxy' instead if you handle SSL not in your node process
                         },
                     })
@@ -1335,6 +1335,7 @@ Engine.prototype.start = function (callback) {
                 // Operator accounts: refuse settings-changing routes (see
                 // operatorGate in authentication.js). Must sit after
                 // passport.session() so req.user is populated.
+                server.use(authentication.apiGate);
                 server.use(authentication.operatorGate);
 
                 // gzipping is a typical way to speed up network operations

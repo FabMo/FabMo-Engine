@@ -64,6 +64,11 @@ var get_status = function (req, res, next) {
 var get_config = function (req, res, next) {
     var retval = {};
     retval.engine = config.engine.getData();
+    // The hotspot password is only for people who have logged in.
+    if (!require("../authentication").isTrustedRequest(req)) {
+        retval.engine = Object.assign({}, retval.engine);
+        delete retval.engine.password;
+    }
     retval.driver = config.driver.getData();
     retval.opensbp = config.opensbp?.getData();
     retval.machine = config.machine.getData();
