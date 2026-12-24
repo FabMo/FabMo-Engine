@@ -146,6 +146,20 @@ connected and dropped with socket.io's reason (`noteClient`, called from
 `routes/websocket.js`). It must not include wifi passwords, the list of
 visible or remembered networks, or full hardware addresses.
 
+## Planning report (how fast a file will really run)
+
+`runtime/planner_model.js` predicts the speed G2 will run a file at from the
+path, the jerk settings and `jt` — on a file of many short moves (3D finish,
+raster) that is far below the feed in the file. It runs in the simulation
+worker with the bounds scan when a job is submitted and is stored on the job
+as `planning`; `GET /job/:id/planning?refresh=1` works it out again with the
+current settings. The Job Manager shows a note on the next job only when the
+planner, not the feed, sets the pace. It is a report: it must not change a
+setting or a file. Arcs, rotary moves and G91 files are reported as not
+supported, not guessed at. The model's constants come from FabMo-G2-Core
+(`MIN_SEGMENT_MS`, the junction and ramp formulas); a firmware change to those
+needs the same change here.
+
 ## Status pipeline (G2 → browser) — the classic silent failure
 
 ```

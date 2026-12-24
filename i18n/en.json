@@ -1064,6 +1064,16 @@
             "add_to_queue": "Add To Queue",
             "restart_from_last_line": "Restart from Last Line"
         },
+        "planning": {
+            "speed": "Expected to cut at about {mean} {unit} on average, not the {feed} {unit} in the file. About {time} in all.",
+            "suggestion": "A feed of {feed} {unit} would run more evenly and take about {extra} longer.",
+            "settings": "Worked out for XY jerk {jerk_xy}, Z jerk {jerk_z}, jt {jt}.",
+            "jerk_x2": "With twice the jerk: about {time}.",
+            "partial": "Only part of the file could be read.",
+            "seconds": "{s} s",
+            "minutes": "{m} min",
+            "hours_minutes": "{h} h {m} min"
+        },
         "notify": {
             "pendant_submitted": "Pendant submitted: ",
             "pendant_submit_failed": "Pendant submit failed: ",

@@ -29,6 +29,32 @@ function markBoundsFailed(jobId) {
     });
 }
 
+// The settings the planning report (runtime/planner_model.js) is worked out
+// with: what G2 will be using when the file runs.
+function planningSettings() {
+    return {
+        units: config.machine.get("units") === "mm" ? "mm" : "in",
+        jerk_xy: config.opensbp.get("xy_maxjerk"),
+        jerk_z: config.opensbp.get("z_maxjerk"),
+        jt: config.driver.get("jt"),
+        rapid_xy: config.opensbp.get("jogxy_speed"),
+        rapid_z: config.opensbp.get("jogz_speed"),
+    };
+}
+
+// Keep the planning report on the job. It is information for the person
+// running the job; nothing in the engine acts on it.
+function savePlanning(jobId, planning, callback) {
+    db.Job.getById(jobId, function (err, fresh) {
+        if (err || !fresh) return callback && callback(err || new Error("No such job"));
+        planning.at = Date.now();
+        fresh.planning = planning;
+        fresh.save(function (err) {
+            if (callback) callback(err, planning);
+        });
+    });
+}
+
 function analyzeJobBounds(job) {
     if (!job || !job._id) return;
     db.Job.getFileForJobId(job._id, function (err, file) {
@@ -36,9 +62,17 @@ function analyzeJobBounds(job) {
             markBoundsFailed(job._id);
             return log.warn("analyzeJobBounds: file lookup failed: " + (err || "no file"));
         }
-        bounds.computeFileBounds(file.path, function (err, result) {
+        bounds.computeFileBounds(file.path, { planning: planningSettings() }, function (err, result) {
+            var planning = result && result.planning;
             if (err || !result || !result.bounds) {
-                markBoundsFailed(job._id);
+                // One save after the other: each writes the whole job record.
+                if (planning) {
+                    savePlanning(job._id, planning, function () {
+                        markBoundsFailed(job._id);
+                    });
+                } else {
+                    markBoundsFailed(job._id);
+                }
                 log.warn("analyzeJobBounds: " + (err ? err.message : "no motion found in file"));
                 return;
             }
@@ -56,6 +90,10 @@ function analyzeJobBounds(job) {
                 // stays correct after VA/ZT/Z* offset changes (see job_manager.js
                 // and runtime/opensbp/commands/location.js).
                 fresh.bounds = result.bounds;
+                if (planning) {
+                    planning.at = Date.now();
+                    fresh.planning = planning;
+                }
                 fresh.save(function () {});
                 log.info(
                     "Bounds for job " + job._id + ": exceeds=" + check.exceeds +
@@ -66,6 +104,38 @@ function analyzeJobBounds(job) {
         });
     });
 }
+
+// The planning report for a job: how fast G2 will really run the file at the
+// current settings. Stored at submit; ?refresh=1 works it out again (jerk or
+// jt may have been changed since). Read-only: no setting or file is changed.
+// eslint-disable-next-line no-unused-vars
+var getJobPlanning = function (req, res, next) {
+    var refresh = req.query && (req.query.refresh === "1" || req.query.refresh === "true");
+    db.Job.getById(req.params.id, function (err, job) {
+        if (err || !job) {
+            return res.json({ status: "fail", data: { job: String(err || "No such job") } });
+        }
+        if (job.planning && !refresh) {
+            return res.json({ status: "success", data: { planning: job.planning } });
+        }
+        db.Job.getFileForJobId(job._id, function (err, file) {
+            if (err || !file || !file.path) {
+                return res.json({ status: "fail", data: { job: "Job file not found" } });
+            }
+            bounds.computeFileBounds(file.path, { planning: planningSettings() }, function (err, result) {
+                if (err || !result || !result.planning) {
+                    return res.json({
+                        status: "error",
+                        message: err ? err.message : "The file could not be analyzed",
+                    });
+                }
+                savePlanning(job._id, result.planning, function () {
+                    res.json({ status: "success", data: { planning: result.planning } });
+                });
+            });
+        });
+    });
+};
 
 var submitJob = function (req, res, next) {
     upload(req, res, next, function (err, upload) {
@@ -959,6 +1029,7 @@ module.exports = function (server) {
     server.post("/job/:id/file", updateJobFile);
     server.get("/job/:id/gcode", getJobGCode);
     server.post("/job/:id/check_bounds", checkJobBounds);
+    server.get("/job/:id/planning", getJobPlanning);
     server.post("/job/:id", resubmitJob);
     //server.get('/job/:id/thumbnail', getThumbnailImage);
 

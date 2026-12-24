@@ -385,6 +385,8 @@ function setFirstCard(job) {
   // dialog is already open on this job, fill them in as they arrive.
   if (typeof refreshGhostDialog === 'function') { refreshGhostDialog(firstId, job); }
 
+  renderPlanningNote(el, job);
+
   // Reflect persisted repeat state on the toggle button. Stash the count on
   // the button so the modal can pre-fill it. Badge shows remaining count when
   // finite; hidden when null (indefinite) or repeat off.
@@ -459,6 +461,61 @@ function setFirstCard(job) {
     $badge.find('.exceeds-limits-tooltip').text(msgs.join('. '));
     $play.append($badge);
   }
+}
+
+// Planning report (runtime/planner_model.js): the engine works out, when a
+// job is submitted, how fast G2 will really run the file at the current jerk
+// and jt settings. On a file of many short moves that can be far below the
+// feed in the file. This only tells the operator; nothing is changed.
+// Shown only when the planner, not the feed, is what sets the pace.
+var PLANNING_NOTE_RATIO = 1.25; // cutting time at least this much over the ideal
+
+function planningDuration(seconds) {
+  seconds = Math.max(0, Math.round(seconds));
+  if (seconds < 90) { return window.t('job_manager.planning.seconds', { s: seconds }); }
+  var minutes = Math.round(seconds / 60);
+  if (minutes < 60) { return window.t('job_manager.planning.minutes', { m: minutes }); }
+  return window.t('job_manager.planning.hours_minutes', { h: Math.floor(minutes / 60), m: minutes % 60 });
+}
+
+function renderPlanningNote(card, job) {
+  $(card).find('.planning-note').remove();
+  var p = job && job.planning;
+  if (!p || !p.supported || !p.as_written || job.state === 'running') { return; }
+  var w = p.as_written;
+  if (!(w.cut_time_s > w.ideal_cut_time_s * PLANNING_NOTE_RATIO)) { return; }
+  var unit = p.units === 'mm' ? 'mm/s' : 'in/s';
+  var note = document.createElement('div');
+  note.className = 'planning-note';
+
+  var line = document.createElement('div');
+  line.textContent = window.t('job_manager.planning.speed', {
+    mean: w.mean_speed.toFixed(2), feed: w.feed.toFixed(2), unit: unit, time: planningDuration(w.time_s)
+  });
+  note.appendChild(line);
+
+  if (p.suggestion) {
+    var sug = document.createElement('div');
+    sug.textContent = window.t('job_manager.planning.suggestion', {
+      feed: p.suggestion.feed.toFixed(2), unit: unit, extra: planningDuration(Math.max(0, p.suggestion.extra_time_s))
+    });
+    note.appendChild(sug);
+  }
+
+  var s = p.settings || {};
+  var detail = document.createElement('div');
+  detail.className = 'planning-note-detail';
+  var text = window.t('job_manager.planning.settings', { jerk_xy: s.jerk_xy, jerk_z: s.jerk_z, jt: s.jt });
+  var whatIf = p.what_if && p.what_if[0];
+  if (whatIf && whatIf.change === 'jerk_x2') {
+    text += ' ' + window.t('job_manager.planning.jerk_x2', { time: planningDuration(whatIf.time_s) });
+  }
+  if (p.partial) { text += ' ' + window.t('job_manager.planning.partial'); }
+  detail.textContent = text;
+  note.appendChild(detail);
+
+  var after = $(card).find('.description').first();
+  if (after.length) { after.after(note); } else { card.appendChild(note); }
 }
 
 // Mirror of runtime/bounds.js:zCeilingActive: a Z limit input is defined and

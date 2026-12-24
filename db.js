@@ -176,6 +176,11 @@ Job.prototype.clone = function (overrides, callback) {
     if (this.bounds) {
         job.bounds = this.bounds;
     }
+    // Likewise the planning report (runtime/planner_model.js); it records the
+    // settings it was worked out with.
+    if (this.planning) {
+        job.planning = this.planning;
+    }
     job.save(callback);
 };
 
