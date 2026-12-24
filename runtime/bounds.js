@@ -250,10 +250,20 @@ function checkAgainstEnvelope(bounds, envelope, g55, opts) {
 // work in a separate process so a large file does not hold up the engine.
 
 // Compute bounds for a job file (path on disk). Calls back with
-// { bounds, durationMs } or an error.
-function computeFileBounds(filePath, callback) {
+// { bounds, durationMs } or an error. With options.planning (the settings for
+// runtime/planner_model.js) the same pass also returns a `planning` report.
+function computeFileBounds(filePath, options, callback) {
+    if (typeof options === "function") {
+        callback = options;
+        options = {};
+    }
     var kind = path.extname(filePath).toLowerCase() === ".sbp" ? "sbp" : "gcode";
-    require("./sim_service").simulate({ kind: kind, file: filePath, want: { bounds: true } }, callback);
+    var request = { kind: kind, file: filePath, want: { bounds: true } };
+    if (options && options.planning) {
+        request.want.planning = true;
+        request.planning = options.planning;
+    }
+    require("./sim_service").simulate(request, callback);
 }
 
 // Compute bounds for in-memory code (no disk file). Used by the editor-run

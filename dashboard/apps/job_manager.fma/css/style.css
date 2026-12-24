@@ -1116,3 +1116,23 @@ body.operator-mode .edit,
 body.operator-mode .jobActions .editJob {
   display: none !important;
 }
+
+/* Planning report: how fast the file is expected to run (see renderPlanningNote) */
+.planning-note {
+  width: 75%;
+  margin: -1rem 0 1.5rem 0;
+  padding: 6px 10px;
+  border-left: 3px solid #f0ad4e;
+  background: #fff8e8;
+  color: #444;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: normal;
+}
+.planning-note-detail {
+  color: #777;
+  font-size: 12px;
+}
+@media only screen and (max-width: 40em) {
+  .planning-note { width: 55%; }
+}

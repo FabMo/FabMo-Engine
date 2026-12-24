@@ -24,8 +24,9 @@
  *     request:  { kind: "sbp" | "gcode",
  *                 file: path  |  code: string,
  *                 start: { x, y, z },          (sbp only; default 0,0,0)
- *                 want: { gcode: bool, bounds: bool } }
- *     callback: (err, { gcode, bounds, partial, durationMs })
+ *                 want: { gcode: bool, bounds: bool, planning: bool },
+ *                 planning: settings for planner_model.analyze }
+ *     callback: (err, { gcode, bounds, planning, partial, durationMs })
  */
 var fs = require("fs");
 var path = require("path");
@@ -58,6 +59,15 @@ function simulateLocal(req, callback) {
             if (want.bounds) result.bounds = bounds.scanGCodeBounds(gcode || "");
         } catch (e) {
             return callback(e);
+        }
+        if (want.planning) {
+            // A report only. Trouble producing it must not cost the bounds.
+            try {
+                result.planning = require("./planner_model").analyze(gcode || "", req.planning);
+                if (partial && result.planning) result.planning.partial = true;
+            } catch (e) {
+                result.planning = { supported: false, reason: "error", message: e.message };
+            }
         }
         if (want.gcode) result.gcode = gcode;
         result.durationMs = Date.now() - t0;
