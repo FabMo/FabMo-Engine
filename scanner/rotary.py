@@ -627,6 +627,80 @@ def publish(name, scan_name=None, max_points=3000000, log=print, dst=None):
     return dst
 
 
+# ------------------------------------------------------------------- focus
+# The lens focus is fixed (camera_focus: the lens calibration belongs to
+# it), sharp at the table-scan distance. A part on the indexer is usually
+# nearer: on 2026-12-28 the photos of a 90 mm turning were four times less
+# sharp than the lens could give. So the HEAD is raised until the part is
+# at the sharp distance: focus.search finds where the laser line is
+# narrowest, and at every stop of it a photo (laser off, texture exposure)
+# is scored here as well; the head is left where the PHOTO is sharpest when
+# that is a clear peak, since the laser line is found well either way.
+FOCUS_HALF_ROWS = 90      # rows either side of the line that are scored
+FOCUS_PEAK = 1.25         # a clear peak: this much sharper than the worse end of the search
+FOCUS_DIFF_IN = 0.04      # photo and laser heights nearer than this: keep the laser's
+
+
+def photo_sharpness(frame, row, band=0.3):
+    """Mean absolute Laplacian of the picture around image row `row`, in the
+    middle `band` of its width: higher = sharper."""
+    g = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    h, w = g.shape
+    r0, r1 = max(0, int(row) - FOCUS_HALF_ROWS), min(h, int(row) + FOCUS_HALF_ROWS)
+    c0, c1 = int(w * (0.5 - band / 2.0)), int(w * (0.5 + band / 2.0))
+    if r1 - r0 < 20:
+        return None
+    return float(np.abs(cv2.Laplacian(g[r0:r1, c0:c1], cv2.CV_32F, ksize=3)).mean())
+
+
+def focus_photo_hook(fabmo, grab, laser_out, band=0.3):
+    """-> extra(row) for focus.search: one photo with the laser off at the
+    texture exposure, scored around the line's row; the laser and the scan
+    exposure are put back for the next stop."""
+    import camera
+    last = [None]
+
+    def extra(row):
+        row = last[0] if row is None else row
+        if row is None:
+            return {"photo": None}
+        last[0] = row
+        fabmo.set_output(laser_out, 0)
+        try:
+            camera.set_exposure("texture", settle=0.7)
+            frame = grab()
+            return {"photo": photo_sharpness(frame, row, band)}
+        finally:
+            camera.set_exposure("scan", settle=0.7)
+            fabmo.set_output(laser_out, 1)
+    return extra
+
+
+def focus_choice(r):
+    """From a focus.search result with photo scores -> (z, text): the height
+    to scan at. The photo's sharpest stop when it is a clear peak inside the
+    searched range, else the laser's (where the search left the head)."""
+    got = [x for x in r["stops"] if x.get("photo") is not None]
+    if len(got) < 4:
+        return r["z"], "no photo reading; head left where the laser line is sharpest"
+    got.sort(key=lambda x: x["z"])
+    i = max(range(len(got)), key=lambda k: got[k]["photo"])
+    best, ends = got[i], (got[0]["photo"], got[-1]["photo"])
+    text = "photo sharpest at Z %.3f (%.1f; %.1f at the bottom and %.1f at the top of the search)" % (
+        best["z"], best["photo"], ends[0], ends[1])
+    if i == 0:
+        return r["z"], text + " - that is the LOWEST the search went, so the part may still be " \
+            "too far for the photo; head left where the laser line is sharpest"
+    if i == len(got) - 1:
+        return r["z"], text + " - that is the TOP of the travel: the part is nearer than the " \
+            "head can back off; head left where the laser line is sharpest"
+    if best["photo"] < FOCUS_PEAK * min(ends):
+        return r["z"], text + " - no clear peak; head left where the laser line is sharpest"
+    if abs(best["z"] - r["z"]) < FOCUS_DIFF_IN:
+        return r["z"], text + ", the same height as the laser line's"
+    return best["z"], text + "; the laser line is narrowest at Z %.3f. Head put at the photo's height" % r["z"]
+
+
 # ------------------------------------------------- stations, colour, stitching
 TEX_SCALE = 2            # texture cells per radius cell, each way
 DARK_BIAS_MM = 0.06      # the long exposure reads this much low (part1, 2026-12-28)

@@ -136,8 +136,18 @@ def picture(frame, m, band, width=640, strip=120):
     return buf.tobytes() if ok else None
 
 
-def _stop(fabmo, grab, z, colour, band, cal):
-    """Go to z, measure FRAMES frames -> one reading (median of them)."""
+def _stop(fabmo, grab, z, colour, band, cal, extra=None):
+    """Go to z, measure FRAMES frames -> one reading (median of them).
+    extra(row | None) -> dict: further readings taken at this stop, kept
+    with it (row: where the line is in the picture, None when not seen)."""
+    out = _stop_line(fabmo, grab, z, colour, band, cal)
+    if extra is not None:
+        out.update(extra(out.pop("_row", None)) or {})
+    out.pop("_row", None)
+    return out
+
+
+def _stop_line(fabmo, grab, z, colour, band, cal):
     fabmo.goto(z=z)
     time.sleep(SETTLE_S)
     ms, frame, m = [], None, None
@@ -148,13 +158,15 @@ def _stop(fabmo, grab, z, colour, band, cal):
             ms.append(m)
     LAST.update(t=time.time(), jpg=picture(frame, m, band))
     if len(ms) < (FRAMES + 1) // 2:
-        return {"z": round(z, 4), "width": None}
+        return {"z": round(z, 4), "width": None,
+                "_row": float(np.median([x["row"] for x in ms])) if ms else None}
     key = "width_mm" if ms[0]["width_mm"] is not None else "width_px"
     out = {"z": round(z, 4), "width": round(float(np.median([x[key] for x in ms])), 3),
            "width_px": round(float(np.median([x["width_px"] for x in ms])), 2),
            "peak": int(np.median([x["peak"] for x in ms])),
            "clipped": round(float(np.median([x["clipped"] for x in ms])), 3),
-           "unit": "mm" if key == "width_mm" else "px"}
+           "unit": "mm" if key == "width_mm" else "px",
+           "_row": float(np.median([x["row"] for x in ms]))}
     if ms[0].get("range_mm") is not None:
         out["range_mm"] = round(float(np.median([x["range_mm"] for x in ms])), 1)
     return out
@@ -182,7 +194,7 @@ RISE = 1.15               # going down: stop once the line is this much wider th
 
 
 def search(fabmo, grab, laser_out, colour, note, progress, check_abort, band=0.3, ref=None,
-           down_to=None):
+           down_to=None, extra=None):
     """Described at the top. ref: the zref.probe(back=False) reading made
     just before (the head is at the pull-back under the switch) with
     "start_z", the height the head was put at. Without a Z switch there is
@@ -222,7 +234,7 @@ def search(fabmo, grab, laser_out, colour, note, progress, check_abort, band=0.3
         for z in coarse_z:
             check_abort()
             note("Finding focus: coarse steps down (%d of %d)" % (done + 1, len(coarse_z)))
-            stops.append(dict(_stop(fabmo, grab, z, colour, band, cal), stage="coarse"))
+            stops.append(dict(_stop(fabmo, grab, z, colour, band, cal, extra), stage="coarse"))
             done += 1
             progress(done, total)
             if down_to is not None:
@@ -247,7 +259,7 @@ def search(fabmo, grab, laser_out, colour, note, progress, check_abort, band=0.3
         for k, z in enumerate(fine_z):
             check_abort()
             note("Finding focus: fine steps (%d of %d)" % (k + 1, len(fine_z)))
-            stops.append(dict(_stop(fabmo, grab, z, colour, band, cal), stage="fine"))
+            stops.append(dict(_stop(fabmo, grab, z, colour, band, cal, extra), stage="fine"))
             done += 1
             progress(min(done, total), total)
         fine = [s for s in stops if s["stage"] == "fine"]

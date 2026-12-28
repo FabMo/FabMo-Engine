@@ -380,6 +380,43 @@ def rotary_rebuild(session, outdir):
                 if seams else "")}
 
 
+def rotary_focus(outdir=None):
+    """Raise the head until the part on the indexer is at the camera's sharp
+    distance (rotary.py, focus): up to the Z switch, down in steps to where
+    the head was put - never lower - and to the best height, where it stays
+    for the scan and for later scans of parts of this size."""
+    import focus
+    import laser_align
+    import rotary
+    s = scan_settings.load()
+    zr = z_check(back=False)
+    if zr is None:
+        raise RuntimeError("finding the focus needs the Z switch check (setting z_probe, and a "
+                           "machine with a Z switch)")
+    band = float(s.get("focus_band") or 0.3)
+    out = laser_align.laser_output()
+    grab = lambda: camgrab(flush=2)
+    try:
+        r = focus.search(fabmo, grab, out, sweep.laser_colour(), _note, progress_cb, _check_abort,
+                         band=band, ref=zr, extra=rotary.focus_photo_hook(fabmo, grab, out, band))
+    finally:
+        camera.set_exposure("scan", settle=0.3)
+    z, why = rotary.focus_choice(r)
+    if abs(z - r["z"]) > 1e-4:
+        # a height the search itself stopped at: between where the head was put and the top
+        z = min(max(z, float(zr["start_z"])), float(zr["rest_z"]))
+        fabmo.goto(z=min(float(zr["rest_z"]), z + focus.APPROACH_IN))
+        fabmo.goto(z=z)
+    r = dict(r, z=round(z, 4), photo_text=why,
+             text="Scanning at Z %.3f: %s. Laser line: %s" % (z, why, r["text"]))
+    set_state(last_focus=r)
+    if outdir:
+        os.makedirs(outdir, exist_ok=True)
+        with open(os.path.join(outdir, "focus.json"), "w") as fh:
+            json.dump(r, fh)
+    return r
+
+
 def job_rotary(body):
     """The part turns on the indexer under a parked head (rotary.py): at each
     position along the part a laser turn, optionally a long-exposure turn
@@ -414,6 +451,7 @@ def job_rotary(body):
     if abs(float(s["pan_heading_deg"]) - heading) > 0.01:
         turn_head(heading)
     root = os.path.join(outdir, "rotary")
+    found = rotary_focus(root) if body.get("focus") else None
 
     def note(text, done, total):
         set_state(phase=text, progress={"done": done, "total": total})
@@ -424,6 +462,8 @@ def job_rotary(body):
         rotary.run_stations(fabmo, root, n, step, dark, tex, 370.0, speed, s, heading,
                             abort=ABORT, note=note)
     result = rotary_rebuild(session, outdir)
+    if found:
+        result["message"] += ". Focus: " + found["photo_text"]
     set_state(last_sweep={"session": session, "stats": result["stats"]})
     return result
 

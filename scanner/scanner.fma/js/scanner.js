@@ -86,6 +86,7 @@ function sweepParams() {
         var rp = { mount: "rotary", mode: "rotary",
             stations: parseInt($("sw-rot-n").value, 10), y_step: parseFloat($("sw-rot-step").value),
             dark: $("sw-rot-dark").checked, texture: !!$("sw-texture").value };
+        if ($("sw-rot-focus").checked) { rp.focus = true; }
         var rn = $("sw-name").value.trim();
         if (rn) { rp.session = rn; }
         return rp;
@@ -269,7 +270,9 @@ function sweepDescribe() {
             "runs along the top of the part with its middle over the first stretch to scan (nearest Y0). " +
             "The scan covers about " + (+(5 + (p.stations - 1) * p.y_step).toFixed(1)) + " in of the part toward +Y" +
             (p.stations > 1 ? ": " + p.stations + " positions, " + p.y_step + " in apart" : "") + ". ";
-        $("sw-estimate").textContent = sweepPlace + "At each position the part makes " + turns + " slow turn" +
+        $("sw-estimate").textContent = sweepPlace + (p.focus ? "First the head goes up to the Z limit switch and " +
+            "comes down in steps to where it is now, never lower, to find the height at which the part is " +
+            "sharp (about 3 min); it stays at that height. " : "") + "At each position the part makes " + turns + " slow turn" +
             (turns > 1 ? "s" : "") + " (laser" + (p.dark ? ", long exposure for dark surfaces" : "") +
             (p.texture ? ", photos with the laser off" : "") + "). About " +
             fmtTime(p.stations * turns * 78 + 20) + " of motion and " +
@@ -340,7 +343,7 @@ function sweepDescribe() {
     return p;
 }
 ["sw-axis", "sw-dist", "sw-cross", "sw-detail", "sw-texture", "sw-width",
-    "sw-speed", "sw-twopass", "sw-darkpass", "sw-rot-n", "sw-rot-step", "sw-rot-dark"].forEach(function (id) {
+    "sw-speed", "sw-twopass", "sw-darkpass", "sw-rot-n", "sw-rot-step", "sw-rot-dark", "sw-rot-focus"].forEach(function (id) {
     $(id).oninput = sweepEstimate;
     $(id).onchange = sweepEstimate;
 });
@@ -380,7 +383,7 @@ $("sw-confirm-go").onclick = function () {
 };
 $("sw-confirm-cancel").onclick = hideSweepConfirm;
 ["sw-axis", "sw-dist", "sw-name", "sw-width", "sw-cross", "sw-detail", "sw-texture",
-    "sw-speed", "sw-twopass", "sw-darkpass", "sw-rot-n", "sw-rot-step", "sw-rot-dark"].forEach(function (id) {
+    "sw-speed", "sw-twopass", "sw-darkpass", "sw-rot-n", "sw-rot-step", "sw-rot-dark", "sw-rot-focus"].forEach(function (id) {
     $(id).addEventListener("input", hideSweepConfirm);   // parameters changed: re-confirm
 });
 
