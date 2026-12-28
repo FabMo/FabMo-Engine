@@ -47,7 +47,7 @@ var settings = {};
 
 function settingsToUI() {
     BOOL_KEYS.forEach(function (k) { $("s-" + k).checked = !!settings[k]; });
-    $("sw-mount").value = settings.mount === "side" ? "side" : "table";
+    $("sw-mount").value = settings.mount === "side" ? "side" : settings.mount === "rotary" ? "rotary" : "table";
     $("sw-view").value = settings.side_view === "y" ? "y" : "x";
     sweepMode();
 }
@@ -81,6 +81,15 @@ var MAX_ROW_SPACING = 3;   // inches one row reliably covers across the sweep
 // low corner of the area; rows are laid out from the width so that none is
 // wider than MAX_ROW_SPACING, the first one half a row in from that corner.
 function sweepParams() {
+    if ($("sw-mount").value === "rotary") {
+        // the part turns on the indexer under a parked head (rotary.py)
+        var rp = { mount: "rotary", mode: "rotary",
+            stations: parseInt($("sw-rot-n").value, 10), y_step: parseFloat($("sw-rot-step").value),
+            dark: $("sw-rot-dark").checked, texture: !!$("sw-texture").value };
+        var rn = $("sw-name").value.trim();
+        if (rn) { rp.session = rn; }
+        return rp;
+    }
     var width = parseFloat($("sw-width").value);
     var rows = width > 0 ? Math.max(1, Math.ceil(width / MAX_ROW_SPACING - 1e-6)) : 1;
     var spacing = width > 0 ? +(width / rows).toFixed(3) : 0;
@@ -121,21 +130,38 @@ function sweepParams() {
 // The panel follows where the object is: on the table (head looks down,
 // sweep along X or Y) or beside the machine (head on its side, sweep up Z).
 var sideScanReady = false;     // from /status: can the daemon run a side scan yet
+var rotaryReady = false;       // from /status: has the indexer's axis been measured
 
-function sweepSideBlocked() { return $("sw-mount").value === "side" && !sideScanReady; }
+function sweepSideBlocked() {
+    return ($("sw-mount").value === "side" && !sideScanReady) ||
+        ($("sw-mount").value === "rotary" && !rotaryReady);
+}
 
 function sweepMode() {
-    var side = $("sw-mount").value === "side";
+    var side = $("sw-mount").value === "side", rot = $("sw-mount").value === "rotary";
     Array.prototype.forEach.call(document.querySelectorAll(".table-only"), function (el) {
-        el.style.display = side ? "none" : "";
+        el.style.display = side || rot ? "none" : "";
     });
     Array.prototype.forEach.call(document.querySelectorAll(".side-only"), function (el) {
         el.style.display = side ? "" : "none";
     });
+    Array.prototype.forEach.call(document.querySelectorAll(".rotary-only"), function (el) {
+        el.style.display = rot ? "" : "none";
+    });
+    // on the indexer: positions along the part instead of an area, the
+    // texture is one more turn, and none of the sweep settings apply
+    $("sw-texture-row").style.display = side ? "none" : "";
+    $("sw-dist").parentNode.parentNode.style.display = rot ? "none" : "";
+    $("sw-detail").parentNode.parentNode.parentNode.style.display = rot ? "none" : "";
+    var hi = $("sw-texture").querySelector('option[value="high"]');
+    if (hi) { hi.disabled = rot; if (rot && $("sw-texture").value === "high") { $("sw-texture").value = "standard"; } }
     // Directions and Axis share a row with nothing else in side mode
     $("sw-axis").parentNode.style.display = side ? "none" : "";
     $("sw-dist-label").textContent = side ? "Height (in)" : "Length (in)";
-    $("sw-sidenote").style.display = sweepSideBlocked() ? "" : "none";
+    $("sw-sidenote").style.display = $("sw-mount").value === "side" && !sideScanReady ? "" : "none";
+    $("sw-rotnote").style.display = rot && !rotaryReady ? "" : "none";
+    $("btn-sweep").textContent = rot ? "Start Rotary Scan" : "Start Sweep";
+    document.querySelector("#sw-estimate").parentNode.querySelector("h2").textContent = rot ? "Rotary scan" : "Line sweep";
     $("btn-sweep").disabled = $("btn-sweep").disabled || sweepSideBlocked();
     sweepEstimate();
 }
@@ -232,6 +258,25 @@ function showSpace() {
 
 function sweepDescribe() {
     var p = sweepParams();
+    if (p.mount === "rotary") {
+        if (!(p.stations >= 1 && p.stations <= 8) || !(p.y_step >= 0.5 && p.y_step <= 4)) {
+            $("sw-estimate").textContent = "Set 1 to 8 positions, 0.5 to 4 in apart.";
+            return null;
+        }
+        var turns = 1 + (p.dark ? 1 : 0) + (p.texture ? 1 : 0);
+        sweepPlace = "Part in the chuck, clear to turn all the way round. Camera head at the quarter turn " +
+            "the indexer was measured with, so the laser line lies along the part, and parked so the line " +
+            "runs along the top of the part with its middle over the first stretch to scan (nearest Y0). " +
+            "The scan covers about " + (+(5 + (p.stations - 1) * p.y_step).toFixed(1)) + " in of the part toward +Y" +
+            (p.stations > 1 ? ": " + p.stations + " positions, " + p.y_step + " in apart" : "") + ". ";
+        $("sw-estimate").textContent = sweepPlace + "At each position the part makes " + turns + " slow turn" +
+            (turns > 1 ? "s" : "") + " (laser" + (p.dark ? ", long exposure for dark surfaces" : "") +
+            (p.texture ? ", photos with the laser off" : "") + "). About " +
+            fmtTime(p.stations * turns * 78 + 20) + " of motion and " +
+            fmtTime(p.stations * (150 + (p.dark ? 110 : 0) + (p.texture ? 120 : 0)) + 60) +
+            " of processing. The head returns to the first position and the laser is switched off at the end.";
+        return p;
+    }
     if (!(p.end > 0) || !(p.width > 0) || !(p.speed > 0 && p.speed <= 2)) {
         $("sw-estimate").textContent = "Set a " + (p.mount === "side" ? "height" : "length") +
             " and width above 0 and a speed up to 2 in/s.";
@@ -295,7 +340,7 @@ function sweepDescribe() {
     return p;
 }
 ["sw-axis", "sw-dist", "sw-cross", "sw-detail", "sw-texture", "sw-width",
-    "sw-speed", "sw-twopass", "sw-darkpass"].forEach(function (id) {
+    "sw-speed", "sw-twopass", "sw-darkpass", "sw-rot-n", "sw-rot-step", "sw-rot-dark"].forEach(function (id) {
     $(id).oninput = sweepEstimate;
     $(id).onchange = sweepEstimate;
 });
@@ -320,7 +365,7 @@ $("btn-sweep").onclick = function () {
     var all = $("sw-estimate").textContent, cut = sweepPlace.indexOf("The scan covers");
     $("sw-confirm-place").textContent = sweepPlace.slice(0, cut).trim();
     $("sw-confirm-what").textContent = (sweepPlace.slice(cut) + all.slice(sweepPlace.length)).trim() +
-        (settings.z_probe === false ? "" : " Before it starts, the head goes up to the Z limit switch and " +
+        (settings.z_probe === false || p.mount === "rotary" ? "" : " Before it starts, the head goes up to the Z limit switch and " +
          "back to the height it is at now, to check that height.");
     $("sw-confirm").className = "overlay show";
 };
@@ -335,7 +380,7 @@ $("sw-confirm-go").onclick = function () {
 };
 $("sw-confirm-cancel").onclick = hideSweepConfirm;
 ["sw-axis", "sw-dist", "sw-name", "sw-width", "sw-cross", "sw-detail", "sw-texture",
-    "sw-speed", "sw-twopass", "sw-darkpass"].forEach(function (id) {
+    "sw-speed", "sw-twopass", "sw-darkpass", "sw-rot-n", "sw-rot-step", "sw-rot-dark"].forEach(function (id) {
     $(id).addEventListener("input", hideSweepConfirm);   // parameters changed: re-confirm
 });
 
@@ -389,6 +434,8 @@ function renderSessions() {
         var art = BASE + "/artifact/scans/" + encodeURIComponent(s.session) + "/";
         var isCont = s.kind === "continuous" || s.kind === "cross";
         var hasTex = s.stats && s.stats.texture && !s.stats.texture.error;
+        var rotTex = !!(s.stats && s.stats.rotary && s.stats.rotary.texture);
+        var isRot = !!(s.stats && s.stats.rotary);
         var canReproc = s.kind === "sweep" || s.stats;
         var canTexture = s.kind === "continuous" && s.stats && s.stats.mount !== "side";
         var canFill = (s.kind === "sweep" || s.kind === "continuous") && s.stats && !s.stats.registration;
@@ -409,9 +456,12 @@ function renderSessions() {
                 (selected === s.session ? "Reload" : "Load") + '</button></div>' : "") +
             group("Download", (s.stats ? '<a href="' + BASE + "/export/stl?session=" + encodeURIComponent(s.session) +
                 '" download title="Closed solid of the part (mm), base 2 mm below the table">STL</a>' +
-                '<a href="' + BASE + "/export/stl?crop=all&session=" + encodeURIComponent(s.session) +
-                '" download title="Closed solid of the whole scanned area">STL (all)</a>' +
+                (isRot ? "" : '<a href="' + BASE + "/export/stl?crop=all&session=" + encodeURIComponent(s.session) +
+                '" download title="Closed solid of the whole scanned area">STL (all)</a>') +
                 '<a href="' + art + 'cloud.ply" download title="Raw point cloud (mm)">PLY</a>' : "") +
+                (rotTex ? '<a href="' + BASE + "/export/obj?session=" + encodeURIComponent(s.session) +
+                '" download title="Textured mesh (mm): model.obj, model.mtl and texture.jpg in one zip">OBJ</a>' +
+                '<a href="' + art + 'texture.jpg" target="_blank" title="The part\'s surface unrolled: length across, one turn down">Photo</a>' : "") +
                 (hasTex ? '<a href="' + BASE + "/export/obj?session=" + encodeURIComponent(s.session) +
                 '" download title="Textured mesh (mm): model.obj, model.mtl and texture.jpg in one zip">OBJ</a>' +
                 '<a href="' + art + 'texture.jpg" target="_blank" title="Overhead photo-mosaic of the part (' +
@@ -855,6 +905,7 @@ function selectSession(s) {
     Promise.all([
         surfFirst ? Promise.resolve(null) : ptsP,
         s.stats.surface ? getBin(art + "surface.bin" + bust) : Promise.resolve(null),
+        s.stats.rotary ? getBin(art + "radius.bin" + bust) : Promise.resolve(null),
     ]).then(function (res) {
         if (selected !== s.session) { return; }
         if (surfFirst) {
@@ -873,6 +924,8 @@ function selectSession(s) {
         }
         var tx = s.stats.texture;
         viewer.load({ points: res[0], surface: res[1], meta: s.stats,
+            rotary: res[2] ? { grid: res[2], info: s.stats.rotary,
+                texUrl: s.stats.rotary.texture ? art + "texture.jpg" + bust : null } : null,
             texture: tx && !tx.error ? { url: art + "texture.jpg" + bust, info: tx,
                 walls: tx.walls ? { jpg: art + "walls.jpg" + bust, bin: art + "walls.bin" + bust,
                     step: tx.walls.step || 1 }
@@ -893,6 +946,16 @@ function selectSession(s) {
 function showInfo(s) {
     var st = s.stats, t = st.top, lines = [];
     // a scan of an object beside the machine has no table: say how it was seen instead
+    if (st.rotary) {
+        lines.push("<b>" + st.n_points.toLocaleString() + "</b> points · rotary scan, " +
+            st.rotary.turns + " turn" + (st.rotary.turns === 1 ? "" : "s") +
+            (st.rotary.stations > 1 ? " at " + st.rotary.stations + " places along the part" : ""));
+        lines.push("Length " + fmt(st.rotary.length_mm, 1) + " mm (" + fmt(st.rotary.length_mm / 25.4, 2) +
+            " in) · radius up to " + fmt(st.rotary.radius_max_mm, 1) + " mm");
+        $("v-info").innerHTML = lines.join("<br>");
+        $("v-info").style.display = "block";
+        return;
+    }
     lines.push("<b>" + st.n_points.toLocaleString() + "</b> points from " + st.n_shots + " shots · " +
         (st.table ? "table rms " + fmt(st.table.rms_mm, 2) + " mm" :
          "side scan" + (st.view ? ", camera looking along " + (st.view.sign > 0 ? "+" : "−") +
@@ -921,8 +984,9 @@ function showLegend() {
         $("v-legend").style.display = "none";
         return;
     }
-    $("v-legend-title").textContent = viewer.data && viewer.data.meta && viewer.data.meta.mount === "side" ?
-        "depth toward the camera" : "height above table";
+    var lm = viewer.data && viewer.data.meta;
+    $("v-legend-title").textContent = lm && lm.rotary ? "height (axis at " + fmt(lm.rotary.lift_mm, 1) + " mm)" :
+        lm && lm.mount === "side" ? "depth toward the camera" : "height above table";
     var l = viewer.legend();
     $("v-legend-bar").style.background = l.gradient;
     $("v-legend-min").textContent = l.min.toFixed(1) + " mm";
@@ -1547,6 +1611,7 @@ function showCalibration(cal, st) {
     // beside the machine the head's orientation is assumed from the mount:
     // the lens and laser steps are enough there (ready_side)
     var ready = !!cal.ready;
+    // (on the indexer the calibration that counts is the axis: rotaryReady)
     var canScan = $("sw-mount").value === "side" ? !!(cal.ready_side || cal.ready) : ready;
     $("btn-sweep").style.display = canScan ? "" : "none";
     $("btn-sweep-cal").style.display = canScan ? "none" : "";
@@ -1895,6 +1960,8 @@ function poll() {
               ready: !!st.have_mount_cal }, st);     // a daemon from before /status had "calibration"
 
         sideScanReady = !!(st.capabilities && st.capabilities.side_scan);
+        var rr = !!(st.capabilities && st.capabilities.rotary);
+        if (rr !== rotaryReady) { rotaryReady = rr; $("sw-rotnote").style.display = $("sw-mount").value === "rotary" && !rr ? "" : "none"; }
         $("sw-sidenote").style.display = sweepSideBlocked() ? "" : "none";
         ["btn-sweep", "sw-confirm-go"].forEach(function (id) {
             $(id).disabled = busy || sweepSideBlocked();

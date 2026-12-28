@@ -345,7 +345,92 @@ def turn_head(heading):
     set_state(phase=prev)
 
 
+def rotary_size(body):
+    """Disk a rotary scan needs, bytes (low, high). Measured 2026-12-28, a
+    370 deg turn at 6 deg/s: laser turn 0.18 GB, long-exposure turn 0.24
+    (with its kept points), photo turn 0.27, kept points and results about
+    0.2 a position."""
+    n = max(1, int(body.get("stations") or 1))
+    per = 0.18 + (0.24 if body.get("dark", True) else 0) + (0.27 if body.get("texture") else 0) + 0.2
+    return {"low": int(n * per * 0.9e9), "high": int(n * per * 1.4e9)}
+
+
+def rotary_rebuild(session, outdir):
+    """Model, texture and downloads of a rotary scan made again from its
+    recorded turns (their points are kept, so this takes about a minute)."""
+    import rotary
+    root = os.path.join(outdir, "rotary")
+    if not os.path.isdir(root):
+        raise RuntimeError("%s has no recorded turns with it, so it cannot be processed again"
+                           % session)
+    set_state(phase="rotary scan: building the model", progress={"done": 0, "total": 0})
+
+    def log(m):
+        print(m)
+        set_state(phase="rotary scan: building the model (%s)" % str(m).replace("rotary: ", "")[:70])
+    stats = rotary.build(root, log=log)
+    rotary.publish(root, dst=outdir, log=print)
+    with open(os.path.join(outdir, "scan.json")) as fh:
+        view = json.load(fh)
+    seams = stats.get("seams") or []
+    return {"session": session, "stats": view,
+            "message": "rotary scan %s: %.0f mm long, %.0f%% of the surface covered%s" % (
+                session, view["rotary"]["length_mm"], 100 * stats["covered"],
+                (", positions meet to %.2f mm" % max(abs(x["median_mm"]) for x in seams))
+                if seams else "")}
+
+
+def job_rotary(body):
+    """The part turns on the indexer under a parked head (rotary.py): at each
+    position along the part a laser turn, optionally a long-exposure turn
+    and a photo turn; then the model is built and listed like any scan."""
+    import rotary
+    s = scan_settings.load()
+    if not os.path.exists(rotary.CAL):
+        raise RuntimeError("the indexer's axis has not been measured yet: put a straight round bar "
+                           "in the chuck and run  python3 rotary.py bar <name> --diameter <mm>")
+    _, _, cal = rotary.load_axis()
+    try:
+        n = int(body.get("stations") or 1)
+        step = float(body.get("y_step") or 2.0)
+        speed = float(body.get("speed") or 6.0)
+    except (TypeError, ValueError):
+        raise RuntimeError("positions, spacing and speed must be numbers")
+    if not (1 <= n <= 8 and 0.5 <= step <= 4.0 and 0 < speed <= rotary.MAX_DPS):
+        raise RuntimeError("1 to 8 positions, 0.5 to 4 in apart, at up to %g deg/s" % rotary.MAX_DPS)
+    dark = bool(body.get("dark", True))
+    tex = bool(body.get("texture"))
+    session = _session_name(body, "rotary")
+    outdir = storage.find(session)
+    if os.path.exists(outdir):
+        raise RuntimeError("session %s already exists" % session)
+    need = rotary_size(body)["low"]
+    if need + space.RESERVE > space.free_bytes():
+        raise RuntimeError("not enough room for this scan: it needs at least %s and %s is free"
+                           % (space.gb(need), space.gb(space.free_bytes())))
+    # the laser line must lie along the part: the head at the quarter turn
+    # the axis was measured with (re-seating the head there costs accuracy)
+    heading = float(cal.get("heading", -90.0))
+    if abs(float(s["pan_heading_deg"]) - heading) > 0.01:
+        turn_head(heading)
+    root = os.path.join(outdir, "rotary")
+
+    def note(text, done, total):
+        set_state(phase=text, progress={"done": done, "total": total})
+    with _cap_lock, space.Guard(ABORT):
+        if _cap[0] is not None:
+            _cap[0].release()
+            _cap[0] = None
+        rotary.run_stations(fabmo, root, n, step, dark, tex, 370.0, speed, s, heading,
+                            abort=ABORT, note=note)
+    result = rotary_rebuild(session, outdir)
+    set_state(last_sweep={"session": session, "stats": result["stats"]})
+    return result
+
+
 def job_sweep(body):
+    if body.get("mount") == "rotary":
+        return job_rotary(body)
     s = scan_settings.load()
     try:
         axis = str(body.get("axis", "y")).lower()
@@ -868,6 +953,9 @@ def job_process(body):
     outdir = storage.find(session)
     if not session or not os.path.isfile(os.path.join(outdir, "manifest.json")):
         raise RuntimeError("no such session %r" % session)
+    with open(os.path.join(outdir, "manifest.json")) as fh:
+        if json.load(fh).get("kind") == "rotary":
+            return rotary_rebuild(session, outdir)
     detail = body.get("detail")
     if detail is not None and detail not in sweep.DETAIL:
         raise RuntimeError("detail must be standard or fine")
@@ -1339,7 +1427,9 @@ class Handler(BaseHTTPRequestHandler):
             # the three calibrations every scan needs (sweep.load_cal), and how good
             st["calibration"] = calibrate.status()
             # what this daemon can do, for the app to offer or hold back
-            st["capabilities"] = {"side_scan": SIDE_SCAN_READY}
+            st["capabilities"] = {"side_scan": SIDE_SCAN_READY,
+                                  "rotary": os.path.exists(os.path.join(
+                                      os.path.dirname(os.path.abspath(__file__)), "rotary.json"))}
             st["storage"] = storage.summary(ss["usb_auto_move"])
             return self._send(200, st)
         if path == "/calibrate/preview.jpg":
@@ -1422,6 +1512,11 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 base = 2.0
             capdir = storage.find(session)
+            if session and os.path.isfile(os.path.join(capdir, "radius.bin")) and \
+                    os.path.isfile(os.path.join(capdir, "model.stl")):
+                with open(os.path.join(capdir, "model.stl"), "rb") as fh:    # a rotary scan's solid
+                    return self._send(200, fh.read(), "model/stl", extra={
+                        "Content-Disposition": 'attachment; filename="%s.stl"' % session})
             if not session or not os.path.isfile(os.path.join(capdir, "surface.bin")):
                 return self._send(404, {"error": "no processed scan %r" % session})
             try:
@@ -1780,7 +1875,8 @@ class Handler(BaseHTTPRequestHandler):
                                              "along Z) is not available yet"})
         if path == "/sweep/size":
             try:
-                e = space.estimate(body, scan_settings.load())
+                e = rotary_size(body) if body.get("mount") == "rotary" else \
+                    space.estimate(body, scan_settings.load())
             except (KeyError, TypeError, ValueError) as err:
                 return self._send(400, {"error": "no estimate: %s" % err})
             return self._send(200, dict(e or {"low": 0, "high": 0}, reserve=space.RESERVE,

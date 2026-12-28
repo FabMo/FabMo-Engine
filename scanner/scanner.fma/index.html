@@ -344,11 +344,18 @@
         </div>
         <div class="params">
           <span class="param" title="Where the object is, which is also how the scanner head is fitted. On the table: the head looks down and the scan moves along X or Y. Beside the machine: the head is fitted looking sideways, the scan moves up in Z and rows step sideways across the object."><label>Object is</label>
-            <select id="sw-mount" style="width:140px"><option value="table">On the table</option><option value="side">Beside the machine</option></select></span>
+            <select id="sw-mount" style="width:140px"><option value="table">On the table</option><option value="side">Beside the machine</option><option value="rotary">On the indexer</option></select></span>
           <span class="param side-only" style="display:none" title="Which way the camera faces in the side position: toward X− or toward Y−, depending on where the mount sits on the machine. Rows then step along the other axis."><label>Camera faces</label>
             <select id="sw-view"><option value="x">X−</option><option value="y">Y−</option></select></span>
         </div>
-        <div class="params table-only">
+        <div class="params rotary-only" style="display:none">
+          <span class="param" title="How many places along the part the head scans from. The laser line covers about 5 in of the part at one place; each further place adds the spacing to the length. The head moves toward +Y between them and returns at the end."><label>Positions</label><input type="number" step="1" min="1" max="8" id="sw-rot-n" value="1"></span>
+          <span class="param" title="How far the head moves along the part (+Y) from one position to the next. 2 in leaves a generous overlap for joining them."><label>Spacing (in)</label><input type="number" step="0.5" min="0.5" max="4" id="sw-rot-step" value="2.0"></span>
+        </div>
+        <div class="params rotary-only" style="display:none">
+          <span class="param" title="One more turn at each position with the camera at a much longer exposure. Dark woods, dark paint and black plastic return too little of the blue laser at the normal exposure and would be left as holes."><label>Dark surfaces turn</label><input type="checkbox" id="sw-rot-dark" checked></span>
+        </div>
+        <div class="params table-only" id="sw-texture-row">
           <span class="param" title="Also record the part's colours. Before the laser scan the same sweep is made with the laser off, as a photo pass; the live preview is then painted from it as the points come in, and the finished scan gets its texture (photo view, textured OBJ) without a separate step. Standard: 1080p photos, one sweep at 0.2 in/s per row. High detail: 4K photos at 0.06 in/s and a texture twice as fine - visibly sharper, but the photo pass takes about 3 times as long as Standard's and needs about 170 MB of disk per inch of sweep per row; meant for small parts. The choice is also used by Add texture / Redo texture in the scan list. With more than one direction, each direction gets its own photo pass."><label>Texture</label><select id="sw-texture">
               <option value="">Off</option>
               <option value="standard">Standard</option>
@@ -384,6 +391,8 @@
         <div class="hint" id="sw-space" title="Disk space this scan is expected to need on the scanner, camera photos and results together, and what is free there now. Scans are always recorded on the scanner first, also when they are moved to a USB stick afterwards." style="display:none;margin-top:8px"></div>
         <div class="calnote" id="sw-sidenote" style="display:none">Scanning an object beside the machine is not
           available yet: the settings can be prepared, but the scan cannot be started.</div>
+        <div class="calnote" id="sw-rotnote" style="display:none">The indexer's axis has not been measured on this
+          machine yet, so a rotary scan cannot be started.</div>
         <div class="calnote" id="sw-calnote" style="display:none">Scans cannot be completed until the
           camera and laser have been calibrated for the first time.</div>
         <div class="btnrow">

@@ -139,6 +139,7 @@ var ScanViewer = (function () {
         this.live = null;
         this.data = data;
         this._loadPhoto(data.texture);
+        this._loadRotary(data.rotary);
         this.picks = [];
         this._clear(this.pathGroup);
         this._clear(this.sectionGroup);
@@ -300,7 +301,78 @@ var ScanViewer = (function () {
         return { idx: rest, pos: pos, uv: uv };
     };
 
-    ScanViewer.prototype.hasPhoto = function () { return !!this.photo; };
+    ScanViewer.prototype.hasPhoto = function () {
+        return !!this.photo || !!(this.data && this.data.rotary && this.data.rotary.texUrl);
+    };
+
+    /* A rotary scan (rotary.py): the part turned on the indexer under a
+       parked head. Its surface is a grid of radius over angle (rows) and
+       length along the axis (columns), wrapped round the axis here; the
+       photo texture is the same grid unrolled (row 0 = angle 0 at the top). */
+    ScanViewer.prototype._loadRotary = function (r) {
+        var self = this;
+        if (this.rotaryTex) { this.rotaryTex.dispose(); }
+        this.rotaryTex = null;
+        if (!r || !r.texUrl) { return; }
+        var img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = function () {
+            if (!self.data || self.data.rotary !== r) { return; }
+            var tex = new THREE.Texture(img);
+            tex.minFilter = THREE.LinearFilter;
+            tex.generateMipmaps = false;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.needsUpdate = true;
+            self.rotaryTex = tex;
+            if (!self.live) { self._build(); }
+        };
+        img.src = r.texUrl;
+    };
+
+    ScanViewer.prototype._rotaryMesh = function () {
+        var r = this.data.rotary, m = r.info, G = r.grid, na = m.na, ns = m.ns;
+        var n = (na + 1) * ns, pos = new Float32Array(n * 3), uv = new Float32Array(n * 2);
+        var ok = new Uint8Array(n), i, j, k;
+        for (i = 0; i <= na; i++) {                  // the first row again at the end: its own uv
+            var a = ((i % na) + 0.5) * m.ang_step_deg * Math.PI / 180, sa = Math.sin(a), ca = Math.cos(a);
+            for (j = 0; j < ns; j++) {
+                k = i * ns + j;
+                var rad = G[(i % na) * ns + j];
+                if (rad === rad) {
+                    ok[k] = 1;
+                    pos[3 * k] = rad * sa;
+                    pos[3 * k + 1] = m.y0_mm + (j + 0.5) * m.len_step_mm;
+                    pos[3 * k + 2] = rad * ca + m.lift_mm;
+                }
+                uv[2 * k] = (j + 0.5) / ns;
+                uv[2 * k + 1] = 1 - (i + 0.5) / na;
+            }
+        }
+        var idx = [];
+        for (i = 0; i < na; i++) {
+            for (j = 0; j < ns - 1; j++) {
+                var p = i * ns + j, q = p + 1, t = p + ns, u = t + 1;
+                if (ok[p] && ok[q] && ok[t] && ok[u]) { idx.push(p, t, q, q, t, u); }
+            }
+        }
+        var g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+        g.setIndex(new THREE.Uint32BufferAttribute(idx, 1));
+        g.computeVertexNormals();
+        g.computeBoundingSphere();
+        var mat;
+        if (this.colorMode === "photo" && this.rotaryTex) {
+            g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+            mat = new THREE.MeshBasicMaterial({ map: this.rotaryTex, side: THREE.DoubleSide });
+        } else {
+            var col = new Float32Array(pos.length), lo = this.zRange[0], span = this.zRange[1] - lo;
+            for (k = 0; k < n; k++) { turbo(0.05 + 0.9 * (pos[3 * k + 2] - lo) / span, col, 3 * k); }
+            g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+            mat = new THREE.MeshStandardMaterial({ vertexColors: THREE.VertexColors,
+                roughness: 0.75, metalness: 0.0, side: THREE.DoubleSide });
+        }
+        return new THREE.Mesh(g, mat);
+    };
 
     ScanViewer.prototype._usePhoto = function () {
         return this.colorMode === "photo" && this.photo && this.photo.texture;
@@ -342,7 +414,9 @@ var ScanViewer = (function () {
         this._clear(this.helpers);
         if (!this.data) { return; }
         // the points view falls back to the surface until the cloud is here
-        if (this.data.surface && (this.mode === "surface" || !this.data.points)) {
+        if (this.data.rotary && (this.mode === "surface" || !this.data.points)) {
+            this.group.add(this._rotaryMesh());
+        } else if (this.data.surface && (this.mode === "surface" || !this.data.points)) {
             var self = this;
             this._surfaceMesh().forEach(function (o) { self.group.add(o); });
         } else {
