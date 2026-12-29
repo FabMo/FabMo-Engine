@@ -5,23 +5,37 @@ clear
 echo "==> Building dev version"
 cd /
 echo "--> ... be at root"
-echo "--> ... clearing all Fabmo dirs"
+
+# Clone first, into a side folder, so that if GitHub can't be reached the
+# existing install is left alone (#942).
+echo "--> Cloning current version of FabMo Engine from GitHub"
+sudo rm -rf /fabmo.new
+if ! sudo git clone https://github.com/fabmo/fabmo-engine /fabmo.new; then
+    echo "!!! Could not clone FabMo Engine; nothing was changed."
+    sudo rm -rf /fabmo.new
+    exit 1
+fi
+
+echo "--> Setting Branch"
+if ! (cd /fabmo.new && sudo git checkout master); then
+    echo "!!! Could not check out the branch; nothing was changed."
+    sudo rm -rf /fabmo.new
+    exit 1
+fi
+echo
 
 sudo systemctl stop fabmo
 echo "--> ... Stopped fabmo service"
 
-sudo rm -rf /fabmo && sudo rm -rf /opt/fabmo
-echo
-
-echo "--> Cloning current version of FabMo Engine from GitHub"
-cd /
-sudo git clone https://github.com/fabmo/fabmo-engine ./fabmo
+# Keep the previous install as .bak (replacing any older .bak) instead of
+# deleting it outright.
+echo "--> ... moving old Fabmo dirs to /fabmo.bak and /opt/fabmo.bak"
+sudo rm -rf /fabmo.bak /opt/fabmo.bak
+if [ -e /fabmo ]; then sudo mv /fabmo /fabmo.bak; fi
+if [ -e /opt/fabmo ]; then sudo mv /opt/fabmo /opt/fabmo.bak; fi
+sudo mv /fabmo.new /fabmo
 
 cd /fabmo
-echo
-
-echo "--> Setting Branch"
-sudo git checkout master
 git status
 echo
 
