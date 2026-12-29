@@ -1,5 +1,6 @@
 var log = require("../../../log").logger("sbp");
 var config = require("../../../config");
+var multiaxisFeed = require("../../multiaxis_feed");
 
 // ...TESTING::th aliased macros concept ... Bender: commands (hardcoded here at moment)
 exports._A = function (args, callback) {
@@ -225,20 +226,19 @@ var process_move = function (args) {
         };
     }
 
-    // Select feedrate to send to G2 based on which axes are actually moving, in priority
-    // order: XY > Z > A > B > C.
+    // Select the feedrate to send to G2 from the axes that are actually moving.
     //
-    // G2 implements NIST RS274NGC §2.1.2.5: F is the XYZ Euclidean path speed. Rotary
-    // axes (ABC) are excluded from the feed_time distance sum and are instead synchronized
-    // to finish with the linear segment, automatically rate-limited by their individual
-    // feedrate_max (bvm/avm/cvm) firmware setting. For pure rotary moves (no XYZ) G2
-    // falls back to treating F as degrees/min for the rotary path.
+    // G2 gives F one meaning per move: with any X, Y or Z in the move it is the speed
+    // along the XYZ path, and rotary axes (ABC) turn at whatever rate has them arrive
+    // together with it, held back only by their maximum feedrate (afr/bfr/cfr); with
+    // rotary axes alone it is degrees/min along the rotary path.
     //
-    // This means we simply send the configured speed for the dominant linear axis and let
-    // G2 handle rotary coordination. The isMoving check correctly skips axes whose target
-    // equals their current position in absolute mode (or equals zero in relative mode), so
-    // a repeated XY position in a multi-axis sequence no longer incorrectly overrides the
-    // rotary feedrate.
+    // The linear part runs at the XY speed, or the Z speed when only Z moves. A rotary
+    // axis in the same move must not turn faster than its own speed (MS,,,A,B), so when
+    // it would, F is brought down until it does not (multiaxis_feed.js). The isMoving
+    // check skips axes whose target equals their current position in absolute mode (or
+    // equals zero in relative mode), so a repeated XY position in a multi-axis sequence
+    // does not make a rotary move read as a linear one.
 
     var speedXY = this.movespeed_xy * 60;
     var speedZ  = this.movespeed_z  * 60;
@@ -246,11 +246,43 @@ var process_move = function (args) {
     var speedB  = this.movespeed_b  * 60;
     var speedC  = this.movespeed_c  * 60;
 
-    var feedrate;
+    var linearFeed;
     if (isMoving.X || isMoving.Y) {
-        feedrate = speedXY;
+        linearFeed = speedXY;
     } else if (isMoving.Z) {
-        feedrate = speedZ;
+        linearFeed = speedZ;
+    } else {
+        linearFeed = speedXY; // no-op fallback
+    }
+
+    // How far each moving axis goes
+    var dist = {};
+    var distKnown = true;
+    ["X", "Y", "Z", "A", "B", "C"].forEach(
+        function (axis) {
+            if (!isMoving[axis]) {
+                return;
+            }
+            var from = this.absoluteMode ? this["cmd_pos" + axis.toLowerCase()] : 0;
+            dist[axis] = params[axis] - from;
+            if (!isFinite(dist[axis])) {
+                distKnown = false;
+            }
+        }.bind(this)
+    );
+
+    var feedrate;
+    if (distKnown) {
+        var planningMode;
+        try {
+            planningMode = config.driver.get("plmo");
+        } catch (e) {
+            planningMode = undefined;
+        }
+        feedrate = multiaxisFeed.feedFor(dist, linearFeed, { A: speedA, B: speedB, C: speedC }, planningMode);
+    } else if (isMoving.X || isMoving.Y || isMoving.Z) {
+        // A start position is not known yet: the feed of the linear part, as before
+        feedrate = linearFeed;
     } else if (isMoving.A) {
         feedrate = speedA;
     } else if (isMoving.B) {
@@ -258,7 +290,7 @@ var process_move = function (args) {
     } else if (isMoving.C) {
         feedrate = speedC;
     } else {
-        feedrate = speedXY; // no-op fallback
+        feedrate = linearFeed;
     }
     params.F = feedrate;
 
