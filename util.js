@@ -24,7 +24,9 @@ var errors = require("restify-errors");
 // These are consulted by various upload functions
 const ALLOWED_APP_EXTENSIONS = [".zip", ".fma"];
 
-const GCODE_EXTENSIONS = [".nc", ".g", ".gc", ".gcode"];
+// .tap is what Vectric posts G-code as; .tap and .cnc are offered by the
+// dashboard's own file pickers (Job Manager, Sb4, USB browser).
+const GCODE_EXTENSIONS = [".nc", ".g", ".gc", ".gcode", ".tap", ".cnc"];
 const OPENSBP_EXTENSIONS = [".sbp", ".sbc"];
 
 var MethodNotAllowedError = errors.MethodNotAllowedError;

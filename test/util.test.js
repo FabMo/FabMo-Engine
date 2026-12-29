@@ -85,3 +85,25 @@ test("returns undefined by default", () => {
 });
 
 /*===========================================================*/
+
+// #972: Vectric posts G-code as .tap, and the dashboard's file pickers offer
+// .tap and .cnc, so the server has to accept them as job files.
+describe('allowed_file', () => {
+    test('G-code extensions are allowed, any case', () => {
+        ['part.nc', 'part.g', 'part.gc', 'part.gcode', 'part.tap', 'PART.TAP', 'part.cnc'].forEach((f) => {
+            expect(util.allowed_file(f)).toBe(true);
+        });
+    });
+
+    test('OpenSBP files are allowed', () => {
+        ['part.sbp', 'part.sbc'].forEach((f) => {
+            expect(util.allowed_file(f)).toBe(true);
+        });
+    });
+
+    test('other files are not', () => {
+        ['part.txt', 'part.zip', 'part', 'tap', 'part.tap.exe'].forEach((f) => {
+            expect(util.allowed_file(f)).toBe(false);
+        });
+    });
+});
