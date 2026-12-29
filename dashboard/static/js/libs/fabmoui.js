@@ -308,35 +308,54 @@ const { last } = require("underscore");
         }
     };
 
-    // Is the move under way one that only turns rotary axes? The status report does not
-    // say which axes a move involves, so this goes by which positions changed since the
-    // last report. A report with no change (a pause, the once-a-second refresh) keeps
-    // the last answer; idle clears it.
+    // What kind of move is under way, for the two feedrate rows of the large DRO. The
+    // status report does not say which axes a move involves, so this goes by which
+    // positions changed since the last report. Returns:
+    //   "linear" - no rotary axis is turning
+    //   "rotary" - only rotary axes are turning (G2 reads the feed as degrees)
+    //   a number - both: the degrees turned per unit of distance travelled, which
+    //              times the feed (a distance here) is the speed of the rotary axis
+    // A report with no change (a pause, the once-a-second refresh) keeps the last answer;
+    // idle clears it.
     //   rotaryAxes - the axes set up as rotary, eg: ["b"]
-    FabMoUI.prototype.rotaryOnlyMove = function (status, rotaryAxes) {
+    FabMoUI.prototype.moveKind = function (status, rotaryAxes) {
         var last = (this._feedPos = this._feedPos || {});
-        var linear = false;
-        var rotary = false;
+        var linear = 0;
+        var rotary = 0;
+        var wrapped = false;
         ["x", "y", "z", "a", "b", "c"].forEach(function (ax) {
             var pos = status["pos" + ax];
             if (typeof pos !== "number") {
                 return;
             }
-            if (typeof last[ax] === "number" && Math.abs(pos - last[ax]) > 0.0001) {
-                if (rotaryAxes.indexOf(ax) >= 0) {
-                    rotary = true;
-                } else {
-                    linear = true;
-                }
-            }
+            var change = typeof last[ax] === "number" ? Math.abs(pos - last[ax]) : 0;
             last[ax] = pos;
+            if (change <= 0.0001) {
+                return;
+            }
+            if (rotaryAxes.indexOf(ax) >= 0) {
+                rotary += change * change;
+                // A rotary position that starts a new turn jumps by most of a turn
+                wrapped = wrapped || change > 180;
+            } else {
+                linear += change * change;
+            }
         });
-        if (status.state === "idle" || linear) {
-            this._rotaryMove = false;
+        if (status.state === "idle") {
+            this._moveKind = "linear";
+        } else if (linear && rotary) {
+            // Too short a step, or a jump to a new turn, gives a wild ratio: keep the last one
+            if (!wrapped && linear > 0.000001) {
+                this._moveKind = Math.sqrt(rotary / linear);
+            } else if (typeof this._moveKind !== "number") {
+                this._moveKind = "linear";
+            }
+        } else if (linear) {
+            this._moveKind = "linear";
         } else if (rotary) {
-            this._rotaryMove = true;
+            this._moveKind = "rotary";
         }
-        return !!this._rotaryMove;
+        return this._moveKind || "linear";
     };
 
     FabMoUI.prototype.updateStatusContent = function (status) {
@@ -489,25 +508,32 @@ const { last } = require("underscore");
         // actual jog). So show "---" for rapids and the real feedrate otherwise.
         //
         // With a rotary axis fitted there is a second row, in deg/sec. G2 reads the feed
-        // of a move that only turns rotary axes as degrees, and of every other move
-        // (rotary axes along for the ride or not) as distance, so the live value goes
-        // in the row that matches the move and the other row shows "---".
+        // of a move that only turns rotary axes as degrees, and of every other move as
+        // distance, with any rotary axis keeping pace. So a rotary-only move puts the
+        // feed in the deg/sec row and "---" in the other; a move of both kinds shows the
+        // feed as distance and, in the deg/sec row, the turning speed that goes with it.
         const isRapid = status.state != "idle" && Number(status.momo) === 0;
         var rotaryAxes = ["a", "b", "c"].filter(function (ax) {
             return "pos" + ax in status && that.tool.config.driver && that.tool.config.driver[ax + "am"] === 1;
         });
         $(".feedrate-rotary").toggle(rotaryAxes.length > 0);
-        var rotaryMove = that.rotaryOnlyMove(status, rotaryAxes);
-        var $liveFeed = rotaryMove ? $("#fr-rot") : $("#fr-inp");
+        var moveKind = that.moveKind(status, rotaryAxes);
+        // The rows showing a live speed; the override colours below apply to these
+        var $liveFeed = $(moveKind === "rotary" ? "#fr-rot" : moveKind === "linear" ? "#fr-inp" : "#fr-inp, #fr-rot");
         if (status.state != "idle") {
-            (rotaryMove ? $("#fr-inp") : $("#fr-rot")).css("color", "").text("---");
+            $("#fr-inp, #fr-rot").not($liveFeed).css("color", "").text("---");
             $liveFeed.css("color", "#42e6f5");
             if (isRapid) {
                 $liveFeed.text("---");
             } else {
                 // status.feed from G2 is per minute (in, mm or deg) — divide by 60 for per second
-                const feedrate = Number(status.feed) * Number(status.fro);
-                $liveFeed.text((feedrate / 60).toFixed(2));
+                const feedrate = (Number(status.feed) * Number(status.fro)) / 60;
+                if (typeof moveKind === "number") {
+                    $("#fr-inp").text(feedrate.toFixed(2));
+                    $("#fr-rot").text((feedrate * moveKind).toFixed(2));
+                } else {
+                    $liveFeed.text(feedrate.toFixed(2));
+                }
             }
         } else {
             $("#fr-inp").css("color", "").text(this.tool.config.opensbp["movexy_speed"].toFixed(2));
