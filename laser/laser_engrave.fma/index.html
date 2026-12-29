@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laser Engrave</title>
+<style>
+  :root { --ink:#22262b; --mute:#667079; --line:#d5dade; --bg:#f4f5f6; --card:#fff; --accent:#1f6fb5; --warn:#b45309; --bad:#b3261e; --ok:#1e7a3c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:10px 16px; background:var(--card); border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; }
+  #machine { color:var(--mute); font-variant-numeric: tabular-nums; }
+  main { display:grid; grid-template-columns:minmax(300px, 380px) 1fr; gap:14px; padding:14px; align-items:start; }
+  @media (max-width: 800px) { main { grid-template-columns:1fr; } }
+  section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; margin-bottom:12px; }
+  section h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--mute); margin:0 0 8px; }
+  .row { display:flex; align-items:center; gap:8px; margin:6px 0; }
+  .row label { flex:0 0 118px; color:var(--ink); }
+  .row input[type=number], .row select { flex:1 1 0; min-width:0; padding:5px 6px; border:1px solid var(--line); border-radius:5px; font:inherit; }
+  .row input[type=range] { flex:1 1 0; min-width:0; }
+  .row .unit { flex:0 0 auto; color:var(--mute); min-width:30px; }
+  .row output { flex:0 0 38px; text-align:right; color:var(--mute); font-variant-numeric: tabular-nums; }
+  .hint { color:var(--mute); font-size:12px; margin:4px 0 0; }
+  button { font:inherit; padding:7px 12px; border-radius:6px; border:1px solid var(--line); background:#fff; color:var(--ink); cursor:pointer; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  button.danger { background:var(--bad); border-color:var(--bad); color:#fff; font-weight:600; }
+  .buttons { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  #drop { border:2px dashed var(--line); border-radius:8px; padding:14px; text-align:center; color:var(--mute); cursor:pointer; }
+  #drop.over { border-color:var(--accent); color:var(--accent); }
+  #previewWrap { background:#c9a877; border-radius:6px; padding:16px; display:flex; justify-content:center; align-items:center; min-height:260px; overflow:auto; }
+  #preview { image-rendering:pixelated; max-width:100%; box-shadow:0 0 0 1px rgba(0,0,0,.25); }
+  #facts { display:grid; grid-template-columns:auto 1fr; gap:2px 14px; margin:10px 0 0; font-variant-numeric: tabular-nums; }
+  #facts dt { color:var(--mute); } #facts dd { margin:0; }
+  #warn { color:var(--warn); margin:8px 0 0; }
+  #warn:empty { display:none; }
+  .banner { border-radius:6px; padding:9px 12px; margin-bottom:12px; }
+  .banner.bad { background:#fdecea; border:1px solid #f1b5b0; color:var(--bad); }
+  .banner.note { background:#eef5fb; border:1px solid #c5dcef; }
+  #log { font:12px/1.5 ui-monospace, Menlo, Consolas, monospace; white-space:pre-wrap; max-height:170px; overflow:auto; background:#f7f8f9; border:1px solid var(--line); border-radius:6px; padding:8px; margin-top:8px; }
+  #log:empty { display:none; }
+  progress { width:100%; height:10px; }
+  #confirm { background:#fff8e6; border:1px solid #f0d58a; border-radius:6px; padding:10px 12px; margin-top:8px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Laser Engrave</h1>
+  <span id="machine">connecting…</span>
+</header>
+<main>
+  <div>
+    <section>
+      <h2>Picture</h2>
+      <div id="drop">Drop a picture here, or tap to choose one<input id="file" type="file" accept="image/*" hidden></div>
+      <p class="hint" id="picInfo">No picture loaded.</p>
+    </section>
+
+    <section>
+      <h2>Size and place</h2>
+      <div class="row"><label for="width">Width</label><input id="width" type="number" step="0.05" min="0.1"><span class="unit">in</span></div>
+      <div class="row"><label for="height">Height</label><input id="height" type="number" step="0.05" min="0.1"><span class="unit">in</span></div>
+      <div class="row"><label for="x">Lower-left X</label><input id="x" type="number" step="0.05"><span class="unit">in</span></div>
+      <div class="row"><label for="y">Lower-left Y</label><input id="y" type="number" step="0.05"><span class="unit">in</span></div>
+      <div class="buttons"><button id="useHere">Use the head's position as the corner</button></div>
+      <p class="hint">Height follows the picture's proportions. Z is not moved: set the focus height yourself.</p>
+    </section>
+
+    <section>
+      <h2>Scan</h2>
+      <div class="row"><label for="scan">Scan lines along</label><select id="scan"><option value="Y">Y (step over in X)</option><option value="X">X (step over in Y)</option></select></div>
+      <div class="row"><label for="lpi">Resolution</label><input id="lpi" type="number" step="10" min="20" max="400"><span class="unit">lines/in</span></div>
+      <div class="row"><label for="feed">Feed rate</label><input id="feed" type="number" step="10" min="10" max="1200"><span class="unit">in/min</span></div>
+      <div class="row"><label for="overscan">Run-up past ends</label><input id="overscan" type="number" step="0.05" min="0" max="2"><span class="unit">in</span></div>
+    </section>
+
+    <section>
+      <h2>Darkness</h2>
+      <div class="row"><label for="smin">Lightest burn S</label><input id="smin" type="number" step="1" min="0" max="1000"></div>
+      <div class="row"><label for="smax">Darkest burn S</label><input id="smax" type="number" step="1" min="1" max="1000"></div>
+      <div class="row"><label for="levels">Grey levels</label><input id="levels" type="number" step="1" min="2" max="64"></div>
+      <div class="row"><label for="gamma">Midtones</label><input id="gamma" type="range" min="0.3" max="3" step="0.05"><output id="gammaOut"></output></div>
+      <div class="row"><label for="contrast">Contrast</label><input id="contrast" type="range" min="0.5" max="3" step="0.05"><output id="contrastOut"></output></div>
+      <div class="row"><label for="brightness">Brightness</label><input id="brightness" type="range" min="-0.5" max="0.5" step="0.02"><output id="brightnessOut"></output></div>
+      <div class="row"><label for="dither">Dots instead of greys</label><input id="dither" type="checkbox"></div>
+      <div class="row"><label for="invert">Invert</label><input id="invert" type="checkbox"></div>
+      <p class="hint">S is the laser's pulse density (0–1000). White is never burned; the lightest grey gets the lightest S and black the darkest. Midtones above 1 lighten the middle greys.</p>
+    </section>
+
+    <section>
+      <h2>Darkness test strip</h2>
+      <div class="row"><label for="patches">Patches</label><input id="patches" type="number" step="1" min="2" max="20"></div>
+      <p class="hint">Burns a row of 0.3 in squares from the lightest to the darkest S above, at the corner, resolution, feed and scan direction set here. Use it to find the S range for a new material or laser setting.</p>
+      <div class="buttons"><button id="stripBtn">Preview test strip</button><button id="pictureBtn" hidden>Back to the picture</button></div>
+    </section>
+  </div>
+
+  <div>
+    <div id="toolBanner" class="banner bad" hidden>The laser tool (5) is still selected. Any spindle-on command would fire the laser. <button id="restoreTool">Put tool 0 back</button></div>
+    <section>
+      <h2 id="previewTitle">Preview</h2>
+      <div id="previewWrap"><canvas id="preview" width="1" height="1"></canvas></div>
+      <dl id="facts"></dl>
+      <p id="warn"></p>
+      <div class="buttons">
+        <button id="burn" class="primary" disabled>Burn…</button>
+        <button id="download" disabled>Download G-code</button>
+        <button id="stop" class="danger" hidden>Stop</button>
+      </div>
+      <div id="confirm" hidden>
+        <div id="confirmText"></div>
+        <div class="buttons"><button id="confirmYes" class="primary">Burn now</button><button id="confirmNo">Cancel</button></div>
+      </div>
+      <div id="run" hidden><p id="runText"></p><progress id="runBar" max="1" value="0"></progress></div>
+      <div id="log"></div>
+    </section>
+    <div class="banner note">Wear the glasses for this laser's wavelength, keep the work in sight while it burns, and keep the laser's own power switch within reach. Pause or Stop turns the beam off.</div>
+  </div>
+</main>
+<script src="js/libs/fabmo.js"></script>
+<script src="js/raster.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

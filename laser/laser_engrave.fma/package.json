@@ -1,0 +1,12 @@
+{
+  "name": "Laser Engrave",
+  "main": "./index.html",
+  "icon": "icon.png",
+  "icon_color": "#3c3331",
+  "icon_display": "none",
+  "version": "0.1.1",
+  "author": "ShopBot",
+  "website": "http://shopbottools.com",
+  "id": "laser_engrave",
+  "description": "Upload a picture, size and place it, and burn it with the laser toolhead (tool 5, M4)"
+}

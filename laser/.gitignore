@@ -1,0 +1,4 @@
+*.nc
+*.log
+__pycache__/
+laser_engrave_*.fma
