@@ -215,3 +215,13 @@ shift across it only; a path with two directions gives X and Y.
 Not built: pausing the job, moving the head over the cut and taking the scan.
 Tested on simulated height grids only (0.25 mm cells: about 0.15 mm error);
 default tolerances of 0.5 mm are guesses.
+
+## Where the camera sits on the spindle (puck.py, Dec 2026)
+
+The head comes off and goes back on a little turned and shifted. `puck.py`
+finds the camera's angle and its distance from the spindle from a round
+puck that stays on the machine: a dowel in the collet touches it once
+(`puck.py place`), and after that each remount is a grid of photos
+(`puck.py find`). See the top of the file. First cut: made-up pictures
+only (`python3 test_puck.py`), nothing in the app, nothing reads
+`camera_offset_mm` yet.
