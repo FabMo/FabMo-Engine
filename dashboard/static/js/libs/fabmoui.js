@@ -308,6 +308,79 @@ const { last } = require("underscore");
         }
     };
 
+    // What kind of move is under way, for the two feedrate rows of the large DRO. The
+    // status report does not say which axes a move involves, so this goes by which
+    // positions changed since the last report. Returns { kind, ratio, shares }:
+    //     kind - "linear" (no rotary axis is turning), "rotary" (only rotary axes are
+    //            turning) or "both"
+    //    ratio - for "both": degrees turned per unit of distance travelled
+    //   shares - for each turning rotary axis, its part of the turning (1 when it is
+    //            the only one), eg: { b: 1 }
+    // A report with no change (a pause, the once-a-second refresh) keeps the last answer;
+    // idle clears it.
+    //   rotaryAxes - the axes set up as rotary, eg: ["b"]
+    FabMoUI.prototype.moveKind = function (status, rotaryAxes) {
+        var last = (this._feedPos = this._feedPos || {});
+        var linear = 0;
+        var rotary = 0;
+        var turned = {};
+        var wrapped = false;
+        ["x", "y", "z", "a", "b", "c"].forEach(function (ax) {
+            var pos = status["pos" + ax];
+            if (typeof pos !== "number") {
+                return;
+            }
+            var change = typeof last[ax] === "number" ? Math.abs(pos - last[ax]) : 0;
+            last[ax] = pos;
+            if (change <= 0.0001) {
+                return;
+            }
+            if (rotaryAxes.indexOf(ax) >= 0) {
+                rotary += change * change;
+                turned[ax] = change;
+                // A rotary position that starts a new turn jumps by most of a turn
+                wrapped = wrapped || change > 180;
+            } else {
+                linear += change * change;
+            }
+        });
+        var shares = {};
+        Object.keys(turned).forEach(function (ax) {
+            shares[ax] = turned[ax] / Math.sqrt(rotary);
+        });
+        var was = this._moveKind || { kind: "linear" };
+        if (status.state === "idle") {
+            this._moveKind = { kind: "linear" };
+        } else if (linear && rotary) {
+            // Too short a step, or a jump to a new turn, gives a wild ratio: keep the last one
+            if (!wrapped && linear > 0.000001) {
+                this._moveKind = { kind: "both", ratio: Math.sqrt(rotary / linear), shares: shares };
+            } else if (was.kind !== "both") {
+                this._moveKind = { kind: "linear" };
+            }
+        } else if (linear) {
+            this._moveKind = { kind: "linear" };
+        } else if (rotary) {
+            this._moveKind = { kind: "rotary", shares: wrapped && was.shares ? was.shares : shares };
+        }
+        return this._moveKind || was;
+    };
+
+    // The fastest a move may turn, in deg/min: G2 slows a move down so that no rotary
+    // axis goes over its own maximum feedrate (the "fr" setting of the axis).
+    //   shares - from moveKind
+    FabMoUI.prototype.rotaryFeedLimit = function (shares) {
+        var driver = this.tool.config.driver || {};
+        var limit = Infinity;
+        Object.keys(shares || {}).forEach(function (ax) {
+            var max = Number(driver[ax + "fr"]);
+            if (max > 0 && shares[ax] > 0) {
+                limit = Math.min(limit, max / shares[ax]);
+            }
+        });
+        return limit;
+    };
+
     FabMoUI.prototype.updateStatusContent = function (status) {
         // Kept so a spinner clear that came too soon can redraw from the latest status (clearSpinners)
         this._lastStatusDrawn = status;
@@ -456,35 +529,48 @@ const { last } = require("underscore");
         // velocity, not a programmed feedrate, and G2 keeps reporting the last
         // real feed — which would mislead the user (often much slower than the
         // actual jog). So show "---" for rapids and the real feedrate otherwise.
+        //
+        // With a rotary axis fitted there is a second row, in deg/sec. G2 reads the feed
+        // of a move that only turns rotary axes as degrees, and of every other move as
+        // distance, with any rotary axis keeping pace; either way it slows the move so
+        // that no rotary axis passes its maximum. So a rotary-only move puts its speed in
+        // the deg/sec row and "---" in the other, and a move of both kinds shows the
+        // distance speed and the turning speed that goes with it.
         const isRapid = status.state != "idle" && Number(status.momo) === 0;
+        var rotaryAxes = ["a", "b", "c"].filter(function (ax) {
+            return "pos" + ax in status && that.tool.config.driver && that.tool.config.driver[ax + "am"] === 1;
+        });
+        $(".feedrate-rotary").toggle(rotaryAxes.length > 0);
+        var move = that.moveKind(status, rotaryAxes);
+        // The rows showing a live speed; the override colours below apply to these
+        var $liveFeed = $(move.kind === "rotary" ? "#fr-rot" : move.kind === "linear" ? "#fr-inp" : "#fr-inp, #fr-rot");
         if (status.state != "idle") {
-            $(".feedrate-unit").text(status.unit === "mm" ? "mm/sec" : "in/sec");
+            $("#fr-inp, #fr-rot").not($liveFeed).css("color", "").text("---");
+            $liveFeed.css("color", "#42e6f5");
             if (isRapid) {
-                $("#fr-inp").css("color", "#42e6f5");
-                $("#fr-inp").text("---");
+                $liveFeed.text("---");
             } else {
+                // status.feed from G2 is per minute (in, mm or deg) — divide by 60 for per second
                 const feedrate = Number(status.feed) * Number(status.fro);
-                $("#fr-inp").css("color", "#42e6f5");
-                if (status.unit === "mm") {
-                    // status.feed from G2 is in mm/min — divide by 60 for mm/sec
-                    const displayValue = (feedrate / 60).toFixed(2);
-                    $("#fr-inp").text(displayValue);
+                if (move.kind === "linear") {
+                    $("#fr-inp").text((feedrate / 60).toFixed(2));
                 } else {
-                    // status.feed from G2 is in in/min — divide by 60 for in/sec
-                    const displayValue = (feedrate / 60).toFixed(2);
-                    $("#fr-inp").text(displayValue);
+                    var turning = move.kind === "both" ? feedrate * move.ratio : feedrate;
+                    turning = Math.min(turning, that.rotaryFeedLimit(move.shares));
+                    $("#fr-rot").text((turning / 60).toFixed(2));
+                    if (move.kind === "both") {
+                        $("#fr-inp").text((turning / move.ratio / 60).toFixed(2));
+                    }
                 }
             }
         } else {
-            var speed = 0;
-            $("#fr-inp").css("color", "");
-            speed = this.tool.config.opensbp["movexy_speed"].toFixed(2);
-            if (status.unit === "mm") {
-                $(".feedrate-unit").text("mm/sec");
-                $("#fr-inp").text(speed);
-            } else {
-                $(".feedrate-unit").text("in/sec");
-                $("#fr-inp").text(speed);
+            $("#fr-inp").css("color", "").text(this.tool.config.opensbp["movexy_speed"].toFixed(2));
+            if (rotaryAxes.length) {
+                // Idle: the move speed of the first rotary axis, as the row above shows X/Y's
+                var rotarySpeed = Number(this.tool.config.opensbp["move" + rotaryAxes[0] + "_speed"]);
+                $("#fr-rot")
+                    .css("color", "")
+                    .text(isFinite(rotarySpeed) ? rotarySpeed.toFixed(2) : "---");
             }
         }
 
@@ -516,10 +602,10 @@ const { last } = require("underscore");
             // feed override, so the "---" stays its neutral rapid color.
             if (cur_req_fro > 100) {
                 $("#override").css("color", "yellow");
-                if (!isRapid) $("#fr-inp").css("color", "yellow");
+                if (!isRapid) $liveFeed.css("color", "yellow");
             } else if (cur_req_fro < 100) {
                 $("#override").css("color", "#6db3ff");
-                if (!isRapid) $("#fr-inp").css("color", "#6db3ff");
+                if (!isRapid) $liveFeed.css("color", "#6db3ff");
             } else {
                 $("#override").css("color", "");
             }

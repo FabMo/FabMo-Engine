@@ -769,8 +769,9 @@ box-shadow: 0px 2px 3px 0px rgba(235,228,235,1);
 	font-size: large;
 	cursor: default;
 }
-/* feedrate display span (MOVE SPEED) — independent of .sp-power */
-#fr-inp {
+/* feedrate display spans (MOVE SPEED; #fr-rot is the deg/sec row) — independent of .sp-power */
+#fr-inp,
+#fr-rot {
 	width: 50%;
 	height: 1.5rem;
 	text-align: right;
@@ -800,6 +801,7 @@ input#override {
 .dro-addons .dro-addon-value .sub-label span,
 .dro-addons .dro-addon-value input,
 .dro-addons .dro-addon-value #fr-inp,
+.dro-addons .dro-addon-value #fr-rot,
 .dro-addons .dro-addon-value .sp-power,
 .dro-addons .dro-addon-value .sp-load-pct {
 	color: #e1dfdf;
