@@ -22,6 +22,7 @@ var util = require("util");
 var events = require("events");
 var gestureLog = require("./gesture_log");
 var bounds = require("../bounds");
+var multiaxisFeed = require("../multiaxis_feed");
 
 // Parameters related to filling the queue, motion, etc.
 // These are fussy.
@@ -1215,41 +1216,53 @@ ManualDriver.prototype.runGCode = function (code) {
 ManualDriver.prototype.goto = function (pos) {
     this._invalidateSnapPlanned();
     // We may want to consider whether GOTOs are moves or jogs; for now, they're moves w/speed set by slider (safer)
-    var hasZABC = false;
-    var of_ZABC = "";
+    //
+    // A Go To sends every box of the Keypad, moved or not. Which axes really move is
+    // worked out here (more than 0.001 from where the axis is), because it decides the speed:
+    //   - X/Y at the slider speed; with Z in the move, the Z speed (lower, safer);
+    //   - a rotary axis (A, B, C) no faster than its own move speed. G2 takes F as the
+    //     speed along X/Y/Z whenever one of them is in the move, so F is brought down
+    //     until the rotary axis keeps to its speed (multiaxis_feed.js).
+    // The boxes show fewer places than the position has, so an X, Y or Z that was not
+    // touched still differs a hair from where the axis is. G2 would read that as a linear
+    // move and turn the rotary axis at its maximum, so in a move with a rotary axis the
+    // linear axes that are not moving are left out.
+    var AXES = ["X", "Y", "Z", "A", "B", "C"];
+    var dist = {};
+    AXES.forEach(
+        function (key) {
+            if (!Object.prototype.hasOwnProperty.call(pos, key)) {
+                return;
+            }
+            var here = this.driver.status["pos" + key.toLowerCase()];
+            if (Math.abs(here - pos[key]) > 0.001) {
+                dist[key] = pos[key] - here;
+            }
+        }.bind(this)
+    );
+    var turning = dist.A !== undefined || dist.B !== undefined || dist.C !== undefined;
     var move = "G90\nG1 ";
     for (var key in pos) {
         if (Object.prototype.hasOwnProperty.call(pos, key)) {
-            move += key + pos[key] + " ";
-            if (key === "Z" || key === "A" || key === "B" || key === "C") {
-                // To see if we should set a lower speed; check to see is this special axis is actually a move given the current location of the axis
-                var testa = this.driver.status["pos" + key.toLowerCase()];
-                var testb = pos[key];
-                if (Math.abs(testa - testb) > 0.001) {
-                    hasZABC = true;
-                    of_ZABC = key;
-                }
+            if (turning && (key === "X" || key === "Y" || key === "Z") && dist[key] === undefined) {
+                continue;
             }
+            move += key + pos[key] + " ";
         }
     }
-    if (hasZABC) {  // If we have a special axis move use appropriate speed (not controlled by slider, user sets manually in configs)
-        switch (of_ZABC) {
-            case "Z":
-                move += "F" + 60 * config.machine._cache.manual.z_fast_speed;
-                break;
-            case "A":
-                move += "F" + 60 * config.opensbp._cache.movea_speed;
-                break;
-            case "B":
-                move += "F" + 60 * config.opensbp._cache.moveb_speed;
-                break;
-            case "C":
-                move += "F" + 60 * config.opensbp._cache.movec_speed;
-                break;
-        }
-    } else {
-        move += "F" + 60 * config.machine._cache.manual.xy_speed;
-    }
+    var linearFeed =
+        60 * (dist.Z !== undefined ? config.machine._cache.manual.z_fast_speed : config.machine._cache.manual.xy_speed);
+    var feed = multiaxisFeed.feedFor(
+        dist,
+        linearFeed,
+        {
+            A: 60 * config.opensbp._cache.movea_speed,
+            B: 60 * config.opensbp._cache.moveb_speed,
+            C: 60 * config.opensbp._cache.movec_speed,
+        },
+        config.driver && config.driver._cache ? config.driver._cache.plmo : undefined
+    );
+    move += "F" + Number(feed.toFixed(5));
     this.gotoModeHold = true;
     move += "\nM0\nG91\n";
     this.driver.prime();
