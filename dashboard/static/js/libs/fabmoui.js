@@ -308,6 +308,37 @@ const { last } = require("underscore");
         }
     };
 
+    // Is the move under way one that only turns rotary axes? The status report does not
+    // say which axes a move involves, so this goes by which positions changed since the
+    // last report. A report with no change (a pause, the once-a-second refresh) keeps
+    // the last answer; idle clears it.
+    //   rotaryAxes - the axes set up as rotary, eg: ["b"]
+    FabMoUI.prototype.rotaryOnlyMove = function (status, rotaryAxes) {
+        var last = (this._feedPos = this._feedPos || {});
+        var linear = false;
+        var rotary = false;
+        ["x", "y", "z", "a", "b", "c"].forEach(function (ax) {
+            var pos = status["pos" + ax];
+            if (typeof pos !== "number") {
+                return;
+            }
+            if (typeof last[ax] === "number" && Math.abs(pos - last[ax]) > 0.0001) {
+                if (rotaryAxes.indexOf(ax) >= 0) {
+                    rotary = true;
+                } else {
+                    linear = true;
+                }
+            }
+            last[ax] = pos;
+        });
+        if (status.state === "idle" || linear) {
+            this._rotaryMove = false;
+        } else if (rotary) {
+            this._rotaryMove = true;
+        }
+        return !!this._rotaryMove;
+    };
+
     FabMoUI.prototype.updateStatusContent = function (status) {
         // Kept so a spinner clear that came too soon can redraw from the latest status (clearSpinners)
         this._lastStatusDrawn = status;
@@ -456,35 +487,36 @@ const { last } = require("underscore");
         // velocity, not a programmed feedrate, and G2 keeps reporting the last
         // real feed — which would mislead the user (often much slower than the
         // actual jog). So show "---" for rapids and the real feedrate otherwise.
+        //
+        // With a rotary axis fitted there is a second row, in deg/sec. G2 reads the feed
+        // of a move that only turns rotary axes as degrees, and of every other move
+        // (rotary axes along for the ride or not) as distance, so the live value goes
+        // in the row that matches the move and the other row shows "---".
         const isRapid = status.state != "idle" && Number(status.momo) === 0;
+        var rotaryAxes = ["a", "b", "c"].filter(function (ax) {
+            return "pos" + ax in status && that.tool.config.driver && that.tool.config.driver[ax + "am"] === 1;
+        });
+        $(".feedrate-rotary").toggle(rotaryAxes.length > 0);
+        var rotaryMove = that.rotaryOnlyMove(status, rotaryAxes);
+        var $liveFeed = rotaryMove ? $("#fr-rot") : $("#fr-inp");
         if (status.state != "idle") {
-            $(".feedrate-unit").text(status.unit === "mm" ? "mm/sec" : "in/sec");
+            (rotaryMove ? $("#fr-inp") : $("#fr-rot")).css("color", "").text("---");
+            $liveFeed.css("color", "#42e6f5");
             if (isRapid) {
-                $("#fr-inp").css("color", "#42e6f5");
-                $("#fr-inp").text("---");
+                $liveFeed.text("---");
             } else {
+                // status.feed from G2 is per minute (in, mm or deg) — divide by 60 for per second
                 const feedrate = Number(status.feed) * Number(status.fro);
-                $("#fr-inp").css("color", "#42e6f5");
-                if (status.unit === "mm") {
-                    // status.feed from G2 is in mm/min — divide by 60 for mm/sec
-                    const displayValue = (feedrate / 60).toFixed(2);
-                    $("#fr-inp").text(displayValue);
-                } else {
-                    // status.feed from G2 is in in/min — divide by 60 for in/sec
-                    const displayValue = (feedrate / 60).toFixed(2);
-                    $("#fr-inp").text(displayValue);
-                }
+                $liveFeed.text((feedrate / 60).toFixed(2));
             }
         } else {
-            var speed = 0;
-            $("#fr-inp").css("color", "");
-            speed = this.tool.config.opensbp["movexy_speed"].toFixed(2);
-            if (status.unit === "mm") {
-                $(".feedrate-unit").text("mm/sec");
-                $("#fr-inp").text(speed);
-            } else {
-                $(".feedrate-unit").text("in/sec");
-                $("#fr-inp").text(speed);
+            $("#fr-inp").css("color", "").text(this.tool.config.opensbp["movexy_speed"].toFixed(2));
+            if (rotaryAxes.length) {
+                // Idle: the move speed of the first rotary axis, as the row above shows X/Y's
+                var rotarySpeed = Number(this.tool.config.opensbp["move" + rotaryAxes[0] + "_speed"]);
+                $("#fr-rot")
+                    .css("color", "")
+                    .text(isFinite(rotarySpeed) ? rotarySpeed.toFixed(2) : "---");
             }
         }
 
@@ -516,10 +548,10 @@ const { last } = require("underscore");
             // feed override, so the "---" stays its neutral rapid color.
             if (cur_req_fro > 100) {
                 $("#override").css("color", "yellow");
-                if (!isRapid) $("#fr-inp").css("color", "yellow");
+                if (!isRapid) $liveFeed.css("color", "yellow");
             } else if (cur_req_fro < 100) {
                 $("#override").css("color", "#6db3ff");
-                if (!isRapid) $("#fr-inp").css("color", "#6db3ff");
+                if (!isRapid) $liveFeed.css("color", "#6db3ff");
             } else {
                 $("#override").css("color", "");
             }

@@ -233,12 +233,14 @@
                 <div class="dro-addon-spacer-row""></div>
                 <div class="dro-addon-label"> <span data-i18n="status.dro_move_speed_label">MOVE SPEED [Feedrate]</span>  <span class="tooltip tooltip-left tooltiptext::after" style="justify-content: right; left: 26px; top:0px">i<span class="tooltiptext" data-i18n-html="status.dro_move_speed_tooltip">
                   When a file is running, the move-speed/feedrate of the moving axis is <br>
-                  shown. When your tool is idle, the default X/Y speed/feedrate is shown.<br><br>
+                  shown. When your tool is idle, the default X/Y speed/feedrate is shown.<br>
+                  With a rotary axis, a move that only turns it is shown in deg/sec.<br><br>
                   Override will decrease or increase the assigned speed in a file (down <br>
                   to 5%, up to 200%; with 100% being the assigned speed.).<br>
                   </span></span>
                 </div>
                 <div class="dro-addon-value feedrate"><span class="sub-label feedrate-input"><span class="units"> in</span>/sec </span><span id="fr-inp" class="no-select-input">--tbd--</span></div>
+                <div class="dro-addon-value feedrate feedrate-rotary" style="display:none;"><span class="sub-label feedrate-input">deg/sec </span><span id="fr-rot" class="no-select-input">---</span></div>
                 <div class="dro-addon-value ovr-ride"><span class="sub-label ov-ride" data-i18n="status.dro_override_label">Override %</span><input id="override" type="number" step="5" min="5" max="200" value="100"></div>
               </div>
 

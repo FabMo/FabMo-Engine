@@ -144,7 +144,7 @@
         "dro_outputs_tooltip": "Click to turn Outputs ON/OFF; Outputs #1 and #4 reserved for enabling the spindle in files and Keypad.",
         "dro_outputs_label": "OUTPUTS (Toggle)",
         "dro_move_speed_label": "MOVE SPEED [Feedrate]",
-        "dro_move_speed_tooltip": "When a file is running, the move-speed/feedrate of the moving axis is <br> shown. When your tool is idle, the default X/Y speed/feedrate is shown.<br><br> Override will decrease or increase the assigned speed in a file (down <br> to 5%, up to 200%; with 100% being the assigned speed.).<br>",
+        "dro_move_speed_tooltip": "When a file is running, the move-speed/feedrate of the moving axis is <br> shown. When your tool is idle, the default X/Y speed/feedrate is shown.<br> With a rotary axis, a move that only turns it is shown in deg/sec.<br><br> Override will decrease or increase the assigned speed in a file (down <br> to 5%, up to 200%; with 100% being the assigned speed.).<br>",
         "dro_override_label": "Override %",
         "dro_spindle_label": "Spindle-1",
         "dro_spindle_tooltip": "Set spindle RPM. Gray/Black values indicate commanded RPM; Blue <br> values indicate Achieved RPM.<br><br> AMP value displays the spindle load expressed as current in amps.",
