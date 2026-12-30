@@ -14,6 +14,8 @@
  *  4. Z is only moved for shading (js/layers.js) and for test strips at
  *     several heights. The height the head is at when Burn is pressed is taken
  *     as in focus; the file goes up from there and comes back to it.
+ *  5. A vector drawing (SVG) is also read for its outlines, which can be
+ *     burned as lines of their own, on top of the fill or instead of it.
  */
 (function () {
     "use strict";
@@ -21,6 +23,7 @@
     var fabmo = new FabMoDashboard();
     var R = window.LaserRaster;
     var L = window.LaserLayers;
+    var SL = window.LaserStreamlines;
     var SHADE_LEVELS = 33;     // bare + 32 steps of S in the shading burn
     var STRIP_PATCH = 0.3, STRIP_GAP = 0.1; // in
     var LASER_TOOL = 5;
@@ -34,14 +37,17 @@
         layered: false, lift: 0.2, spot: 0.03, shadeLpi: 50, shadeSmin: 40, shadeSmax: 150, share: 40,
         stripRows: 1, stripStep: 0.08,
         hatch: "single", angle: 0,
+        flowGap: 0.08, flowSmooth: 0.1,
+        outline: true, outlineOnly: false,
     };
     var NUMBERS = ["width", "x", "y", "lpi", "feed", "overscan", "smin", "smax", "levels", "gamma", "contrast", "brightness", "patches",
-        "lift", "spot", "shadeLpi", "shadeSmin", "shadeSmax", "share", "stripRows", "stripStep", "angle"];
-    var CHECKS = ["dither", "invert", "layered"];
+        "lift", "spot", "shadeLpi", "shadeSmin", "shadeSmax", "share", "stripRows", "stripStep", "angle", "flowGap", "flowSmooth"];
+    var CHECKS = ["dither", "invert", "layered", "outline", "outlineOnly"];
     var STORE = "laser_engrave.settings.v1";
 
     var image = null;          // HTMLImageElement of the loaded picture
     var imageName = "";
+    var outlines = null;       // of a vector drawing: [[x, y, x, y, ...], ...] as shares of its width and height, y down from the top
     var mode = "picture";      // or "strip"
     var built = null;          // result of the last build: {gcode, lines, seconds, travel, ...}
     var status = null;         // latest machine status pushed by the dashboard
@@ -61,7 +67,7 @@
         NUMBERS.forEach(function (id) { $(id).value = s[id]; });
         CHECKS.forEach(function (id) { $(id).checked = !!s[id]; });
         $("scan").value = s.scan === "X" ? "X" : "Y";
-        $("hatch").value = s.hatch === "cross" ? "cross" : "single";
+        $("hatch").value = s.hatch === "cross" || s.hatch === "flow" ? s.hatch : "single";
     }
 
     function readSettings() {
@@ -74,6 +80,8 @@
         s.scan = $("scan").value;
         s.hatch = $("hatch").value;
         s.angle = Math.max(-45, Math.min(45, Math.round(s.angle)));
+        s.flowGap = Math.max(1 / s.lpi, Math.min(1, s.flowGap));
+        s.flowSmooth = Math.max(0.01, Math.min(1, s.flowSmooth));
         s.lpi = Math.max(20, Math.min(400, Math.round(s.lpi)));
         s.levels = Math.max(2, Math.min(64, Math.round(s.levels)));
         s.patches = Math.max(2, Math.min(20, Math.round(s.patches)));
@@ -138,16 +146,21 @@
     function fmt(n, places) { return Number(n).toFixed(places === undefined ? 2 : places); }
 
     function duration(sec) {
-        var m = Math.floor(sec / 60), s = Math.round(sec % 60);
+        sec = Math.round(sec);
+        var m = Math.floor(sec / 60), s = sec % 60;
         return m ? m + " min " + (s < 10 ? "0" : "") + s + " s" : s + " s";
     }
 
     // tone: Float32Array(rows*cols), 0 = bare wood .. 1 = darkest
-    function drawPreview(tone, rows, cols) {
+    // lines: streamlines to draw over it (pixels, y up from the lower-left corner), or nothing
+    function drawPreview(tone, rows, cols, lines) {
         var cv = $("preview");
-        cv.width = cols;
-        cv.height = rows;
-        var ctx = cv.getContext("2d");
+        var k = lines ? 3 : 1;                  // lines are finer than a pixel: draw them on a finer canvas
+        var px = cv;
+        if (lines) { px = document.createElement("canvas"); cv.width = cols * k; cv.height = rows * k; }
+        px.width = cols;
+        px.height = rows;
+        var ctx = px.getContext("2d");
         var img = ctx.createImageData(cols, rows);
         var bare = [217, 185, 138], burnt = [38, 20, 8];
         for (var i = 0; i < tone.length; i++) {
@@ -158,6 +171,22 @@
             img.data[4 * i + 3] = 255;
         }
         ctx.putImageData(img, 0, 0);
+        if (lines) {
+            ctx = cv.getContext("2d");
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(px, 0, 0, cols * k, rows * k);
+            ctx.strokeStyle = "rgb(" + burnt.join(",") + ")";
+            ctx.lineWidth = 0.6 * k;
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+            ctx.beginPath();
+            lines.forEach(function (p) {
+                ctx.moveTo(p[0] * k, (rows - p[1]) * k);
+                for (var j = 2; j < p.length; j += 2) ctx.lineTo(p[j] * k, (rows - p[j + 1]) * k);
+            });
+            ctx.stroke();
+        }
+        cv.style.imageRendering = lines ? "auto" : "";
         // show small pictures enlarged, never more than 4x
         var scale = Math.max(1, Math.min(4, Math.floor(520 / Math.max(cols, rows))));
         cv.style.width = cols * scale + "px";
@@ -170,6 +199,10 @@
     }
 
     // How a burn's lines lie, from degrees counter-clockwise from +X.
+    function passDir(p) {
+        return p.outline ? "along the outlines" : p.flow ? "following the picture" : dirText(p.deg);
+    }
+
     function dirText(deg) {
         return deg === 0 ? "along X" : deg === 90 ? "along Y" : "at " + deg + "° from X";
     }
@@ -186,8 +219,12 @@
         $("contrastOut").textContent = fmt(s.contrast);
         $("brightnessOut").textContent = fmt(s.brightness);
         $("layeredRows").hidden = !s.layered;
+        $("flowRows").hidden = s.hatch !== "flow";
         built = null;
-        var layered = mode === "picture" && s.layered;
+        var vector = mode === "picture" && !!image && !!outlines && outlines.length > 0 && s.outline;
+        var only = vector && s.outlineOnly;     // the outlines and nothing else
+        var layered = mode === "picture" && s.layered && !only;
+        $("vectorSection").hidden = !(outlines && outlines.length);
         var heights = mode === "strip" ? s.stripRows : 1;
         var movesZ = layered || heights > 1;
         $("showRow").hidden = true;
@@ -228,9 +265,23 @@
             var phi = (((s.scan === "Y" ? 90 : 0) + s.angle) % 180 + 180) % 180;
             var crossPhi = (phi + 90) % 180;
             var cross = s.hatch === "cross";
+            var flow = s.hatch === "flow";
+            if (flow) levels = 2;
+            // One burn of `tone` as lines that follow the picture, all at the darkest S.
+            var flowOf = function (tone, label) {
+                var lines = SL.hatch(tone, src.dark, src.rows, src.cols, { lpi: s.lpi, deg: phi, smooth: s.flowSmooth, gap: s.flowGap });
+                var body = SL.body(lines, src.rows, src.cols, { lpi: s.lpi, x: s.x, y: s.y, feed: s.feed, s: s.smax });
+                return {
+                    body: body, flow: lines, label: label, scale: 1, at: function () { return 0; },
+                    note: body.lines + " lines following the picture, " + fmt(body.burnInches, 1) + " in, closest " + fmt(1 / s.lpi, 3) +
+                        " in, widest gap " + fmt(s.flowGap, 3) + " in, M4, F" + s.feed + ", S" + s.smax,
+                };
+            };
+
             // One burn of `tone` (rows x cols at lpi, lower-left at the corner) with its lines at
             // `deg`. Along X or Y the lines are the picture's own rows or columns; at any other
             // angle, or when `turn` is set, the picture is sampled again on a turned grid.
+            var detailS = flow ? "lines at S" + s.smax : levels === 2 ? "S" + s.smax + " dots" : "S" + s.smin + " to S" + s.smax + " in " + (levels - 1) + " steps";
             var burnOf = function (tone, rows, cols, lpi, deg, lv, dither, smin, smax, label, turn) {
                 var p = { lpi: lpi, x: s.x, y: s.y, smin: smin, smax: smax, levels: lv, label: label, deg: deg };
                 if (!turn && (deg === 0 || deg === 90)) {
@@ -249,8 +300,31 @@
                 p.scale = 1;
                 return p;
             };
-            var detailS = levels === 2 ? "S" + s.smax + " dots" : "S" + s.smin + " to S" + s.smax + " in " + (levels - 1) + " steps";
-            if (layered) {
+            // The outlines of a vector drawing as one more burn, in focus, at the darkest S.
+            var outlinePass = function () {
+                var lines = [];
+                outlines.forEach(function (o) {
+                    var cur = [];
+                    for (var i = 0; i < o.length; i += 2) {
+                        if (o[i] < 0 || o[i] > 1 || o[i + 1] < 0 || o[i + 1] > 1) {     // off the picture: the line stops here
+                            if (cur.length >= 4) lines.push(cur);
+                            cur = [];
+                        } else {
+                            cur.push(o[i] * src.cols, (1 - o[i + 1]) * src.rows);
+                        }
+                    }
+                    if (cur.length >= 4) lines.push(cur);
+                });
+                lines = SL.order(lines.map(function (p) { return SL.simplify(p, 0.1); }));
+                var body = SL.body(lines, src.rows, src.cols, { lpi: s.lpi, x: s.x, y: s.y, feed: s.feed, s: s.smax });
+                return {
+                    body: body, flow: lines, outline: true, label: "outlines", scale: 1, at: function () { return 0; },
+                    note: body.lines + " lines along the drawing's outlines, " + fmt(body.burnInches, 1) + " in, M4, F" + s.feed + ", S" + s.smax,
+                };
+            };
+            if (only) {
+                sValues = "";
+            } else if (layered) {
                 split = L.split(src.dark, src.rows, src.cols, { lpi: s.lpi, shadeLpi: s.shadeLpi, spot: s.spot, share: s.share / 100 });
                 var sp = burnOf(split.shade, split.shadeRows, split.shadeCols, split.shadeLpi, cross ? crossPhi : phi,
                     SHADE_LEVELS, false, s.shadeSmin, s.shadeSmax, "shading, raised " + fmt(s.lift, 3) + " in");
@@ -262,10 +336,14 @@
                 }
                 sp.z = zf + s.lift;
                 sp.scale = split.share;
-                var dp = burnOf(split.detail, src.rows, src.cols, s.lpi, phi, levels, s.dither, s.smin, s.smax, "detail, in focus");
+                var dp = flow ? flowOf(split.detail, "detail, in focus") :
+                    burnOf(split.detail, src.rows, src.cols, s.lpi, phi, levels, s.dither, s.smin, s.smax, "detail, in focus");
                 dp.z = zf;
                 passes.push(sp, dp);
                 sValues = "shading S" + s.shadeSmin + " to S" + s.shadeSmax + "; detail " + detailS;
+            } else if (flow) {
+                passes.push(flowOf(src.dark, undefined));
+                sValues = detailS;
             } else if (cross) {
                 // Two burns of the whole picture at right angles. Each is asked for the tone that,
                 // burned twice, gives the picture's (the light left is the product: see layers.js),
@@ -279,12 +357,22 @@
                 passes.push(burnOf(src.dark, src.rows, src.cols, s.lpi, phi, levels, s.dither, s.smin, s.smax, undefined));
                 sValues = detailS;
             }
+            if (vector) {
+                var op = outlinePass();
+                if (layered) op.z = zf;
+                passes.push(op);
+                sValues += (sValues ? "; " : "") + "outlines at S" + s.smax;
+            }
             // Preview: what the chosen burns leave, on the picture's own grid.
-            var show = $("show").value, tone = new Float32Array(src.rows * src.cols);
+            var sel = $("show"), show = sel.value, tone = new Float32Array(src.rows * src.cols);
             $("showRow").hidden = passes.length < 2;
-            $("show").options[1].textContent = passes.length > 1 ? "First burn: " + passes[0].label : "First burn";
-            $("show").options[2].textContent = passes.length > 1 ? "Second burn: " + passes[1].label : "Second burn";
-            var shown = passes.filter(function (p, i) { return passes.length < 2 || show === "result" || (show === "first") === (i === 0); });
+            while (sel.options.length > 1) sel.remove(1);
+            passes.forEach(function (p, i) {
+                if (passes.length > 1) sel.add(new Option("Burn " + (i + 1) + ": " + (p.label || "picture"), String(i)));
+            });
+            sel.value = show;
+            if (sel.selectedIndex < 0) sel.value = show = "result";
+            var shown = passes.filter(function (p, i) { return show === "result" || String(i) === show; });
             for (var r = 0; r < src.rows; r++) {
                 for (var c = 0; c < src.cols; c++) {
                     var X = (c + 0.5) / s.lpi, Y = (src.rows - r - 0.5) / s.lpi, light = 1;
@@ -292,7 +380,9 @@
                     tone[r * src.cols + c] = 1 - light;
                 }
             }
-            drawPreview(tone, src.rows, src.cols);
+            var drawn = null;
+            shown.forEach(function (p) { if (p.flow) drawn = (drawn || []).concat(p.flow); });
+            drawPreview(tone, src.rows, src.cols, drawn);
         }
         var b = R.program(passes, { feed: s.feed, scan: s.scan, overscan: s.overscan, name: name, endZ: movesZ ? zf : undefined });
         b.name = name;
@@ -305,18 +395,16 @@
         var facts = [
             ["Burned size", fmt(b.width) + " × " + fmt(b.height) + " in" + (mode === "strip" ? "" : " (" + src.cols + " × " + src.rows + " px)")],
             ["Head travel", "X " + fmt(t.xmin) + " to " + fmt(t.xmax) + ", Y " + fmt(t.ymin) + " to " + fmt(t.ymax) + " in"],
-            ["Scan lines", b.lines + " " + (mode === "strip" ? "along " + s.scan : passes.map(function (p) { return dirText(p.deg); })
+            ["Scan lines", b.lines + " " + (mode === "strip" ? "along " + s.scan : passes.map(function (p) { return passDir(p); })
                 .filter(function (d, i, a) { return a.indexOf(d) === i; }).join(" and ")) + ", " + b.gcodeLines.toLocaleString() + " lines of G-code"],
             ["Time", "about " + duration(b.seconds)],
             ["S values", sValues],
         ];
-        if (layered) {
-            facts.push(["Burns", "shading " + dirText(passes[0].deg) + " at " + fmt(split.shadeLpi, 1) + " lines/in (" + b.passes[0].lines + " lines, " +
-                duration(b.passes[0].seconds) + "), then detail " + dirText(passes[1].deg) + " at " + s.lpi + " lines/in (" + b.passes[1].lines +
-                " lines, " + duration(b.passes[1].seconds) + ")"]);
-        } else if (passes.length > 1 && mode !== "strip") {
-            facts.push(["Burns", "the whole picture twice: " + dirText(passes[0].deg) + " (" + duration(b.passes[0].seconds) + "), then " +
-                dirText(passes[1].deg) + " (" + duration(b.passes[1].seconds) + ")"]);
+        if (mode !== "strip" && passes.length > 1) {
+            facts.push(["Burns", passes.map(function (p, i) {
+                return (p.label || "picture") + (p.outline ? "" : " " + passDir(p)) + (p.body ? "" : " at " + fmt(p.lpi, p.lpi % 1 ? 1 : 0) + " lines/in") +
+                    " (" + b.passes[i].lines + " lines, " + duration(b.passes[i].seconds) + ")";
+            }).join("; then ")]);
         }
         if (movesZ && z0 !== null) {
             facts.push(["Z", "in focus at " + fmt(z0, 3) + " in (where the head is now), up to " + fmt(b.topZ, 3) + " in, back to " + fmt(z0, 3) + " in at the end"]);
@@ -335,6 +423,10 @@
         }
         if (s.smin >= s.smax && levels > 2) warn.push("Lightest S is not below darkest S: every grey will burn the same.");
         if (layered && s.shadeSmin >= s.shadeSmax) warn.push("Lightest shading S is not below darkest shading S: every shade will burn the same.");
+        if (mode === "picture" && s.hatch === "flow") {
+            warn.push("Lines following the picture: tones lighter than " + Math.round(100 / (s.lpi * s.flowGap)) + "% get no lines" +
+                (layered ? " from the detail burn" : "") + ", and the time shown leaves out slowing for curves.");
+        }
         if (layered && 1 / split.shadeLpi > s.spot) warn.push("Shading lines are " + fmt(1 / split.shadeLpi, 3) + " in apart, wider than the " +
             fmt(s.spot, 3) + " in spot: expect stripes. Raise the shading resolution or the head.");
         if (layered && b.passes[0].lines === 0) warn.push("The shading burn is empty: no area of the picture is dark over a wide enough patch. Only the detail burn will run.");
@@ -369,6 +461,88 @@
 
     // ---------- picture loading ----------
 
+    /*
+     * The outlines of a vector drawing (SVG text), as lines to burn along.
+     * Every drawn shape - path, rectangle, circle, ellipse, line, polyline, polygon - is
+     * walked along its outline in small steps, wherever its transforms put it. The browser
+     * does the geometry: the drawing is put in the page off-screen, w x h, the size it is
+     * rasterised at for the fill, so both land in the same place.
+     * Returns [[x, y, x, y, ...], ...] as shares of the width and height, y down from the top.
+     * Not read: text (convert it to outlines first), shapes brought in with <use>, white
+     * shapes with no edge (backgrounds), and anything in <defs>, clips, masks, patterns,
+     * symbols and markers.
+     */
+    function readOutlines(text, w, h) {
+        var out = [];
+        var doc = new DOMParser().parseFromString(text, "image/svg+xml");
+        var svg = doc.documentElement;
+        if (!svg || svg.localName !== "svg") return out;
+        // Nothing in the file may run in this page.
+        Array.prototype.slice.call(doc.querySelectorAll("script, foreignObject")).forEach(function (n) { n.remove(); });
+        Array.prototype.slice.call(doc.querySelectorAll("*")).forEach(function (n) {
+            Array.prototype.slice.call(n.attributes).forEach(function (a) { if (/^on/i.test(a.name)) n.removeAttribute(a.name); });
+        });
+        var host = document.createElement("div");
+        host.style.cssText = "position:absolute;left:-100000px;top:0;width:" + w + "px;height:" + h + "px;overflow:hidden;pointer-events:none";
+        svg = document.importNode(svg, true);
+        svg.setAttribute("width", w);
+        svg.setAttribute("height", h);
+        host.appendChild(svg);
+        document.body.appendChild(host);
+        try {
+            var stepPx = Math.max(w, h) / 2500;
+            var shapes = svg.querySelectorAll("path, rect, circle, ellipse, line, polyline, polygon");
+            Array.prototype.forEach.call(shapes, function (el) {
+                if (el.closest("defs, clipPath, mask, pattern, symbol, marker")) return;
+                for (var up = el; up && up !== host; up = up.parentNode) {
+                    var st = getComputedStyle(up);
+                    if (st.display === "none" || st.visibility !== "visible") return;
+                }
+                var cs = getComputedStyle(el);
+                var stroked = cs.stroke !== "none" && parseFloat(cs.strokeWidth) > 0 && parseFloat(cs.strokeOpacity) > 0;
+                var rgb = /^rgba?\((\d+), (\d+), (\d+)/.exec(cs.fill);
+                var white = !!rgb && +rgb[1] >= 250 && +rgb[2] >= 250 && +rgb[3] >= 250;
+                var filled = cs.fill !== "none" && parseFloat(cs.fillOpacity) > 0 && !white;
+                // Not drawn, or a white shape with no edge (a background): it burns nothing, so it has no outline to follow.
+                if ((!stroked && !filled) || parseFloat(cs.opacity) === 0) return;
+                var m = el.getCTM(), total = el.getTotalLength();
+                if (!m || !(total > 0)) return;
+                var scale = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) || 1;
+                var n = Math.max(1, Math.min(4000, Math.ceil((total * scale) / stepPx))), ds = total / n;
+                var raw = function (d) { return el.getPointAtLength(d); };
+                var put = function (line, p) { line.push((m.a * p.x + m.c * p.y + m.e) / w, (m.b * p.x + m.d * p.y + m.f) / h); };
+                var cur = [], prev = raw(0), prevS = 0;
+                put(cur, prev);
+                for (var i = 1; i <= n; i++) {
+                    var d = i === n ? total : i * ds, p = raw(d);
+                    // Along one stroke two points are never much further apart than the distance
+                    // walked between them. If they are, the shape lifted its pen there (a new
+                    // sub-path). Close in on the place: a point between belongs to the side it is
+                    // nearer. End this line there and start another on the far side. (Three times,
+                    // not once: the browser's distances along curves are a little uneven. Ten
+                    // halvings, not more: it keeps them to single precision.)
+                    if (Math.hypot(p.x - prev.x, p.y - prev.y) > 3 * (d - prevS)) {
+                        var lo = prevS, hi = d, pl = prev, ph = p;
+                        for (var k = 0; k < 10; k++) {
+                            var mid = (lo + hi) / 2, pm = raw(mid);
+                            if (Math.hypot(pm.x - pl.x, pm.y - pl.y) > Math.hypot(pm.x - ph.x, pm.y - ph.y)) { hi = mid; ph = pm; } else { lo = mid; pl = pm; }
+                        }
+                        put(cur, pl);
+                        if (cur.length >= 4) out.push(cur);
+                        cur = [];
+                        put(cur, ph);
+                    }
+                    put(cur, p);
+                    prev = p; prevS = d;
+                }
+                if (cur.length >= 4) out.push(cur);
+            });
+        } finally {
+            host.remove();
+        }
+        return out;
+    }
+
     function loadFile(file) {
         if (!file || !/^image\//.test(file.type)) {
             $("picInfo").textContent = "That file is not a picture.";
@@ -376,12 +550,27 @@
         }
         var url = URL.createObjectURL(file);
         var img = new Image();
-        img.onload = function () {
+        var isSvg = /svg/.test(file.type) || /\.svg$/i.test(file.name);
+        var show = function (found) {
             image = img;
+            outlines = found;
             imageName = file.name.replace(/\.[^.]+$/, "");
             mode = "picture";
-            $("picInfo").textContent = file.name + " — " + img.naturalWidth + " × " + img.naturalHeight + " px";
+            $("picInfo").textContent = file.name + " — " + img.naturalWidth + " × " + img.naturalHeight + " px" +
+                (!isSvg ? "" : found && found.length ? ", a vector drawing with " + found.length + " outlines" :
+                    ", a vector drawing with no outlines that can be followed (text has to be converted to outlines)");
             rebuild();
+        };
+        img.onload = function () {
+            if (!isSvg) return show(null);
+            var reader = new FileReader();
+            reader.onload = function () {
+                var found = null;
+                try { found = readOutlines(String(reader.result), img.naturalWidth, img.naturalHeight); } catch (e) { found = null; }
+                show(found);
+            };
+            reader.onerror = function () { show(null); };
+            reader.readAsText(file);
         };
         img.onerror = function () { $("picInfo").textContent = "Could not read " + file.name + "."; };
         img.src = url;
@@ -647,6 +836,9 @@
             busy = true; setButtons();
             restoreTool(function () { busy = false; setButtons(); });
         });
+
+        // for looking at what was made, from the browser's console
+        window.laserEngrave = { built: function () { return built; }, outlines: function () { return outlines; } };
 
         fabmo.on("status", onStatus);
         fabmo.requestStatus(function (err, s) { if (!err && s) onStatus(s); });

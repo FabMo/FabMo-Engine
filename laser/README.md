@@ -87,4 +87,52 @@ Under Scan in the app:
 Along X or Y with one direction, the file is the same as before these were added. The test
 strip always runs along the axis.
 
-`img2laser.py` does none of this (shading or hatch); only the app does.
+## Hatch: following the picture (built 2026-12-29, NOT YET BURNED)
+
+The third Hatch choice draws the burn as long curves instead of scan lines
+(`js/streamlines.js`, `test/laser_streamlines.test.js`):
+
+1. **A direction for every point**: the smoothed structure tensor of the picture, which
+   runs along edges and along lines of equal tone. "Edges carry" is how far an edge bends
+   the lines around it. Where the picture is flat the lines lie at the hatch angle.
+2. **Evenly spaced streamlines** (Jobard and Lefer, 1997) along that direction. The spacing
+   at a point is the closest spacing (1 / Resolution) divided by the tone there, so line
+   length per area follows the tone. Tones that would need lines further apart than
+   "Widest gap" get none.
+
+The lines are then thinned to the points that matter and put in an order that keeps the
+moves between them short. Every line burns at the darkest S; dots, grey levels and the
+lightest S are not used. With shading on, the shading is still a raster burn and the lines
+replace the detail burn: they are placed by what the shading left, but follow the whole
+picture.
+
+What is assumed and has to be seen on wood:
+
+- **No run-up.** The head starts each line from rest with the beam on, on the grounds that
+  pulses are tied to distance. If line starts come out dark or light, that is not so.
+- **Tone from spacing** takes the burned line to be as wide as the closest spacing. A
+  narrower line burns everything lighter than the preview; Resolution is the correction.
+- **The time shown leaves out slowing for curves**, so a real burn takes longer.
+
+## Vector outlines (built 2026-12-29, NOT YET BURNED)
+
+When the picture dropped on the app is a drawing (SVG), a "Vector outlines" section appears.
+The drawing is still rasterised for the fill, as any picture is, and its outlines are also
+read (`readOutlines` in `js/app.js`): every drawn path, rectangle, circle, ellipse, line,
+polyline and polygon is walked along its edge, wherever its transforms put it. Those lines
+are burned as one more pass, last, in focus, at the darkest S, with no run-up, so edges are
+the drawing's own and not a row of dots. "Outlines only, no fill" burns nothing else.
+
+Not followed: text that has not been converted to outlines, shapes brought in with `<use>`,
+white shapes with no edge (backgrounds), and anything hidden or in `<defs>`, clips or masks.
+Parts of an outline outside the drawing's page are left out. Scripts and event handlers in
+the file are taken out before it is put in the page to be measured.
+
+A stroke is followed down its middle, once, whatever its width: a thick stroke comes out as
+a thin line (plus whatever the fill burn makes of it). A closed shape starts and ends at the
+same point, which may show as a darker spot.
+
+This part needs a browser, so it has no test under `npm test`; it was checked in headless
+Chromium against a drawing with transforms, a two-part path, hidden shapes and text.
+
+`img2laser.py` does none of this (shading, hatch or outlines); only the app does.

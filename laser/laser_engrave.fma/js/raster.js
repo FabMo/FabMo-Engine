@@ -221,13 +221,15 @@
      * passes: [{ q, rows, cols, lpi, x, y, smin, smax, levels, z, label, scan, turn }]
      *         z (in, absolute) is where Z goes before the pass; leave it out and Z is not moved.
      *         scan: this pass's scan axis if not opts.scan. turn: a grid from turned(), for lines at an angle.
+     *         A pass that is not scan lines gives { body, note, z, label } instead: body is what
+     *         scanLines() returns, made elsewhere (LaserStreamlines.body), and note describes it.
      * opts:   { feed, scan, overscan, name, endZ }  endZ: where Z is left at the end (optional).
      * Z only ever moves on a G0 with S0, so the beam is off while it does.
      */
     function program(passes, opts) {
         var out = [];
         out.push("(Laser Engrave: " + (opts.name || "picture") + ")");
-        var single = passes.length === 1 && passes[0].z === undefined && !passes[0].turn;
+        var single = passes.length === 1 && passes[0].z === undefined && !passes[0].turn && !passes[0].body;
         if (single) out.push("(" + passNote(passes[0], passes[0].rows, passes[0].cols, opts) + ")");
         out.push("(Run T5 M6 on its own BEFORE this file: M4 only fires on moves planned with tool 5 already current)");
         out.push("G20");
@@ -241,13 +243,13 @@
         }
         var lastZ;
         passes.forEach(function (p, n) {
-            var r = scanLines(p.q, p.rows, p.cols, {
+            var r = p.body || scanLines(p.q, p.rows, p.cols, {
                 lpi: p.lpi, x: p.x, y: p.y, smin: p.smin, smax: p.smax, levels: p.levels,
                 feed: opts.feed, scan: p.scan || opts.scan, overscan: opts.overscan, turn: p.turn,
             });
             if (!single) {
                 out.push("(Pass " + (n + 1) + " of " + passes.length + (p.label ? ", " + p.label : "") + ": " +
-                    passNote(p, p.rows, p.cols, opts) + (p.z !== undefined ? ", Z" + p.z.toFixed(4) : "") + ")");
+                    (p.note || passNote(p, p.rows, p.cols, opts)) + (p.z !== undefined ? ", Z" + p.z.toFixed(4) : "") + ")");
             }
             if (r.lines && p.z !== undefined && p.z !== lastZ) {
                 out.push("S0");
