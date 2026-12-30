@@ -62,18 +62,29 @@
     }
 
     /*
-     * opts: { lpi, x, y, feed (in/min), smin, smax, levels, scan: "X"|"Y", overscan (in), name }
+     * The scan lines of one pass, without a file header or footer.
+     * opts: { lpi, x, y, feed (in/min), smin, smax, levels, scan: "X"|"Y", overscan (in) }
      * q:    levels from quantize(), rows x cols, row 0 = top of picture
      * The picture's lower-left corner lands at (x, y) and it is the same way up for either scan axis.
+     * opts.turn: a grid from turned(). Then q is on that grid, its rows are the scan lines, and
+     *            the lines run at the grid's angle; scan is not used.
      */
-    function toGcode(q, rows, cols, opts) {
+    function scanLines(q, rows, cols, opts) {
         var px = 1 / opts.lpi;
         var sv = sTable(opts.levels, opts.smin, opts.smax);
-        var scanY = opts.scan === "Y";
+        var turn = opts.turn;
+        var scanY = !turn && opts.scan === "Y";
         var U = scanY ? "Y" : "X";
         var V = scanY ? "X" : "Y";
-        var u0 = scanY ? opts.y : opts.x;
-        var v0 = scanY ? opts.x : opts.y;
+        var u0 = turn ? turn.u0 : scanY ? opts.y : opts.x;
+        var v0 = turn ? turn.v0 : scanY ? opts.x : opts.y;
+        // where the head goes for a point u along the line, on the line at v
+        function pos(u, v, both) {
+            if (turn) {
+                return "X" + (opts.x + u * turn.cos - v * turn.sin).toFixed(4) + " Y" + (opts.y + u * turn.sin + v * turn.cos).toFixed(4);
+            }
+            return U + u.toFixed(4) + (both ? " " + V + v.toFixed(4) : "");
+        }
         var nlines = scanY ? cols : rows;
         var n = scanY ? rows : cols;
         var over = opts.overscan;
@@ -83,13 +94,6 @@
             return scanY ? q[(rows - 1 - k) * cols + i] : q[(rows - 1 - i) * cols + k];
         }
         var out = [];
-        out.push("(Laser Engrave: " + (opts.name || "picture") + ")");
-        out.push("(" + cols + " x " + rows + " px, " + (cols * px).toFixed(3) + " x " + (rows * px).toFixed(3) +
-            " in, " + opts.lpi + " lines/in, M4, scan along " + U + ", F" + feed + ", S" + opts.smin + "-" + opts.smax + ")");
-        out.push("(Run T5 M6 on its own BEFORE this file: M4 only fires on moves planned with tool 5 already current)");
-        out.push("G20");
-        out.push("G90");
-        out.push("M4 S0");
         var lines = 0, seconds = 0, burnInches = 0;
         var vps = feed / 60;
         for (var i = 0; i < nlines; i++) {
@@ -107,40 +111,175 @@
             var j, ua, ub;
             if (lines % 2 === 0) {
                 ua = u0 + first * px; ub = u0 + last * px;
-                out.push("G0 " + U + (ua - over).toFixed(4) + " " + V + v.toFixed(4) + " S0");
-                if (over > 0) out.push("G1 " + U + ua.toFixed(4) + " S0 F" + feed);
+                out.push("G0 " + pos(ua - over, v, true) + " S0");
+                if (over > 0) out.push("G1 " + pos(ua, v) + " S0 F" + feed);
                 for (j = 0; j < runs.length; j++) {
-                    out.push("G1 " + U + (u0 + runs[j][1] * px).toFixed(4) + " S" + sv[runs[j][2]] + " F" + feed);
+                    out.push("G1 " + pos(u0 + runs[j][1] * px, v) + " S" + sv[runs[j][2]] + " F" + feed);
                 }
-                if (over > 0) out.push("G1 " + U + (ub + over).toFixed(4) + " S0");
+                if (over > 0) out.push("G1 " + pos(ub + over, v) + " S0");
             } else {
                 ua = u0 + last * px; ub = u0 + first * px;
-                out.push("G0 " + U + (ua + over).toFixed(4) + " " + V + v.toFixed(4) + " S0");
-                if (over > 0) out.push("G1 " + U + ua.toFixed(4) + " S0 F" + feed);
+                out.push("G0 " + pos(ua + over, v, true) + " S0");
+                if (over > 0) out.push("G1 " + pos(ua, v) + " S0 F" + feed);
                 for (j = runs.length - 1; j >= 0; j--) {
-                    out.push("G1 " + U + (u0 + runs[j][0] * px).toFixed(4) + " S" + sv[runs[j][2]] + " F" + feed);
+                    out.push("G1 " + pos(u0 + runs[j][0] * px, v) + " S" + sv[runs[j][2]] + " F" + feed);
                 }
-                if (over > 0) out.push("G1 " + U + (ub - over).toFixed(4) + " S0");
+                if (over > 0) out.push("G1 " + pos(ub - over, v) + " S0");
             }
             var len = (last - first) * px;
             burnInches += len;
             seconds += strokeSeconds(len + 2 * over, vps, 6.0) + 0.25;
             lines++;
         }
-        out.push("S0");
-        out.push("M5");
-        out.push("T0 M6");
-        var ox = scanY ? 0 : over, oy = scanY ? over : 0;
+        var w = turn ? turn.width : cols * px, h = turn ? turn.height : rows * px;
+        // Run-up past the ends lies along the lines. On a turned grid a line can also end
+        // up to a cell past the picture's edge.
+        var ox = turn ? over * Math.abs(turn.cos) + px : scanY ? 0 : over;
+        var oy = turn ? over * Math.abs(turn.sin) + px : scanY ? over : 0;
         return {
-            gcode: out.join("\n") + "\n",
+            out: out,
             lines: lines,
-            gcodeLines: out.length,
             seconds: seconds,
             burnInches: burnInches,
-            width: cols * px,
-            height: rows * px,
-            travel: { xmin: opts.x - ox, xmax: opts.x + cols * px + ox, ymin: opts.y - oy, ymax: opts.y + rows * px + oy },
+            box: { xmin: opts.x, xmax: opts.x + w, ymin: opts.y, ymax: opts.y + h },
+            travel: { xmin: opts.x - ox, xmax: opts.x + w + ox, ymin: opts.y - oy, ymax: opts.y + h + oy },
         };
+    }
+
+    // Turn by a whole number of degrees; exact at the quarter turns.
+    function turnOf(deg) {
+        var d = ((Math.round(deg) % 360) + 360) % 360;
+        if (d % 90 === 0) return { deg: d, cos: [1, 0, -1, 0][d / 90], sin: [0, 1, 0, -1][d / 90] };
+        return { deg: d, cos: Math.cos((d * Math.PI) / 180), sin: Math.sin((d * Math.PI) / 180) };
+    }
+
+    /*
+     * A picture sampled again on a grid of square cells, 1/lpi on a side, whose rows lie at
+     * `deg` degrees from +X (counter-clockwise): the scan lines of a hatch at that angle.
+     * dark: Float32Array(rows*cols) at srcLpi, row 0 = top; the grid is measured from the
+     *       picture's lower-left corner and covers all of it.
+     * Returns { dark, mask (1 where the cell's centre is on the picture), rows, cols, lpi,
+     *           deg, cos, sin, u0, v0, kmin, imin, width, height }  row 0 = the line furthest along +v.
+     */
+    function turned(dark, rows, cols, srcLpi, lpi, deg) {
+        var t = turnOf(deg);
+        var W = cols / srcLpi, H = rows / srcLpi, p = 1 / lpi;
+        var us = [0, W * t.cos, H * t.sin, W * t.cos + H * t.sin];
+        var vs = [0, -W * t.sin, H * t.cos, -W * t.sin + H * t.cos];
+        var kmin = Math.floor(Math.min.apply(null, us) / p + 1e-9), kmax = Math.ceil(Math.max.apply(null, us) / p - 1e-9);
+        var imin = Math.floor(Math.min.apply(null, vs) / p + 1e-9), imax = Math.ceil(Math.max.apply(null, vs) / p - 1e-9);
+        var gc = Math.max(1, kmax - kmin), gr = Math.max(1, imax - imin);
+        var out = new Float32Array(gr * gc), mask = new Uint8Array(gr * gc);
+        for (var i = 0; i < gr; i++) {
+            var v = (imin + i + 0.5) * p;
+            for (var k = 0; k < gc; k++) {
+                var u = (kmin + k + 0.5) * p;
+                var X = u * t.cos - v * t.sin, Y = u * t.sin + v * t.cos;
+                if (X < 0 || X > W || Y < 0 || Y > H) continue;
+                // between the four nearest picture pixels
+                var fx = Math.max(0, Math.min(cols - 1, X * srcLpi - 0.5)), fy = Math.max(0, Math.min(rows - 1, (H - Y) * srcLpi - 0.5));
+                var x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(cols - 1, x0 + 1), y1 = Math.min(rows - 1, y0 + 1);
+                var ax = fx - x0, ay = fy - y0;
+                var idx = (gr - 1 - i) * gc + k;
+                out[idx] = (dark[y0 * cols + x0] * (1 - ax) + dark[y0 * cols + x1] * ax) * (1 - ay) +
+                    (dark[y1 * cols + x0] * (1 - ax) + dark[y1 * cols + x1] * ax) * ay;
+                mask[idx] = 1;
+            }
+        }
+        return {
+            dark: out, mask: mask, rows: gr, cols: gc, lpi: lpi, deg: t.deg, cos: t.cos, sin: t.sin,
+            u0: kmin * p, v0: (imin + 0.5) * p, kmin: kmin, imin: imin, width: W, height: H,
+        };
+    }
+
+    // Dots spread by dithering can land outside the picture on a turned grid: take them off.
+    function maskOff(q, mask) {
+        for (var i = 0; i < q.length; i++) if (!mask[i]) q[i] = 0;
+        return q;
+    }
+
+    // Level of a turned grid's cell under the point (X, Y), measured from the picture's lower-left corner.
+    function turnedAt(q, g, X, Y) {
+        var k = Math.floor((X * g.cos + Y * g.sin) * g.lpi) - g.kmin;
+        var i = Math.floor((-X * g.sin + Y * g.cos) * g.lpi) - g.imin;
+        if (k < 0 || k >= g.cols || i < 0 || i >= g.rows) return 0;
+        return q[(g.rows - 1 - i) * g.cols + k];
+    }
+
+    function passNote(p, rows, cols, opts) {
+        var px = 1 / p.lpi;
+        if (p.turn) {
+            return p.turn.width.toFixed(3) + " x " + p.turn.height.toFixed(3) + " in, " + p.lpi + " lines/in, M4, lines at " +
+                p.turn.deg + " deg from X, F" + opts.feed + ", S" + p.smin + "-" + p.smax;
+        }
+        return cols + " x " + rows + " px, " + (cols * px).toFixed(3) + " x " + (rows * px).toFixed(3) + " in, " + p.lpi +
+            " lines/in, M4, scan along " + ((p.scan || opts.scan) === "Y" ? "Y" : "X") + ", F" + opts.feed + ", S" + p.smin + "-" + p.smax;
+    }
+
+    /*
+     * A whole file: one or more passes, each optionally at its own Z.
+     * passes: [{ q, rows, cols, lpi, x, y, smin, smax, levels, z, label, scan, turn }]
+     *         z (in, absolute) is where Z goes before the pass; leave it out and Z is not moved.
+     *         scan: this pass's scan axis if not opts.scan. turn: a grid from turned(), for lines at an angle.
+     * opts:   { feed, scan, overscan, name, endZ }  endZ: where Z is left at the end (optional).
+     * Z only ever moves on a G0 with S0, so the beam is off while it does.
+     */
+    function program(passes, opts) {
+        var out = [];
+        out.push("(Laser Engrave: " + (opts.name || "picture") + ")");
+        var single = passes.length === 1 && passes[0].z === undefined && !passes[0].turn;
+        if (single) out.push("(" + passNote(passes[0], passes[0].rows, passes[0].cols, opts) + ")");
+        out.push("(Run T5 M6 on its own BEFORE this file: M4 only fires on moves planned with tool 5 already current)");
+        out.push("G20");
+        out.push("G90");
+        out.push("M4 S0");
+        var res = { lines: 0, seconds: 0, burnInches: 0, passes: [], travel: null, box: null, width: 0, height: 0 };
+        function grow(key, t) {
+            if (!res[key]) { res[key] = { xmin: t.xmin, xmax: t.xmax, ymin: t.ymin, ymax: t.ymax }; return; }
+            res[key].xmin = Math.min(res[key].xmin, t.xmin); res[key].xmax = Math.max(res[key].xmax, t.xmax);
+            res[key].ymin = Math.min(res[key].ymin, t.ymin); res[key].ymax = Math.max(res[key].ymax, t.ymax);
+        }
+        var lastZ;
+        passes.forEach(function (p, n) {
+            var r = scanLines(p.q, p.rows, p.cols, {
+                lpi: p.lpi, x: p.x, y: p.y, smin: p.smin, smax: p.smax, levels: p.levels,
+                feed: opts.feed, scan: p.scan || opts.scan, overscan: opts.overscan, turn: p.turn,
+            });
+            if (!single) {
+                out.push("(Pass " + (n + 1) + " of " + passes.length + (p.label ? ", " + p.label : "") + ": " +
+                    passNote(p, p.rows, p.cols, opts) + (p.z !== undefined ? ", Z" + p.z.toFixed(4) : "") + ")");
+            }
+            if (r.lines && p.z !== undefined && p.z !== lastZ) {
+                out.push("S0");
+                out.push("G0 Z" + p.z.toFixed(4) + " S0");
+                lastZ = p.z;
+                res.seconds += 2;
+            }
+            Array.prototype.push.apply(out, r.out);
+            res.lines += r.lines;
+            res.seconds += r.seconds;
+            res.burnInches += r.burnInches;
+            res.passes.push({ label: p.label, z: p.z, lines: r.lines, seconds: r.seconds });
+            grow("travel", r.travel);
+            grow("box", r.box);
+        });
+        out.push("S0");
+        if (opts.endZ !== undefined && lastZ !== undefined && lastZ !== opts.endZ) out.push("G0 Z" + opts.endZ.toFixed(4) + " S0");
+        out.push("M5");
+        out.push("T0 M6");
+        res.width = res.box.xmax - res.box.xmin;
+        res.height = res.box.ymax - res.box.ymin;
+        res.gcode = out.join("\n") + "\n";
+        res.gcodeLines = out.length;
+        return res;
+    }
+
+    // One pass, Z not moved. opts as for scanLines plus { name }.
+    function toGcode(q, rows, cols, opts) {
+        return program([{
+            q: q, rows: rows, cols: cols, lpi: opts.lpi, x: opts.x, y: opts.y,
+            smin: opts.smin, smax: opts.smax, levels: opts.levels,
+        }], { feed: opts.feed, scan: opts.scan, overscan: opts.overscan, name: opts.name });
     }
 
     // Darkness test strip: `patches` filled squares, lightest first, along the scan axis.
@@ -173,7 +312,7 @@ function stripDark(patches, patchIn, lpi, scan) {
         return { dark: dark, rows: rows, cols: cols, levels: patches + 1 };
     }
 
-    var api = { quantize: quantize, sTable: sTable, toGcode: toGcode, stripDark: stripDark, maxS: maxS, strokeSeconds: strokeSeconds };
+    var api = { quantize: quantize, sTable: sTable, toGcode: toGcode, program: program, scanLines: scanLines, turned: turned, turnedAt: turnedAt, maskOff: maskOff, turnOf: turnOf, stripDark: stripDark, maxS: maxS, strokeSeconds: strokeSeconds };
     if (typeof module !== "undefined" && module.exports) module.exports = api;
     else root.LaserRaster = api;
 })(this);

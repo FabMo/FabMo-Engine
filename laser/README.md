@@ -7,7 +7,7 @@ Work in progress from a PRS Alpha with a 45 W diode laser module wired to G2 out
 
 | Path | What |
 |------|------|
-| `laser_engrave.fma/` | "Laser Engrave" dashboard app: load a picture, size and place it, preview, burn. `js/raster.js` turns a picture into raster G-code and has no DOM dependencies; `js/app.js` is the page and the burn sequence. |
+| `laser_engrave.fma/` | "Laser Engrave" dashboard app: load a picture, size and place it, preview, burn. `js/raster.js` turns a picture into raster G-code and `js/layers.js` splits a picture into a shading burn and a detail burn; neither has DOM dependencies (`test/laser_layers.test.js`). `js/app.js` is the page and the burn sequence. |
 | `install_app.sh` | Zips the app and installs it on the tool it is run on (an engine update removes add-in apps). |
 | `img2laser.py` | Command-line picture/test-strip to G-code generator (OpenCV). |
 | `engrave.py` | Command-line runner: selects tool 5, runs a file, restores tool 0. |
@@ -37,3 +37,54 @@ Dots (Floyd-Steinberg) at a fixed S of about 600, 120 in/min, 100 lines/in, scan
 Greys by varying S do not work on this wood: nothing burns below about S60 and it jumps to
 about 30% dark by S80. Darkness follows S; the feed rate only caps how high S can go. Air
 assist blows the ash away and makes the mark lighter. See `calibration/`.
+
+## Shading out of focus (built 2026-12-29, NOT YET BURNED)
+
+Wood gives almost no greys from S alone (see above), so the app can make the smooth tones a
+different way: raise the head so the beam is a wide, soft spot, burn the shading with that,
+then come back down and burn the edges and dark parts in focus on top. One job, two passes:
+
+1. **Shading**, head raised by "Raise the head by", S varied in 32 steps, at a coarser line
+   spacing (the spot is wide). It only holds tone that is there over a patch wider than the
+   spot: the lightest value nearby, smoothed, and never more than "Shading carries".
+2. **Detail**, in focus, with the settings under Darkness (dots or greys): whatever the
+   shading left undone.
+
+Shading goes first because a shading pass over burned lines would darken and widen them.
+
+Z: the height the head is at when Burn is pressed is taken as in focus. The file moves Z up
+from there on a `G0` with `S0` and brings it back at the end. A job stopped during the
+shading pass leaves the head raised; the app says so, and Z has to be put back by hand before
+the next burn.
+
+What is assumed and has to be measured:
+
+- **Every number in the Shading section is a guess** (0.2 in raise, 0.03 in spot, S40-150,
+  40%). The test strip now takes "Heights": it burns the same strip again beside the first
+  with the head a step higher each time. Read those with the camera as in `calibration/` to
+  get, for a height, the S range that gives a ramp, how dark its top is ("Shading carries")
+  and how wide the line is ("Spot width raised").
+- **How the two burns add.** `layers.js` assumes the light left after both is the product
+  of the light each leaves alone. Burn a focused strip over a shaded patch to check.
+- **The beam is taken to be parallel to Z.** If it is not, the shading lands to one side of
+  the detail. A dot burned in focus and one burned raised, from the same X/Y, shows it.
+- **S on the shading pass is not turned into darkness by a table**: S runs evenly from the
+  lightest to the darkest shading S, so the shading is only as even as the wood's response.
+
+## Hatch: direction of the scan lines (built 2026-12-29, NOT YET BURNED)
+
+Under Scan in the app:
+
+- **Hatch angle** turns the lines up to 45 degrees either way from the axis chosen. At an
+  angle the picture is sampled again on a grid turned to match (`turned()` in `raster.js`),
+  so dots are dithered along the lines actually burned. Run-up then sticks out past all four
+  sides of the picture, not two.
+- **Hatch: Crossed** burns in two directions at right angles. With shading on, the shading
+  is burned across the detail: no more time. With shading off, the whole picture is burned
+  twice and the time doubles; each burn is asked for a lighter tone so the two together give
+  the picture (same product assumption as the shading), which means black is burned by both.
+
+Along X or Y with one direction, the file is the same as before these were added. The test
+strip always runs along the axis.
+
+`img2laser.py` does none of this (shading or hatch); only the app does.

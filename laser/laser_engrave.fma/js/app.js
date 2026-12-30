@@ -11,12 +11,18 @@
  *  3. While tool 5 is selected any spindle-on command fires the laser, so
  *     tool 0 is put back when the job ends, however it ends. The file also
  *     ends with T0 M6 in case this page is closed while it runs.
+ *  4. Z is only moved for shading (js/layers.js) and for test strips at
+ *     several heights. The height the head is at when Burn is pressed is taken
+ *     as in focus; the file goes up from there and comes back to it.
  */
 (function () {
     "use strict";
 
     var fabmo = new FabMoDashboard();
     var R = window.LaserRaster;
+    var L = window.LaserLayers;
+    var SHADE_LEVELS = 33;     // bare + 32 steps of S in the shading burn
+    var STRIP_PATCH = 0.3, STRIP_GAP = 0.1; // in
     var LASER_TOOL = 5;
     var $ = function (id) { return document.getElementById(id); };
 
@@ -24,9 +30,14 @@
         width: 3, x: 0, y: 0, scan: "Y", lpi: 100, feed: 360, overscan: 0.15,
         smin: 20, smax: 100, levels: 32, gamma: 1, contrast: 1, brightness: 0,
         dither: false, invert: false, patches: 10,
+        // Shading out of focus. Starting guesses, not measured: see the README.
+        layered: false, lift: 0.2, spot: 0.03, shadeLpi: 50, shadeSmin: 40, shadeSmax: 150, share: 40,
+        stripRows: 1, stripStep: 0.08,
+        hatch: "single", angle: 0,
     };
-    var NUMBERS = ["width", "x", "y", "lpi", "feed", "overscan", "smin", "smax", "levels", "gamma", "contrast", "brightness", "patches"];
-    var CHECKS = ["dither", "invert"];
+    var NUMBERS = ["width", "x", "y", "lpi", "feed", "overscan", "smin", "smax", "levels", "gamma", "contrast", "brightness", "patches",
+        "lift", "spot", "shadeLpi", "shadeSmin", "shadeSmax", "share", "stripRows", "stripStep", "angle"];
+    var CHECKS = ["dither", "invert", "layered"];
     var STORE = "laser_engrave.settings.v1";
 
     var image = null;          // HTMLImageElement of the loaded picture
@@ -50,6 +61,7 @@
         NUMBERS.forEach(function (id) { $(id).value = s[id]; });
         CHECKS.forEach(function (id) { $(id).checked = !!s[id]; });
         $("scan").value = s.scan === "X" ? "X" : "Y";
+        $("hatch").value = s.hatch === "cross" ? "cross" : "single";
     }
 
     function readSettings() {
@@ -60,6 +72,8 @@
         });
         CHECKS.forEach(function (id) { s[id] = $(id).checked; });
         s.scan = $("scan").value;
+        s.hatch = $("hatch").value;
+        s.angle = Math.max(-45, Math.min(45, Math.round(s.angle)));
         s.lpi = Math.max(20, Math.min(400, Math.round(s.lpi)));
         s.levels = Math.max(2, Math.min(64, Math.round(s.levels)));
         s.patches = Math.max(2, Math.min(20, Math.round(s.patches)));
@@ -68,6 +82,14 @@
         s.smin = Math.max(0, Math.min(1000, Math.round(s.smin)));
         s.smax = Math.max(1, Math.min(1000, Math.round(s.smax)));
         s.width = Math.max(0.1, s.width);
+        s.lift = Math.max(0, Math.min(2, s.lift));
+        s.spot = Math.max(0.005, Math.min(0.5, s.spot));
+        s.shadeLpi = Math.max(10, Math.min(s.lpi, Math.round(s.shadeLpi)));
+        s.shadeSmin = Math.max(0, Math.min(1000, Math.round(s.shadeSmin)));
+        s.shadeSmax = Math.max(1, Math.min(1000, Math.round(s.shadeSmax)));
+        s.share = Math.max(5, Math.min(90, s.share));
+        s.stripRows = Math.max(1, Math.min(8, Math.round(s.stripRows)));
+        s.stripStep = Math.max(0.01, Math.min(1, s.stripStep));
         try { localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) { /* private mode */ }
         return s;
     }
@@ -120,15 +142,16 @@
         return m ? m + " min " + (s < 10 ? "0" : "") + s + " s" : s + " s";
     }
 
-    function drawPreview(q, rows, cols, levels) {
+    // tone: Float32Array(rows*cols), 0 = bare wood .. 1 = darkest
+    function drawPreview(tone, rows, cols) {
         var cv = $("preview");
         cv.width = cols;
         cv.height = rows;
         var ctx = cv.getContext("2d");
         var img = ctx.createImageData(cols, rows);
         var bare = [217, 185, 138], burnt = [38, 20, 8];
-        for (var i = 0; i < q.length; i++) {
-            var t = q[i] / (levels - 1);
+        for (var i = 0; i < tone.length; i++) {
+            var t = tone[i];
             img.data[4 * i] = bare[0] + (burnt[0] - bare[0]) * t;
             img.data[4 * i + 1] = bare[1] + (burnt[1] - bare[1]) * t;
             img.data[4 * i + 2] = bare[2] + (burnt[2] - bare[2]) * t;
@@ -140,56 +163,181 @@
         cv.style.width = cols * scale + "px";
     }
 
+    function toneOf(q, levels, scale) {
+        var t = new Float32Array(q.length);
+        for (var i = 0; i < q.length; i++) t[i] = (q[i] / (levels - 1)) * (scale === undefined ? 1 : scale);
+        return t;
+    }
+
+    // How a burn's lines lie, from degrees counter-clockwise from +X.
+    function dirText(deg) {
+        return deg === 0 ? "along X" : deg === 90 ? "along Y" : "at " + deg + "° from X";
+    }
+
+    // The head's Z now, in inches: the height taken as in focus. null if not known yet.
+    function headZ() {
+        if (!status || typeof status.posz !== "number") return null;
+        return status.posz * (status.unit === "mm" ? 1 / 25.4 : 1);
+    }
+
     function rebuild() {
         var s = readSettings();
         $("gammaOut").textContent = fmt(s.gamma);
         $("contrastOut").textContent = fmt(s.contrast);
         $("brightnessOut").textContent = fmt(s.brightness);
+        $("layeredRows").hidden = !s.layered;
         built = null;
-        var src, levels, name;
-        if (mode === "strip") {
-            src = R.stripDark(s.patches, 0.3, s.lpi, s.scan);
-            levels = src.levels;
-            name = "test strip S" + R.sTable(levels, s.smin, s.smax)[1] + "-" + s.smax;
-            $("previewTitle").textContent = "Preview: darkness test strip";
-        } else if (image) {
-            src = pictureDark(s);
-            levels = s.dither ? 2 : s.levels;
-            name = imageName;
-            $("previewTitle").textContent = "Preview";
-            $("height").value = fmt(src.rows / s.lpi);
-        } else {
+        var layered = mode === "picture" && s.layered;
+        var heights = mode === "strip" ? s.stripRows : 1;
+        var movesZ = layered || heights > 1;
+        $("showRow").hidden = true;
+        var z0 = headZ();
+        if (mode !== "strip" && !image) {
             $("facts").innerHTML = "";
             $("warn").textContent = "";
             setButtons();
             return;
         }
-        var q = R.quantize(src.dark, src.rows, src.cols, levels, mode === "picture" && s.dither);
-        drawPreview(q, src.rows, src.cols, levels);
-        var b = R.toGcode(q, src.rows, src.cols, {
-            lpi: s.lpi, x: s.x, y: s.y, feed: s.feed, smin: s.smin, smax: s.smax,
-            levels: levels, scan: s.scan, overscan: s.overscan, name: name,
-        });
+        var zf = z0 === null ? 0 : z0;   // without a position the file is not usable: blocked below
+        var passes = [], src, levels, name, q, sValues, split = null, n;
+        if (mode === "strip") {
+            src = R.stripDark(s.patches, STRIP_PATCH, s.lpi, s.scan);
+            levels = src.levels;
+            name = "test strip S" + R.sTable(levels, s.smin, s.smax)[1] + "-" + s.smax + (heights > 1 ? " at " + heights + " heights" : "");
+            $("previewTitle").textContent = "Preview: darkness test strip" + (heights > 1 ? " (one of " + heights + ", side by side)" : "");
+            q = R.quantize(src.dark, src.rows, src.cols, levels, false);
+            for (n = 0; n < heights; n++) {
+                var off = n * (STRIP_PATCH + STRIP_GAP);
+                var p = {
+                    q: q, rows: src.rows, cols: src.cols, lpi: s.lpi, smin: s.smin, smax: s.smax, levels: levels,
+                    x: s.x + (s.scan === "Y" ? off : 0), y: s.y + (s.scan === "Y" ? 0 : off),
+                    label: n ? "raised " + fmt(n * s.stripStep, 3) + " in" : "in focus",
+                };
+                if (heights > 1) p.z = zf + n * s.stripStep;
+                passes.push(p);
+            }
+            drawPreview(toneOf(q, levels), src.rows, src.cols);
+            sValues = R.sTable(levels, s.smin, s.smax).slice(1).join(", ");
+        } else {
+            src = pictureDark(s);
+            levels = s.dither ? 2 : s.levels;
+            name = imageName;
+            $("previewTitle").textContent = "Preview";
+            $("height").value = fmt(src.rows / s.lpi);
+            // Direction of the main burn's lines, degrees from +X, and of a burn crossing it.
+            var phi = (((s.scan === "Y" ? 90 : 0) + s.angle) % 180 + 180) % 180;
+            var crossPhi = (phi + 90) % 180;
+            var cross = s.hatch === "cross";
+            // One burn of `tone` (rows x cols at lpi, lower-left at the corner) with its lines at
+            // `deg`. Along X or Y the lines are the picture's own rows or columns; at any other
+            // angle, or when `turn` is set, the picture is sampled again on a turned grid.
+            var burnOf = function (tone, rows, cols, lpi, deg, lv, dither, smin, smax, label, turn) {
+                var p = { lpi: lpi, x: s.x, y: s.y, smin: smin, smax: smax, levels: lv, label: label, deg: deg };
+                if (!turn && (deg === 0 || deg === 90)) {
+                    p.q = R.quantize(tone, rows, cols, lv, dither);
+                    p.rows = rows; p.cols = cols; p.scan = deg ? "Y" : "X";
+                    p.at = function (X, Y) {
+                        var c = Math.max(0, Math.min(cols - 1, Math.floor(X * lpi))), r = Math.max(0, Math.min(rows - 1, Math.floor(Y * lpi)));
+                        return p.q[(rows - 1 - r) * cols + c] / (lv - 1);
+                    };
+                } else {
+                    var g = R.turned(tone, rows, cols, lpi, lpi, deg);
+                    p.q = R.maskOff(R.quantize(g.dark, g.rows, g.cols, lv, dither), g.mask);
+                    p.rows = g.rows; p.cols = g.cols; p.turn = g;
+                    p.at = function (X, Y) { return R.turnedAt(p.q, g, X, Y) / (lv - 1); };
+                }
+                p.scale = 1;
+                return p;
+            };
+            var detailS = levels === 2 ? "S" + s.smax + " dots" : "S" + s.smin + " to S" + s.smax + " in " + (levels - 1) + " steps";
+            if (layered) {
+                split = L.split(src.dark, src.rows, src.cols, { lpi: s.lpi, shadeLpi: s.shadeLpi, spot: s.spot, share: s.share / 100 });
+                var sp = burnOf(split.shade, split.shadeRows, split.shadeCols, split.shadeLpi, cross ? crossPhi : phi,
+                    SHADE_LEVELS, false, s.shadeSmin, s.shadeSmax, "shading, raised " + fmt(s.lift, 3) + " in");
+                if (!sp.turn) {
+                    // A scan line is burned along the low edge of its row of pixels, so a coarse
+                    // row sits lower than the fine rows it covers. Move it up by the difference.
+                    var shift = (1 / split.shadeLpi - 1 / s.lpi) / 2;
+                    if (sp.scan === "Y") sp.x += shift; else sp.y += shift;
+                }
+                sp.z = zf + s.lift;
+                sp.scale = split.share;
+                var dp = burnOf(split.detail, src.rows, src.cols, s.lpi, phi, levels, s.dither, s.smin, s.smax, "detail, in focus");
+                dp.z = zf;
+                passes.push(sp, dp);
+                sValues = "shading S" + s.shadeSmin + " to S" + s.shadeSmax + "; detail " + detailS;
+            } else if (cross) {
+                // Two burns of the whole picture at right angles. Each is asked for the tone that,
+                // burned twice, gives the picture's (the light left is the product: see layers.js),
+                // so black is burned by both and a light grey is shared between them.
+                var half = new Float32Array(src.dark.length);
+                for (n = 0; n < half.length; n++) half[n] = 1 - Math.sqrt(1 - src.dark[n]);
+                passes.push(burnOf(half, src.rows, src.cols, s.lpi, phi, levels, s.dither, s.smin, s.smax, "first hatch", true));
+                passes.push(burnOf(half, src.rows, src.cols, s.lpi, crossPhi, levels, s.dither, s.smin, s.smax, "second hatch", true));
+                sValues = detailS + ", twice";
+            } else {
+                passes.push(burnOf(src.dark, src.rows, src.cols, s.lpi, phi, levels, s.dither, s.smin, s.smax, undefined));
+                sValues = detailS;
+            }
+            // Preview: what the chosen burns leave, on the picture's own grid.
+            var show = $("show").value, tone = new Float32Array(src.rows * src.cols);
+            $("showRow").hidden = passes.length < 2;
+            $("show").options[1].textContent = passes.length > 1 ? "First burn: " + passes[0].label : "First burn";
+            $("show").options[2].textContent = passes.length > 1 ? "Second burn: " + passes[1].label : "Second burn";
+            var shown = passes.filter(function (p, i) { return passes.length < 2 || show === "result" || (show === "first") === (i === 0); });
+            for (var r = 0; r < src.rows; r++) {
+                for (var c = 0; c < src.cols; c++) {
+                    var X = (c + 0.5) / s.lpi, Y = (src.rows - r - 0.5) / s.lpi, light = 1;
+                    for (n = 0; n < shown.length; n++) light *= 1 - shown[n].scale * shown[n].at(X, Y);
+                    tone[r * src.cols + c] = 1 - light;
+                }
+            }
+            drawPreview(tone, src.rows, src.cols);
+        }
+        var b = R.program(passes, { feed: s.feed, scan: s.scan, overscan: s.overscan, name: name, endZ: movesZ ? zf : undefined });
         b.name = name;
-        b.steps = R.sTable(levels, s.smin, s.smax);
+        b.movesZ = movesZ;
+        b.focusZ = z0;
+        b.topZ = movesZ ? zf + (layered ? s.lift : (heights - 1) * s.stripStep) : null;
         built = b;
 
         var t = b.travel;
         var facts = [
-            ["Burned size", fmt(b.width) + " × " + fmt(b.height) + " in (" + src.cols + " × " + src.rows + " px)"],
+            ["Burned size", fmt(b.width) + " × " + fmt(b.height) + " in" + (mode === "strip" ? "" : " (" + src.cols + " × " + src.rows + " px)")],
             ["Head travel", "X " + fmt(t.xmin) + " to " + fmt(t.xmax) + ", Y " + fmt(t.ymin) + " to " + fmt(t.ymax) + " in"],
-            ["Scan lines", b.lines + " along " + s.scan + ", " + b.gcodeLines.toLocaleString() + " lines of G-code"],
+            ["Scan lines", b.lines + " " + (mode === "strip" ? "along " + s.scan : passes.map(function (p) { return dirText(p.deg); })
+                .filter(function (d, i, a) { return a.indexOf(d) === i; }).join(" and ")) + ", " + b.gcodeLines.toLocaleString() + " lines of G-code"],
             ["Time", "about " + duration(b.seconds)],
-            ["S values", mode === "strip" ? b.steps.slice(1).join(", ") : (levels === 2 ? "S" + s.smax + " dots" : "S" + s.smin + " to S" + s.smax + " in " + (levels - 1) + " steps")],
+            ["S values", sValues],
         ];
+        if (layered) {
+            facts.push(["Burns", "shading " + dirText(passes[0].deg) + " at " + fmt(split.shadeLpi, 1) + " lines/in (" + b.passes[0].lines + " lines, " +
+                duration(b.passes[0].seconds) + "), then detail " + dirText(passes[1].deg) + " at " + s.lpi + " lines/in (" + b.passes[1].lines +
+                " lines, " + duration(b.passes[1].seconds) + ")"]);
+        } else if (passes.length > 1 && mode !== "strip") {
+            facts.push(["Burns", "the whole picture twice: " + dirText(passes[0].deg) + " (" + duration(b.passes[0].seconds) + "), then " +
+                dirText(passes[1].deg) + " (" + duration(b.passes[1].seconds) + ")"]);
+        }
+        if (movesZ && z0 !== null) {
+            facts.push(["Z", "in focus at " + fmt(z0, 3) + " in (where the head is now), up to " + fmt(b.topZ, 3) + " in, back to " + fmt(z0, 3) + " in at the end"]);
+        }
         $("facts").innerHTML = facts.map(function (f) { return "<dt>" + f[0] + "</dt><dd>" + f[1] + "</dd>"; }).join("");
 
         var warn = [];
         var limit = R.maxS(s.feed);
-        b.blocked = s.smax > limit;
-        if (b.blocked) warn.push("Darkest S " + s.smax + " is too high for " + s.feed + " in/min: above S" + limit +
+        var top = layered ? Math.max(s.smax, s.shadeSmax) : s.smax;
+        b.blocked = top > limit;
+        if (b.blocked) warn.push("Darkest S " + top + " is too high for " + s.feed + " in/min: above S" + limit +
             " the laser's pulses run together and the beam can stay on. Burn is disabled. Lower the darkest S or the feed rate (slower burns darker).");
+        if (movesZ && z0 === null) {
+            b.blocked = true;
+            warn.push("The head's height is not known yet, so the Z moves cannot be worked out. Burn is disabled.");
+        }
         if (s.smin >= s.smax && levels > 2) warn.push("Lightest S is not below darkest S: every grey will burn the same.");
+        if (layered && s.shadeSmin >= s.shadeSmax) warn.push("Lightest shading S is not below darkest shading S: every shade will burn the same.");
+        if (layered && 1 / split.shadeLpi > s.spot) warn.push("Shading lines are " + fmt(1 / split.shadeLpi, 3) + " in apart, wider than the " +
+            fmt(s.spot, 3) + " in spot: expect stripes. Raise the shading resolution or the head.");
+        if (layered && b.passes[0].lines === 0) warn.push("The shading burn is empty: no area of the picture is dark over a wide enough patch. Only the detail burn will run.");
         if (b.lines === 0) warn.push("Nothing to burn: the picture is all white at these settings.");
         if (envelope && status) {
             var k = status.unit === "mm" ? 1 / 25.4 : 1; // envelope is in machine units
@@ -332,6 +480,10 @@
     function burn() {
         if (busy || !built || built.blocked) return;
         var job = built;
+        if (job.movesZ && (headZ() === null || Math.abs(headZ() - job.focusZ) > 0.002)) {
+            $("log").textContent = "";
+            return log("Z has moved since Burn was pressed (the file was made for focus at " + fmt(job.focusZ, 3) + " in). Nothing burned: press Burn again.");
+        }
         busy = true;
         stopAsked = false;
         $("log").textContent = "";
@@ -356,7 +508,8 @@
                     var filename = "laser_" + job.name.replace(/[^A-Za-z0-9_-]+/g, "_").slice(0, 40) + ".nc";
                     fabmo.submitJob({
                         file: job.gcode, filename: filename, name: "Laser: " + job.name,
-                        description: fmt(job.width) + " x " + fmt(job.height) + " in, " + job.lines + " scan lines",
+                        description: fmt(job.width) + " x " + fmt(job.height) + " in, " + job.lines + " scan lines" +
+                            (job.movesZ ? ", Z " + fmt(job.focusZ, 3) + " to " + fmt(job.topZ, 3) + " in" : ""),
                     }, { stayHere: true }, function (err3) {
                         if (err3) return finish("Could not submit the job: " + err3);
                         if (stopAsked) return finish("Stopped before the burn started. The job is still in the queue: delete it in the Job Manager.");
@@ -386,6 +539,12 @@
                 if (Date.now() - idleSince >= 4000 && (seenRunning || Date.now() - t0 > 15000)) {
                     clearInterval(timer);
                     var secs = Math.round((Date.now() - t0) / 1000);
+                    // A job stopped part-way can leave the head raised. The next burn takes the
+                    // head's height as in focus, so say so now.
+                    if (job.movesZ && headZ() !== null && Math.abs(headZ() - job.focusZ) > 0.002) {
+                        log("Z IS NOT AT THE FOCUS HEIGHT: it is at " + fmt(headZ(), 3) + " in and focus was " + fmt(job.focusZ, 3) +
+                            " in. Move Z back to " + fmt(job.focusZ, 3) + " in before burning again.");
+                    }
                     return finish(quitSent ? "Burn stopped after " + duration(secs) + "." :
                         seenRunning ? "Burn finished in " + duration(secs) + "." : "The job never started running.");
                 }
@@ -420,6 +579,7 @@
     // ---------- wiring ----------
 
     function download() {
+        rebuild();              // Z moves are worked out from where the head is now
         if (!built) return;
         var a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob([built.gcode], { type: "text/plain" }));
@@ -431,7 +591,7 @@
 
     function init() {
         loadSettings();
-        NUMBERS.concat(CHECKS, ["scan"]).forEach(function (id) {
+        NUMBERS.concat(CHECKS, ["scan", "show", "hatch"]).forEach(function (id) {
             if (id === "height") return;
             $(id).addEventListener("input", rebuildSoon);
             $(id).addEventListener("change", rebuildSoon);
@@ -469,11 +629,14 @@
 
         // No confirm(): the app runs in a sandboxed frame. Inline confirmation instead.
         $("burn").addEventListener("click", function () {
-            if (!built) return;
+            rebuild();          // Z moves are worked out from where the head is now
+            if (!built || built.blocked || built.lines === 0) return;
             var t = built.travel;
             $("confirmText").textContent = "This moves the machine and fires the laser now: " + built.name + ", " +
                 fmt(built.width) + " × " + fmt(built.height) + " in, head travel X " + fmt(t.xmin) + " to " + fmt(t.xmax) +
-                ", Y " + fmt(t.ymin) + " to " + fmt(t.ymax) + ", about " + duration(built.seconds) + ". Z stays where it is.";
+                ", Y " + fmt(t.ymin) + " to " + fmt(t.ymax) + ", about " + duration(built.seconds) + ". " +
+                (built.movesZ ? "Z MOVES: the head is taken to be in focus where it is now (" + fmt(built.focusZ, 3) + " in), goes up to " +
+                    fmt(built.topZ, 3) + " in and comes back to " + fmt(built.focusZ, 3) + " in at the end." : "Z stays where it is.");
             $("confirm").hidden = false;
         });
         $("confirmNo").addEventListener("click", function () { $("confirm").hidden = true; });
