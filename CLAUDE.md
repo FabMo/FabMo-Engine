@@ -29,6 +29,7 @@ for the platform picture, team conventions, and safety rules. Read those first.
 | `runtime/gcode/`, `runtime/manual/`, `runtime/idle.js`, `runtime/passthrough/` | other runtimes |
 | `runtime/output_policy.js`, `output_triggers.js`, `bounds.js` | output masking, triggers, table limits |
 | `routes/` | HTTP + websocket (`websocket.js` broadcasts `status` and `change` events) |
+| `ai_chat.js`, `ai_chat/` | the Assistant app's engine side — see "AI chat" below |
 | `snapshots.js` | named settings restore points — see "Snapshots" below |
 | `dashboard/static/js/main.js`, `libs/fabmoui.js`, `libs/fabmoapi.js`, `libs/fabmo.js` | dashboard shell, DRO/status rendering, client API |
 | `dashboard/apps/*.fma/` | system apps (unzipped): editor, job_manager, previewer, configuration, sb4, macro_manager, profile_designer, network_manager, video, selftest… |
@@ -145,6 +146,20 @@ leases, NetworkManager/wifi/kernel logs with times, and when browsers
 connected and dropped with socket.io's reason (`noteClient`, called from
 `routes/websocket.js`). It must not include wifi passwords, the list of
 visible or remembered networks, or full hardware addresses.
+
+## AI chat (Assistant app)
+
+The person talks to their own AI command-line program (Claude Code) in a chat
+page and it runs the machine through the engine's API. `ai_chat.js` starts the
+program and relays it, `routes/ai_chat.js` is `/ai/*`, `ai_chat/fabmo_mcp.js`
+is the machine tools, `ai_chat/workspace/` the shipped guidance and recipes,
+`dashboard/apps/ai_chat.fma` the page; `doc/ai_chat.md` has the rest. The
+program runs as the login user, never root, and FabMo never touches its
+sign-in. The tools only call ordinary engine routes over loopback, so every
+check applies; do not add one that goes round a check. `/ai/*` needs a
+signed-in user who is not an operator and is refused from the support tunnel.
+In the default mode a call that moves the machine or changes a setting is
+asked about in the chat; stop and pause never are.
 
 ## Status pipeline (G2 → browser) — the classic silent failure
 

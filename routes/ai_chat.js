@@ -1,0 +1,162 @@
+/*
+ * routes/ai_chat.js
+ *
+ * The AI chat app (ai_chat.js, dashboard/apps/ai_chat.fma, doc/ai_chat.md).
+ *
+ *   GET  /ai/status              -> {installed, signed_in, user, mode, busy, running, ...}
+ *   GET  /ai/events?after=N      -> a stream (text/event-stream): what was said
+ *                                   after event N, then everything as it happens
+ *   POST /ai/say       {text}
+ *   POST /ai/answer    {id, decision: "allow" | "always" | "deny"}
+ *   POST /ai/interrupt
+ *   POST /ai/mode      {mode: "guided" | "full" | "full_noask"}
+ *   POST /ai/new                    forget the conversation
+ *
+ * Errors follow the support routes: HTTP 200 + {status: "error", message}.
+ *
+ * Who may use it. This is a command line on the machine with a friendlier
+ * face, so it is held tighter than the rest of the API, which has never
+ * asked who is calling:
+ *   - a signed-in dashboard user who is not an operator (operators run the
+ *     machine; they do not get a shell on it);
+ *   - never over the support tunnel, and never from a page on another site.
+ */
+var log = require("../log").logger("routes");
+var support = require("../support");
+var aiChat = require("../ai_chat");
+var userConfig = require("../config/user_config");
+
+// The real peer address, never X-Forwarded-For (see routes/support.js).
+function peer(req) {
+    return (req.connection && req.connection.remoteAddress) || "";
+}
+
+function refused(req, res) {
+    var message = null;
+    if (support.isTunnelAddress(peer(req))) {
+        support.audit("AI chat " + req.url + " (refused)", peer(req));
+        message = "The assistant can only be used from the machine's own network.";
+    } else if (support.fromAnotherSite(req)) {
+        message = "That request did not come from this machine's own pages.";
+    } else if (!req.user) {
+        message = "Sign in to the dashboard to use the assistant.";
+    } else if (userConfig.normalizeRole(req.user) === "operator") {
+        message = "Operator accounts cannot use the assistant.";
+    }
+    if (message) {
+        log.warn("Refused " + req.url + " from " + peer(req) + ": " + message);
+        res.json({ status: "error", message: message });
+        return true;
+    }
+    return false;
+}
+
+function bodyOf(req) {
+    return req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body) ? req.body : req.params || {};
+}
+
+function act(req, res, next, work) {
+    if (refused(req, res)) {
+        return next();
+    }
+    try {
+        work(bodyOf(req));
+        res.json({ status: "success", data: aiChat.snapshot() });
+    } catch (e) {
+        res.json({ status: "error", message: e.message || String(e) });
+    }
+    next();
+}
+
+var getStatus = function (req, res, next) {
+    if (refused(req, res)) {
+        return next();
+    }
+    aiChat.status(function (err, status) {
+        res.json({ status: "success", data: status });
+        next();
+    });
+};
+
+var getEvents = function (req, res, next) {
+    if (refused(req, res)) {
+        return next();
+    }
+    // A stream must reach the browser as it is written, not when a gzip
+    // buffer fills.
+    if (typeof res.handledGzip === "function") {
+        res.handledGzip();
+        res.removeHeader("Content-Encoding");
+    }
+    req.socket.setTimeout(0);
+    res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+    });
+    var write = function (ev) {
+        res.write("data: " + JSON.stringify(ev) + "\n\n");
+    };
+    var snap = aiChat.snapshot();
+    write({ t: "state", busy: snap.busy, mode: snap.mode, running: snap.running });
+    aiChat.eventsAfter(req.query.after).forEach(write);
+    write({ t: "caught_up" });
+    aiChat.on("event", write);
+    var beat = setInterval(function () {
+        res.write(": still here\n\n");
+    }, 20000);
+    var closed = false;
+    var close = function () {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        clearInterval(beat);
+        aiChat.removeListener("event", write);
+    };
+    req.on("close", close);
+    res.on("close", close);
+    // no next(): the response stays open
+};
+
+var say = function (req, res, next) {
+    act(req, res, next, function (body) {
+        aiChat.say(body.text);
+    });
+};
+
+var answer = function (req, res, next) {
+    act(req, res, next, function (body) {
+        aiChat.answer(String(body.id || ""), body.decision);
+    });
+};
+
+var interrupt = function (req, res, next) {
+    act(req, res, next, function () {
+        aiChat.interrupt();
+    });
+};
+
+var setMode = function (req, res, next) {
+    act(req, res, next, function (body) {
+        aiChat.setMode(body.mode);
+        log.info("AI chat mode set to " + body.mode + " by " + (req.user && req.user.username));
+    });
+};
+
+var newConversation = function (req, res, next) {
+    act(req, res, next, function () {
+        aiChat.newConversation();
+    });
+};
+
+module.exports = function (server) {
+    server.get("/ai/status", getStatus);
+    server.get("/ai/events", getEvents);
+    server.post("/ai/say", say);
+    server.post("/ai/answer", answer);
+    server.post("/ai/interrupt", interrupt);
+    server.post("/ai/mode", setMode);
+    server.post("/ai/new", newConversation);
+};

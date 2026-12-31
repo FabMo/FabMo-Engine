@@ -1,0 +1,71 @@
+# AI chat ("Assistant" app)
+
+The person at the machine talks to an AI in the dashboard, and it runs the
+machine for them through FabMo's own API: "get the machine ready to cut",
+"what's in the queue", "run a feed and speed test with me".
+
+It is a chat window for the AI command-line program the person installs and
+signs in to themselves (Claude Code, `claude`). The engine starts that program,
+passes it what they type and draws what it prints. FabMo ships no AI and never
+handles the sign-in.
+
+## Pieces
+
+| Where | What |
+|-------|------|
+| `ai_chat.js` | Starts the program, keeps the one conversation, turns its output into events, answers its "may I?" questions |
+| `routes/ai_chat.js` | `/ai/status`, `/ai/events` (event stream), `/ai/say`, `/ai/answer`, `/ai/interrupt`, `/ai/mode`, `/ai/new` |
+| `ai_chat/fabmo_mcp.js` | The machine tools, as an MCP server the program runs. Each tool is an ordinary engine route over loopback |
+| `ai_chat/workspace/` | Shipped guidance (`FABMO.md`) and recipes (`.claude/skills/`) |
+| `dashboard/apps/ai_chat.fma` | The chat page |
+
+## How it runs
+
+- The program runs as the login user (uid 1000, "pi"), never as root, in
+  `~/fabmo-assistant`. As root the engine starts it through `runuser`.
+- `~/fabmo-assistant/FABMO.md` and the shipped skills are rewritten on every
+  start. `CLAUDE.md` there is the person's own and is only created if missing.
+  Cut files the assistant writes go in `files/`.
+- `.fabmo-chat/` holds the conversation id, the mode and the page's event log,
+  so a reload or an engine restart shows the same chat. The program is stopped
+  after 30 minutes of quiet and resumed, same conversation, on the next message.
+- Started with `-p --input-format stream-json --output-format stream-json
+  --permission-prompt-tool stdio`: one JSON message per line each way. A
+  question arrives as a `control_request` (`can_use_tool`) and is answered with
+  a `control_response`.
+- Other tools on the person's account (FabMo Loom, ShopBot Toolpaths) come with
+  their sign-in; nothing is configured here for them.
+
+## Modes
+
+| Mode | The assistant has | Asks first |
+|------|-------------------|------------|
+| `guided` (default) | The machine tools, files in its workspace, web search | Anything that moves the machine or changes a setting |
+| `full` | Also a shell and any file, as in a terminal | Everything it would ask in a terminal |
+| `full_noask` | The same | Nothing |
+
+Reading, queueing a job, pause and stop never ask. "Always allow this" lasts for
+the conversation and the mode it was given in.
+
+## Who may use it
+
+Tighter than the rest of the API: a signed-in dashboard user who is not an
+operator, from the machine's own network and its own pages. The support tunnel
+is refused.
+
+## What it must not become
+
+- A way round the engine's checks. The tools call the same routes the dashboard
+  does; do not add a tool that talks to G2, or that passes `force`.
+- Something that holds the person's sign-in, or starts the program as root.
+- A poller. The page gets everything over the one event stream.
+
+## Not done yet
+
+- Installing the program and signing in from the page (today: the Updater's
+  terminal).
+- A camera tool ("photograph the table at X,Y") for the sweep recipe.
+- Pictures in the chat, and the program's question forms (`AskUserQuestion` is
+  switched off; it asks in words).
+- Translations.
+- Other AI programs. The seam is `buildArgs` and `handle` in `ai_chat.js`.

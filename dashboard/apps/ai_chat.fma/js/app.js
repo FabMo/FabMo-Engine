@@ -1,0 +1,467 @@
+/*
+ * The AI chat app. It draws what the engine's /ai routes say (ai_chat.js) and
+ * sends back what the person types and which buttons they press. Everything
+ * the assistant says arrives over one event stream; nothing is polled.
+ */
+(function () {
+    "use strict";
+
+    var $ = function (id) {
+        return document.getElementById(id);
+    };
+    var scroll = $("scroll");
+    var messages = $("messages");
+    var input = $("input");
+    var sendButton = $("send");
+    var stopButton = $("stop");
+    var modeSelect = $("mode");
+
+    var lastSeq = 0;
+    var busy = false;
+    var mode = "guided";
+    var usable = false;
+    var live = null; // the bubble being typed into
+    var liveText = "";
+    var steps = {}; // tool call id -> its line in the conversation
+    var asks = {}; // question id -> its card
+    var source = null;
+    var pendingMode = null;
+
+    // ---- talking to the engine ------------------------------------------
+
+    function post(route, body) {
+        return fetch(route, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body || {}),
+        })
+            .then(function (r) {
+                return r.json();
+            })
+            .then(function (j) {
+                if (j.status !== "success") {
+                    throw new Error(j.message || "The machine refused that.");
+                }
+                return j.data;
+            });
+    }
+
+    function showError(text) {
+        var box = $("error");
+        box.textContent = text || "";
+        box.hidden = !text;
+    }
+
+    // ---- drawing ----------------------------------------------------------
+
+    function nearBottom() {
+        return scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
+    }
+
+    function add(node) {
+        var stick = nearBottom();
+        messages.appendChild(node);
+        $("welcome").hidden = true;
+        if (stick) {
+            scroll.scrollTop = scroll.scrollHeight;
+        }
+        return node;
+    }
+
+    function el(tag, className, text) {
+        var node = document.createElement(tag);
+        if (className) {
+            node.className = className;
+        }
+        if (text !== undefined) {
+            node.textContent = text;
+        }
+        return node;
+    }
+
+    function bubble(who) {
+        var row = el("div", "msg " + who);
+        var b = el("div", "bubble");
+        row.appendChild(b);
+        add(row);
+        return b;
+    }
+
+    function endLive() {
+        live = null;
+        liveText = "";
+    }
+
+    function setWorking(text) {
+        $("working").hidden = !busy;
+        $("working-text").textContent = text || "";
+        if (busy && nearBottom()) {
+            scroll.scrollTop = scroll.scrollHeight;
+        }
+    }
+
+    function setBusy(now) {
+        busy = now;
+        sendButton.hidden = busy;
+        stopButton.hidden = !busy;
+        modeSelect.disabled = busy || !usable;
+        $("dot").className = "dot " + (!usable ? "off" : busy ? "busy" : "ready");
+        setWorking(busy ? "" : "");
+    }
+
+    function divider(text, bad) {
+        add(el("div", "divider" + (bad ? " bad" : ""), text));
+    }
+
+    var MODE_SAID = {
+        guided: "The assistant may use the machine, and asks first.",
+        full: "Full control is on: the assistant may run commands and change files, and asks first.",
+        full_noask: "Full control without asking is on.",
+    };
+
+    function draw(ev) {
+        switch (ev.t) {
+            case "state":
+                mode = ev.mode || mode;
+                modeSelect.value = mode;
+                setBusy(!!ev.busy);
+                return;
+
+            case "user":
+                endLive();
+                bubble("user").textContent = ev.text;
+                scroll.scrollTop = scroll.scrollHeight;
+                return;
+
+            case "thinking":
+                setWorking("thinking");
+                return;
+
+            case "delta": {
+                if (!live) {
+                    live = bubble("ai");
+                }
+                liveText += ev.text;
+                var stick = nearBottom();
+                live.innerHTML = window.renderMarkdown(liveText);
+                if (stick) {
+                    scroll.scrollTop = scroll.scrollHeight;
+                }
+                setWorking("");
+                return;
+            }
+
+            case "text": {
+                var target = live || bubble("ai");
+                target.innerHTML = window.renderMarkdown(ev.text);
+                endLive();
+                return;
+            }
+
+            case "tool": {
+                endLive();
+                var step = el("details", "step running" + (ev.moves ? " moves" : ""));
+                var summary = el("summary");
+                summary.appendChild(el("span", "mark"));
+                summary.appendChild(el("span", "step-title", ev.title));
+                step.appendChild(summary);
+                if (ev.detail) {
+                    step.appendChild(el("pre", "", ev.detail));
+                }
+                steps[ev.id] = step;
+                add(step);
+                setWorking(ev.title);
+                return;
+            }
+
+            case "tool_result": {
+                var s = steps[ev.id];
+                if (s) {
+                    s.className = s.className.replace("running", ev.ok ? "ok" : "failed");
+                    if (ev.text) {
+                        s.appendChild(el("pre", "", ev.text));
+                    }
+                }
+                setWorking("");
+                return;
+            }
+
+            case "ask": {
+                endLive();
+                var card = el("div", "ask" + (ev.moves ? " moves" : ""));
+                card.appendChild(
+                    el("div", "ask-kicker", ev.moves ? "The machine will move - OK?" : "The assistant wants to")
+                );
+                card.appendChild(el("div", "ask-title", ev.title));
+                if (ev.detail) {
+                    card.appendChild(el("pre", "", ev.detail));
+                }
+                var buttons = el("div", "ask-buttons");
+                [
+                    ["allow", ev.moves ? "Yes, go ahead" : "Allow", ""],
+                    ["always", "Always allow this", "quiet"],
+                    ["deny", "No", "quiet"],
+                ].forEach(function (b) {
+                    var button = el("button", b[2], b[1]);
+                    button.type = "button";
+                    button.addEventListener("click", function () {
+                        buttons.querySelectorAll("button").forEach(function (x) {
+                            x.disabled = true;
+                        });
+                        post("/ai/answer", { id: ev.id, decision: b[0] }).catch(function (e) {
+                            showError(e.message);
+                        });
+                    });
+                    buttons.appendChild(button);
+                });
+                card.appendChild(buttons);
+                card.appendChild(el("div", "ask-outcome"));
+                asks[ev.id] = card;
+                add(card);
+                setWorking("waiting for your answer");
+                scroll.scrollTop = scroll.scrollHeight;
+                return;
+            }
+
+            case "answered": {
+                var c = asks[ev.id];
+                if (c) {
+                    c.className += " done";
+                    c.querySelector(".ask-outcome").textContent = {
+                        allow: "You said yes.",
+                        always: "You said yes, always for this chat.",
+                        deny: "You said no.",
+                        expired: "Not answered.",
+                    }[ev.decision];
+                }
+                setWorking("");
+                return;
+            }
+
+            case "turn_end":
+                endLive();
+                if (ev.interrupted) {
+                    divider("You stopped the assistant.");
+                } else if (!ev.ok) {
+                    divider(ev.error || "The assistant stopped.", true);
+                }
+                return;
+
+            case "mode":
+                divider(MODE_SAID[ev.mode] || "");
+                return;
+
+            case "cleared":
+                messages.innerHTML = "";
+                steps = {};
+                asks = {};
+                endLive();
+                $("welcome").hidden = !usable;
+                return;
+        }
+    }
+
+    // ---- the event stream -----------------------------------------------
+
+    function listen() {
+        if (source) {
+            source.close();
+        }
+        source = new EventSource("/ai/events?after=" + lastSeq);
+        source.onmessage = function (message) {
+            var ev;
+            try {
+                ev = JSON.parse(message.data);
+            } catch (e) {
+                return;
+            }
+            if (ev.seq) {
+                if (ev.seq <= lastSeq) {
+                    return;
+                }
+                lastSeq = ev.seq;
+            }
+            if (ev.t === "caught_up") {
+                $("welcome").hidden = !usable || messages.children.length > 0;
+                scroll.scrollTop = scroll.scrollHeight;
+                return;
+            }
+            draw(ev);
+        };
+        source.onerror = function () {
+            // The engine restarted, or the network blinked. Pick up where we were.
+            source.close();
+            source = null;
+            endLive();
+            setTimeout(start, 2500);
+        };
+    }
+
+    // ---- setup: is there an assistant to talk to? -------------------------
+
+    function showSetup(html) {
+        var box = $("setup");
+        box.innerHTML = html;
+        box.hidden = !html;
+    }
+
+    function start() {
+        fetch("/ai/status", { credentials: "same-origin" })
+            .then(function (r) {
+                return r.json();
+            })
+            .then(function (j) {
+                if (j.status !== "success") {
+                    usable = false;
+                    showSetup("<h2>The assistant is not available here</h2><p></p>");
+                    $("setup").querySelector("p").textContent = j.message || "";
+                    setBusy(false);
+                    input.disabled = true;
+                    sendButton.disabled = true;
+                    return;
+                }
+                var s = j.data;
+                mode = s.mode;
+                modeSelect.value = mode;
+                if (!s.installed) {
+                    usable = false;
+                    showSetup(
+                        "<h2>Set up your assistant</h2>" +
+                            "<p>This page is a chat window for an AI program that you install on the machine and sign in to with your own account. FabMo does not include one.</p>" +
+                            "<ol><li>Open the <b>Updater</b>, then its <b>Terminal</b>.</li>" +
+                            "<li>Install Claude Code: <code>curl -fsSL https://claude.ai/install.sh | bash</code></li>" +
+                            "<li>Type <code>claude</code>, and follow its sign-in.</li>" +
+                            "<li>Come back here and reload.</li></ol>"
+                    );
+                } else if (!s.signed_in) {
+                    usable = false;
+                    showSetup(
+                        "<h2>Sign in to your assistant</h2>" +
+                            "<p>Claude Code is installed, but nobody is signed in.</p>" +
+                            "<ol><li>Open the <b>Updater</b>, then its <b>Terminal</b>.</li>" +
+                            "<li>Type <code>claude</code>, and follow its sign-in.</li>" +
+                            "<li>Come back here and reload.</li></ol>"
+                    );
+                } else {
+                    usable = true;
+                    showSetup("");
+                }
+                input.disabled = !usable;
+                sendButton.disabled = !usable;
+                setBusy(!!s.busy);
+                if (usable) {
+                    listen();
+                    input.focus();
+                }
+            })
+            .catch(function () {
+                usable = false;
+                setBusy(false);
+                setTimeout(start, 3000); // the engine is restarting
+            });
+    }
+
+    // ---- what the person does --------------------------------------------
+
+    function send(text) {
+        text = (text === undefined ? input.value : text).trim();
+        if (!text || busy || !usable) {
+            return;
+        }
+        showError("");
+        input.value = "";
+        grow();
+        post("/ai/say", { text: text }).catch(function (e) {
+            showError(e.message);
+            if (!input.value) {
+                input.value = text;
+                grow();
+            }
+        });
+    }
+
+    function grow() {
+        input.style.height = "auto";
+        input.style.height = Math.min(input.scrollHeight + 2, 160) + "px";
+    }
+
+    sendButton.addEventListener("click", function () {
+        send();
+    });
+    input.addEventListener("input", grow);
+    input.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+            e.preventDefault();
+            send();
+        }
+    });
+    stopButton.addEventListener("click", function () {
+        post("/ai/interrupt").catch(function (e) {
+            showError(e.message);
+        });
+    });
+    document.querySelectorAll(".starter").forEach(function (b) {
+        b.addEventListener("click", function () {
+            send(b.textContent);
+        });
+    });
+
+    function applyMode(next) {
+        post("/ai/mode", { mode: next }).catch(function (e) {
+            showError(e.message);
+            modeSelect.value = mode;
+        });
+    }
+
+    var FULL_TEXT = {
+        full:
+            "Full control gives the assistant what a terminal on this machine gives you: it can run any command and " +
+            "change any file, including FabMo itself. It will still ask before each thing it does.",
+        full_noask:
+            "Full control without asking gives the assistant what a terminal on this machine gives you, and it will " +
+            "not ask first - including before it moves the machine. Use it only while you are standing at the machine.",
+    };
+
+    modeSelect.addEventListener("change", function () {
+        var next = modeSelect.value;
+        if (next === "guided") {
+            $("confirm-full").hidden = true;
+            applyMode(next);
+            return;
+        }
+        pendingMode = next;
+        modeSelect.value = mode; // not until they say so
+        $("confirm-full-text").textContent = FULL_TEXT[next];
+        $("confirm-full").hidden = false;
+    });
+    $("confirm-full-yes").addEventListener("click", function () {
+        $("confirm-full").hidden = true;
+        if (pendingMode) {
+            applyMode(pendingMode);
+        }
+        pendingMode = null;
+    });
+    $("confirm-full-no").addEventListener("click", function () {
+        $("confirm-full").hidden = true;
+        pendingMode = null;
+    });
+
+    $("new").addEventListener("click", function () {
+        if (!messages.children.length) {
+            return;
+        }
+        $("confirm-new").hidden = false;
+    });
+    $("confirm-new-yes").addEventListener("click", function () {
+        $("confirm-new").hidden = true;
+        post("/ai/new").catch(function (e) {
+            showError(e.message);
+        });
+    });
+    $("confirm-new-no").addEventListener("click", function () {
+        $("confirm-new").hidden = true;
+    });
+
+    start();
+})();

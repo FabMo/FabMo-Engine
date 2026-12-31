@@ -1,0 +1,949 @@
+/*
+ * ai_chat.js
+ *
+ * The AI chat app's engine side (dashboard/apps/ai_chat.fma, routes/ai_chat.js,
+ * doc/ai_chat.md).
+ *
+ * The person at the machine talks to their own AI command-line program
+ * (Claude Code, `claude`) through a chat page in the dashboard instead of a
+ * terminal. This module only starts that program, hands it what the person
+ * types, and turns what it prints into events for the page. The program is
+ * the one the person installed and signed in to themselves; nothing here
+ * reads or stores their sign-in.
+ *
+ * The program runs as the ordinary login user (never root), in a workspace
+ * folder of its own (~/fabmo-assistant) that holds the shipped guidance
+ * (FABMO.md), the person's own notes (CLAUDE.md) and the shipped skills.
+ * It reaches the machine through ai_chat/fabmo_mcp.js, which calls this
+ * engine's ordinary HTTP routes over loopback - so bounds checks, the
+ * interlock, stop and pause all behave as they do for the dashboard.
+ *
+ * Modes
+ *   guided      machine tools + files in the workspace. Anything that moves
+ *               the machine or changes a setting is asked about in the chat.
+ *   full        everything the terminal gives (shell, any file); still asks.
+ *   full_noask  the same, without asking.
+ *
+ * One conversation at a time, shared by every browser looking at the page.
+ */
+var fs = require("fs");
+var path = require("path");
+var child_process = require("child_process");
+var EventEmitter = require("events").EventEmitter;
+var log = require("./log").logger("ai_chat");
+
+var MODES = ["guided", "full", "full_noask"];
+var SHIPPED_DIR = path.join(__dirname, "ai_chat", "workspace");
+var MCP_SERVER = path.join(__dirname, "ai_chat", "fabmo_mcp.js");
+var MAX_LOG = 3000; // events kept for a page that (re)joins
+var IDLE_STOP_MS = 30 * 60 * 1000; // the program is stopped when nobody has talked for this long
+var RESULT_CHARS = 4000; // of a tool's output, as shown in the page
+
+// Machine tools that never ask in guided mode: they read, queue or stop.
+var GUIDED_FREE = [
+    "get_status",
+    "get_config",
+    "list_macros",
+    "list_jobs",
+    "get_log",
+    "wait_until_idle",
+    "submit_job",
+    "pause",
+    "stop",
+];
+var GUIDED_BUILTINS = ["Read", "Write", "Edit", "Skill", "WebSearch", "ToolSearch"];
+
+// Housekeeping of the program's own that says nothing to a person.
+var QUIET_TOOLS = ["ToolSearch"];
+var shown = {}; // tool call id -> drawn in the page, so its result is too
+
+var emitter = new EventEmitter();
+emitter.setMaxListeners(50);
+
+var state = {
+    proc: null,
+    lineBuffer: "",
+    sessionId: null,
+    mode: "guided",
+    busy: false,
+    events: [],
+    seq: 0,
+    pending: {}, // request id -> the program's question, waiting for the person
+    always: {}, // tool name -> true ("always allow" for this conversation)
+    idleTimer: null,
+    lastError: null,
+    interrupted: false, // the person pressed Stop; the turn's end is not an error
+    loaded: false,
+};
+
+// ---------------------------------------------------------------------------
+// Who the program runs as, and where
+// ---------------------------------------------------------------------------
+
+var accountCache = null;
+
+// The login user the CLI belongs to. The engine runs as root; the program
+// must not. Uid 1000 is the user the image is made with ("pi").
+function account() {
+    if (accountCache) {
+        return accountCache;
+    }
+    var mine = typeof process.getuid === "function" ? process.getuid() : null;
+    var want = process.env.FABMO_AI_USER || null;
+    var found = null;
+    try {
+        fs.readFileSync("/etc/passwd", "utf8")
+            .split("\n")
+            .forEach(function (line) {
+                var p = line.split(":");
+                if (p.length < 7) {
+                    return;
+                }
+                var entry = { name: p[0], uid: parseInt(p[2], 10), gid: parseInt(p[3], 10), home: p[5] };
+                if (want ? entry.name === want : mine === 0 ? entry.uid === 1000 : entry.uid === mine) {
+                    found = entry;
+                }
+            });
+    } catch (e) {
+        log.warn("Could not read the user list: " + e.message);
+    }
+    accountCache = found;
+    return found;
+}
+
+function workspaceDir() {
+    var a = account();
+    return a ? path.join(a.home, "fabmo-assistant") : null;
+}
+
+function stateDir() {
+    return path.join(workspaceDir(), ".fabmo-chat");
+}
+
+function searchPath(a) {
+    return [path.join(a.home, ".local", "bin"), "/usr/local/bin", "/usr/bin", "/bin"].join(":");
+}
+
+function findProgram() {
+    var a = account();
+    if (!a) {
+        return null;
+    }
+    var dirs = searchPath(a).split(":");
+    for (var i = 0; i < dirs.length; i++) {
+        var candidate = path.join(dirs[i], "claude");
+        try {
+            fs.accessSync(candidate, fs.constants.X_OK);
+            return candidate;
+        } catch (e) {
+            // keep looking
+        }
+    }
+    return null;
+}
+
+function childEnv(a) {
+    return {
+        HOME: a.home,
+        USER: a.name,
+        LOGNAME: a.name,
+        PATH: searchPath(a),
+        LANG: process.env.LANG || "C.UTF-8",
+        TERM: "dumb",
+        FABMO_URL: engineUrl(),
+    };
+}
+
+function engineUrl() {
+    var port = 80;
+    try {
+        port = require("./config").engine.get("server_port") || 80;
+    } catch (e) {
+        // config not loaded (unit tests)
+    }
+    return "http://127.0.0.1:" + port;
+}
+
+// Run `program args` as the login user. As root that goes through runuser so
+// the user's groups (video, dialout...) come along; otherwise it is run as is.
+function spawnAsUser(program, args, options) {
+    var a = account();
+    var opts = Object.assign({ env: childEnv(a), stdio: ["pipe", "pipe", "pipe"] }, options || {});
+    if (typeof process.getuid === "function" && process.getuid() === 0 && a.uid !== 0) {
+        return child_process.spawn("runuser", ["-u", a.name, "--", program].concat(args), opts);
+    }
+    return child_process.spawn(program, args, opts);
+}
+
+function chownToUser(target) {
+    var a = account();
+    if (!a || typeof process.getuid !== "function" || process.getuid() !== 0) {
+        return;
+    }
+    try {
+        fs.chownSync(target, a.uid, a.gid);
+    } catch (e) {
+        log.warn("Could not hand " + target + " to " + a.name + ": " + e.message);
+    }
+}
+
+function copyShipped(from, to) {
+    fs.mkdirSync(to, { recursive: true });
+    chownToUser(to);
+    fs.readdirSync(from, { withFileTypes: true }).forEach(function (entry) {
+        var src = path.join(from, entry.name);
+        var dst = path.join(to, entry.name);
+        if (entry.isDirectory()) {
+            copyShipped(src, dst);
+        } else {
+            fs.copyFileSync(src, dst);
+            chownToUser(dst);
+        }
+    });
+}
+
+var OWN_NOTES =
+    "@FABMO.md\n\n" +
+    "# My notes\n\n" +
+    "Anything written below is yours: how you like to work, your materials and bits,\n" +
+    "what the assistant should remember about this shop. FABMO.md above is replaced\n" +
+    "when FabMo updates; this file is never touched.\n";
+
+// The workspace: shipped guidance and skills are refreshed every time (they
+// belong to the engine version); CLAUDE.md is the person's and is only made
+// when missing.
+function ensureWorkspace() {
+    var dir = workspaceDir();
+    if (!dir) {
+        throw new Error("No login user to run the assistant as.");
+    }
+    copyShipped(SHIPPED_DIR, dir);
+    var own = path.join(dir, "CLAUDE.md");
+    if (!fs.existsSync(own)) {
+        fs.writeFileSync(own, OWN_NOTES);
+        chownToUser(own);
+    }
+    ["files", ".fabmo-chat"].forEach(function (sub) {
+        var p = path.join(dir, sub);
+        fs.mkdirSync(p, { recursive: true });
+        chownToUser(p);
+    });
+    var mcp = {
+        mcpServers: {
+            fabmo: { command: process.execPath, args: [MCP_SERVER], env: { FABMO_URL: engineUrl() } },
+        },
+    };
+    var mcpFile = path.join(stateDir(), "mcp.json");
+    fs.writeFileSync(mcpFile, JSON.stringify(mcp, null, 2));
+    chownToUser(mcpFile);
+    return dir;
+}
+
+// ---------------------------------------------------------------------------
+// What survives an engine restart: the conversation id, the mode, the events
+// ---------------------------------------------------------------------------
+
+function load() {
+    if (state.loaded) {
+        return;
+    }
+    state.loaded = true;
+    var dir = workspaceDir();
+    if (!dir) {
+        return;
+    }
+    try {
+        var saved = JSON.parse(fs.readFileSync(path.join(stateDir(), "state.json"), "utf8"));
+        state.sessionId = saved.sessionId || null;
+        state.mode = MODES.indexOf(saved.mode) !== -1 ? saved.mode : "guided";
+        state.always = saved.always || {};
+    } catch (e) {
+        // first run
+    }
+    try {
+        var lines = fs.readFileSync(path.join(stateDir(), "events.jsonl"), "utf8").split("\n");
+        var answered = {};
+        lines.forEach(function (line) {
+            if (!line.trim()) {
+                return;
+            }
+            try {
+                var ev = JSON.parse(line);
+                state.events.push(ev);
+                state.seq = Math.max(state.seq, ev.seq || 0);
+                if (ev.t === "answered") {
+                    answered[ev.id] = true;
+                }
+            } catch (e) {
+                // a torn last line
+            }
+        });
+        if (state.events.length > MAX_LOG) {
+            state.events = state.events.slice(-MAX_LOG);
+        }
+        // Questions left open when the engine stopped can no longer be answered.
+        state.events
+            .filter(function (ev) {
+                return ev.t === "ask" && !answered[ev.id];
+            })
+            .forEach(function (ev) {
+                record({ t: "answered", id: ev.id, decision: "expired" });
+            });
+    } catch (e) {
+        // no history
+    }
+}
+
+function saveState() {
+    try {
+        fs.mkdirSync(stateDir(), { recursive: true });
+        fs.writeFileSync(
+            path.join(stateDir(), "state.json"),
+            JSON.stringify({ sessionId: state.sessionId, mode: state.mode, always: state.always }),
+        );
+    } catch (e) {
+        log.warn("Could not save the chat state: " + e.message);
+    }
+}
+
+// An event the page keeps: numbered, remembered, written down.
+function record(ev) {
+    ev.seq = ++state.seq;
+    ev.at = Date.now();
+    state.events.push(ev);
+    if (state.events.length > MAX_LOG) {
+        state.events.shift();
+    }
+    try {
+        fs.appendFileSync(path.join(stateDir(), "events.jsonl"), JSON.stringify(ev) + "\n");
+    } catch (e) {
+        // history is a convenience
+    }
+    emitter.emit("event", ev);
+    return ev;
+}
+
+// An event only for pages looking right now (text as it is typed out).
+function passing(ev) {
+    emitter.emit("event", ev);
+}
+
+function setBusy(busy) {
+    if (state.busy !== busy) {
+        state.busy = busy;
+        passing({ t: "state", busy: busy, mode: state.mode, running: !!state.proc });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Starting the program
+// ---------------------------------------------------------------------------
+
+function buildArgs(mode, sessionId, mcpFile) {
+    var args = [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--permission-prompt-tool",
+        "stdio",
+        "--mcp-config",
+        mcpFile,
+        // Questions as a form are not drawn by the page yet; it asks in words.
+        "--disallowedTools",
+        "AskUserQuestion",
+    ];
+    if (mode === "guided") {
+        args.push("--permission-mode", "manual");
+        args.push("--tools", GUIDED_BUILTINS.join(","));
+        args.push(
+            "--allowedTools",
+            GUIDED_FREE.map(function (t) {
+                return "mcp__fabmo__" + t;
+            }).join(","),
+        );
+    } else if (mode === "full") {
+        args.push("--permission-mode", "manual");
+    } else {
+        args.push("--permission-mode", "bypassPermissions", "--allow-dangerously-skip-permissions");
+    }
+    if (sessionId) {
+        args.push("--resume", sessionId);
+    }
+    return args;
+}
+
+function start() {
+    if (state.proc) {
+        return;
+    }
+    var program = findProgram();
+    if (!program) {
+        throw new Error("The claude program is not installed on this machine.");
+    }
+    var dir = ensureWorkspace();
+    var args = buildArgs(state.mode, state.sessionId, path.join(stateDir(), "mcp.json"));
+    log.info("Starting the assistant (" + state.mode + (state.sessionId ? ", resuming" : "") + ")");
+    var proc = spawnAsUser(program, args, { cwd: dir });
+    state.proc = proc;
+    state.lineBuffer = "";
+    state.lastError = null;
+    var errText = "";
+
+    proc.stdout.on("data", function (chunk) {
+        if (state.proc !== proc) {
+            return;
+        }
+        state.lineBuffer += chunk.toString("utf8");
+        var at;
+        while ((at = state.lineBuffer.indexOf("\n")) >= 0) {
+            var line = state.lineBuffer.slice(0, at);
+            state.lineBuffer = state.lineBuffer.slice(at + 1);
+            if (line.trim()) {
+                var message = null;
+                try {
+                    message = JSON.parse(line);
+                } catch (e) {
+                    log.debug("Not JSON from the assistant: " + line.slice(0, 200));
+                }
+                if (message) {
+                    try {
+                        handle(message);
+                    } catch (e) {
+                        log.warn("Could not handle a message from the assistant: " + e.message);
+                    }
+                }
+            }
+        }
+    });
+    proc.stderr.on("data", function (chunk) {
+        errText = (errText + chunk.toString("utf8")).slice(-2000);
+    });
+    proc.on("error", function (err) {
+        errText += err.message;
+    });
+    proc.on("exit", function (code) {
+        if (state.proc !== proc) {
+            return;
+        }
+        state.proc = null;
+        expirePending();
+        if (code && state.busy) {
+            var why = errText.trim().split("\n").pop() || "it stopped with code " + code;
+            // A conversation that cannot be resumed (cleared, or made by
+            // another user) must not block the next message.
+            if (/No conversation found|session.*not found/i.test(errText)) {
+                state.sessionId = null;
+                saveState();
+            }
+            state.lastError = why;
+            record({ t: "turn_end", ok: false, error: why });
+        }
+        setBusy(false);
+        passing({ t: "state", busy: false, mode: state.mode, running: false });
+    });
+    proc.stdin.on("error", function () {
+        // the program went away while we were writing; "exit" reports it
+    });
+    passing({ t: "state", busy: state.busy, mode: state.mode, running: true });
+}
+
+function stopProcess() {
+    var proc = state.proc;
+    if (!proc) {
+        return;
+    }
+    state.proc = null;
+    expirePending();
+    try {
+        proc.stdin.end();
+    } catch (e) {
+        // already closed
+    }
+    setTimeout(function () {
+        try {
+            proc.kill("SIGTERM");
+        } catch (e) {
+            // already gone
+        }
+    }, 1500).unref();
+    setBusy(false);
+}
+
+function expirePending() {
+    Object.keys(state.pending).forEach(function (id) {
+        record({ t: "answered", id: id, decision: "expired" });
+    });
+    state.pending = {};
+}
+
+function touchIdle() {
+    if (state.idleTimer) {
+        clearTimeout(state.idleTimer);
+    }
+    state.idleTimer = setTimeout(function () {
+        if (state.proc && !state.busy) {
+            log.info("Nobody has talked to the assistant for a while; stopping it (the conversation is kept).");
+            stopProcess();
+            passing({ t: "state", busy: false, mode: state.mode, running: false });
+        } else if (state.proc) {
+            touchIdle();
+        }
+    }, IDLE_STOP_MS);
+    state.idleTimer.unref();
+}
+
+function send(obj) {
+    if (!state.proc) {
+        throw new Error("The assistant is not running.");
+    }
+    state.proc.stdin.write(JSON.stringify(obj) + "\n");
+}
+
+// ---------------------------------------------------------------------------
+// What the program says
+// ---------------------------------------------------------------------------
+
+function shortName(tool) {
+    return String(tool || "").replace(/^mcp__fabmo__/, "");
+}
+
+function isMachineTool(tool) {
+    return /^mcp__fabmo__/.test(String(tool || ""));
+}
+
+function macroName(number) {
+    try {
+        var info = require("./macros").getInfo(number);
+        return info && info.name ? String(info.name).trim() : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+// One line a person can read for what a tool call is about to do, and the
+// detail worth showing under it.
+function describe(tool, input) {
+    input = input || {};
+    var name = shortName(tool);
+    if (isMachineTool(tool)) {
+        switch (name) {
+            case "run_macro": {
+                var label = macroName(input.number);
+                return { title: "Run macro " + input.number + (label ? " (" + label + ")" : ""), moves: true };
+            }
+            case "run_code":
+                return {
+                    title: "Run " + (/^g/i.test(input.runtime || "") ? "G-code" : "OpenSBP") + " commands now",
+                    detail: String(input.code || ""),
+                    moves: true,
+                };
+            case "run_next_job":
+                return { title: "Run the next job in the queue", moves: true };
+            case "resume":
+                return { title: "Resume the machine", moves: true };
+            case "set_config":
+                return { title: "Change settings", detail: JSON.stringify(input.values || input, null, 2) };
+            case "submit_job":
+                return { title: "Add a job to the queue: " + (input.name || input.filename || "") };
+            case "stop":
+                return { title: "Stop the machine" };
+            case "pause":
+                return { title: "Pause the machine" };
+            case "get_status":
+                return { title: "Read the machine status" };
+            case "get_config":
+                return { title: "Read settings" + (input.branch ? " (" + input.branch + ")" : "") };
+            case "list_macros":
+                return { title: "List the macros" };
+            case "list_jobs":
+                return { title: "Read the job queue" };
+            case "get_log":
+                return { title: "Read the log" };
+            case "wait_until_idle":
+                return { title: "Wait for the machine to finish" };
+        }
+        return { title: name.replace(/_/g, " "), detail: JSON.stringify(input, null, 2) };
+    }
+    switch (tool) {
+        case "Bash":
+            return { title: input.description || "Run a command", detail: String(input.command || "") };
+        case "Read":
+            return { title: "Read " + (input.file_path || "") };
+        case "Write":
+            return { title: "Write " + (input.file_path || "") };
+        case "Edit":
+            return { title: "Edit " + (input.file_path || "") };
+        case "Skill":
+            return { title: "Use the recipe: " + (input.skill || "") };
+        case "WebSearch":
+            return { title: "Search the web: " + (input.query || "") };
+        case "ToolSearch":
+            return { title: "Look up a tool" };
+    }
+    var detail = JSON.stringify(input, null, 2);
+    return { title: String(tool), detail: detail === "{}" ? undefined : detail };
+}
+
+function insideWorkspace(file) {
+    var dir = workspaceDir();
+    if (!dir || !file) {
+        return false;
+    }
+    var resolved = path.resolve(dir, String(file));
+    return resolved === dir || resolved.indexOf(dir + path.sep) === 0;
+}
+
+// Does this call go ahead without asking the person? Stopping always does.
+// In guided mode so do the assistant's own files in its workspace.
+function allowedWithoutAsking(tool, input) {
+    var name = shortName(tool);
+    if (isMachineTool(tool) && (name === "stop" || name === "pause")) {
+        return true;
+    }
+    if (state.always[tool]) {
+        return true;
+    }
+    if ((tool === "Write" || tool === "Edit" || tool === "Read") && insideWorkspace(input && input.file_path)) {
+        return true;
+    }
+    return false;
+}
+
+function resultText(content) {
+    if (typeof content === "string") {
+        return content;
+    }
+    if (!Array.isArray(content)) {
+        return "";
+    }
+    return content
+        .map(function (part) {
+            if (part.type === "text") {
+                return part.text;
+            }
+            if (part.type === "image") {
+                return "[picture]";
+            }
+            return "";
+        })
+        .join("\n");
+}
+
+function handle(m) {
+    switch (m.type) {
+        case "system":
+            if (m.subtype === "init" && m.session_id) {
+                if (state.sessionId !== m.session_id) {
+                    state.sessionId = m.session_id;
+                    saveState();
+                }
+            }
+            return;
+
+        case "stream_event": {
+            if (m.parent_tool_use_id) {
+                return; // a helper's own chatter
+            }
+            var e = m.event || {};
+            if (e.type === "content_block_delta" && e.delta && e.delta.type === "text_delta") {
+                passing({ t: "delta", text: e.delta.text });
+            } else if (e.type === "content_block_start" && e.content_block && e.content_block.type === "thinking") {
+                passing({ t: "thinking" });
+            }
+            return;
+        }
+
+        case "assistant": {
+            if (m.parent_tool_use_id) {
+                return;
+            }
+            var content = (m.message && m.message.content) || [];
+            content.forEach(function (block) {
+                if (block.type === "text" && block.text && block.text.trim()) {
+                    record({ t: "text", text: block.text });
+                } else if (block.type === "tool_use" && QUIET_TOOLS.indexOf(block.name) === -1) {
+                    var d = describe(block.name, block.input);
+                    shown[block.id] = true;
+                    record({
+                        t: "tool",
+                        id: block.id,
+                        tool: block.name,
+                        title: d.title,
+                        detail: d.detail,
+                        moves: !!d.moves,
+                    });
+                }
+            });
+            return;
+        }
+
+        case "user": {
+            if (m.parent_tool_use_id) {
+                return;
+            }
+            var parts = (m.message && m.message.content) || [];
+            if (!Array.isArray(parts)) {
+                return;
+            }
+            parts.forEach(function (part) {
+                if (part.type === "tool_result" && shown[part.tool_use_id]) {
+                    delete shown[part.tool_use_id];
+                    var text = resultText(part.content);
+                    record({
+                        t: "tool_result",
+                        id: part.tool_use_id,
+                        ok: !part.is_error,
+                        text: text.length > RESULT_CHARS ? text.slice(0, RESULT_CHARS) + "\n..." : text,
+                    });
+                }
+            });
+            return;
+        }
+
+        case "control_request": {
+            var r = m.request || {};
+            if (r.subtype !== "can_use_tool") {
+                return;
+            }
+            if (allowedWithoutAsking(r.tool_name, r.input)) {
+                answerProgram(m.request_id, true, r.input);
+                return;
+            }
+            var d = describe(r.tool_name, r.input);
+            state.pending[m.request_id] = { tool: r.tool_name, input: r.input };
+            record({
+                t: "ask",
+                id: m.request_id,
+                tool: r.tool_name,
+                tool_use_id: r.tool_use_id,
+                title: d.title,
+                detail: d.detail,
+                moves: !!d.moves,
+            });
+            return;
+        }
+
+        case "result": {
+            var stoppedByPerson = state.interrupted;
+            state.interrupted = false;
+            setBusy(false);
+            touchIdle();
+            if (stoppedByPerson) {
+                record({ t: "turn_end", ok: true, interrupted: true });
+            } else {
+                record({
+                    t: "turn_end",
+                    ok: !m.is_error,
+                    error: m.is_error
+                        ? String(m.result || m.subtype || "The assistant stopped with an error.")
+                        : undefined,
+                });
+            }
+            return;
+        }
+    }
+}
+
+function answerProgram(requestId, allow, input, message) {
+    var response = allow
+        ? { behavior: "allow", updatedInput: input || {} }
+        : { behavior: "deny", message: message || "The person at the machine said no." };
+    send({
+        type: "control_response",
+        response: { subtype: "success", request_id: requestId, response: response },
+    });
+}
+
+// ---------------------------------------------------------------------------
+// What the page asks for
+// ---------------------------------------------------------------------------
+
+function programStatus(callback) {
+    var a = account();
+    var program = findProgram();
+    var out = {
+        installed: !!program,
+        signed_in: false,
+        user: a ? a.name : null,
+        mode: state.mode,
+        busy: state.busy,
+        running: !!state.proc,
+        has_conversation: !!state.sessionId,
+        last_seq: state.seq,
+    };
+    if (!program) {
+        return callback(null, out);
+    }
+    var text = "";
+    var done = false;
+    var finish = function () {
+        if (done) {
+            return;
+        }
+        done = true;
+        try {
+            var info = JSON.parse(text);
+            out.signed_in = !!info.loggedIn;
+            out.plan = info.subscriptionType || info.authMethod || null;
+        } catch (e) {
+            out.signed_in = false;
+        }
+        callback(null, out);
+    };
+    try {
+        var proc = spawnAsUser(program, ["auth", "status"], { cwd: a.home });
+        proc.stdout.on("data", function (c) {
+            text += c.toString("utf8");
+        });
+        proc.on("error", finish);
+        proc.on("exit", finish);
+        setTimeout(function () {
+            try {
+                proc.kill();
+            } catch (e) {
+                // gone
+            }
+            finish();
+        }, 15000).unref();
+    } catch (e) {
+        finish();
+    }
+}
+
+function say(text) {
+    load();
+    text = String(text || "").trim();
+    if (!text) {
+        throw new Error("Nothing to send.");
+    }
+    if (state.busy) {
+        throw new Error("The assistant is still working. Press Stop to interrupt it.");
+    }
+    start();
+    state.interrupted = false;
+    record({ t: "user", text: text });
+    setBusy(true);
+    touchIdle();
+    send({ type: "user", message: { role: "user", content: [{ type: "text", text: text }] } });
+}
+
+function answer(id, decision) {
+    var waiting = state.pending[id];
+    if (!waiting) {
+        throw new Error("That question is no longer open.");
+    }
+    if (["allow", "always", "deny"].indexOf(decision) === -1) {
+        throw new Error("Unknown answer.");
+    }
+    delete state.pending[id];
+    if (decision === "always") {
+        state.always[waiting.tool] = true;
+        saveState();
+    }
+    answerProgram(id, decision !== "deny", waiting.input);
+    record({ t: "answered", id: id, decision: decision });
+}
+
+function interrupt() {
+    if (!state.proc || !state.busy) {
+        return;
+    }
+    Object.keys(state.pending).forEach(function (id) {
+        var waiting = state.pending[id];
+        delete state.pending[id];
+        try {
+            answerProgram(id, false, waiting.input, "Interrupted by the person at the machine.");
+        } catch (e) {
+            // the program is going away
+        }
+        record({ t: "answered", id: id, decision: "deny" });
+    });
+    state.interrupted = true;
+    send({ type: "control_request", request_id: "interrupt-" + Date.now(), request: { subtype: "interrupt" } });
+}
+
+function setMode(mode) {
+    load();
+    if (MODES.indexOf(mode) === -1) {
+        throw new Error("Unknown mode.");
+    }
+    if (state.busy) {
+        throw new Error("Wait for the assistant to finish, or press Stop, before changing this.");
+    }
+    if (mode === state.mode) {
+        return;
+    }
+    state.mode = mode;
+    state.always = {};
+    saveState();
+    stopProcess(); // the next message starts it again in the new mode, same conversation
+    record({ t: "mode", mode: mode });
+    passing({ t: "state", busy: false, mode: mode, running: false });
+}
+
+function newConversation() {
+    load();
+    stopProcess();
+    state.sessionId = null;
+    state.always = {};
+    state.events = [];
+    state.pending = {};
+    saveState();
+    try {
+        fs.writeFileSync(path.join(stateDir(), "events.jsonl"), "");
+    } catch (e) {
+        // nothing to clear
+    }
+    record({ t: "cleared" });
+}
+
+function eventsAfter(seq) {
+    load();
+    seq = parseInt(seq, 10) || 0;
+    return state.events.filter(function (ev) {
+        return ev.seq > seq;
+    });
+}
+
+function snapshot() {
+    load();
+    return { busy: state.busy, mode: state.mode, running: !!state.proc, last_seq: state.seq };
+}
+
+// The program must not outlive the engine.
+process.on("exit", function () {
+    if (state.proc) {
+        try {
+            state.proc.kill("SIGTERM");
+        } catch (e) {
+            // already gone
+        }
+    }
+});
+
+exports.MODES = MODES;
+exports.status = function (callback) {
+    load();
+    programStatus(callback);
+};
+exports.say = say;
+exports.answer = answer;
+exports.interrupt = interrupt;
+exports.setMode = setMode;
+exports.newConversation = newConversation;
+exports.eventsAfter = eventsAfter;
+exports.snapshot = snapshot;
+exports.on = emitter.on.bind(emitter);
+exports.removeListener = emitter.removeListener.bind(emitter);
+exports.shutdown = stopProcess;
+
+// For tests
+exports._buildArgs = buildArgs;
+exports._describe = describe;
+exports._handle = handle;
+exports._state = state;
+exports._allowedWithoutAsking = allowedWithoutAsking;

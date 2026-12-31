@@ -1,0 +1,223 @@
+/*
+ * The AI chat app's engine side (ai_chat.js, ai_chat/fabmo_mcp.js) and the
+ * page's Markdown renderer. No assistant is started and no machine is called.
+ */
+process.env.FABMO_AI_USER = "no-such-user-for-tests"; // no workspace: nothing is written
+
+var aiChat = require("../ai_chat");
+var mcp = require("../ai_chat/fabmo_mcp");
+var markdown = require("../dashboard/apps/ai_chat.fma/js/markdown.js");
+
+function collect() {
+    var seen = [];
+    var listener = function (ev) {
+        seen.push(ev);
+    };
+    aiChat.on("event", listener);
+    seen.stop = function () {
+        aiChat.removeListener("event", listener);
+    };
+    return seen;
+}
+
+describe("starting the assistant", function () {
+    test("guided mode has no shell and asks before anything that moves", function () {
+        var args = aiChat._buildArgs("guided", null, "/x/mcp.json");
+        var tools = args[args.indexOf("--tools") + 1].split(",");
+        expect(tools).not.toContain("Bash");
+        expect(args[args.indexOf("--permission-mode") + 1]).toBe("manual");
+        var free = args[args.indexOf("--allowedTools") + 1].split(",");
+        expect(free).toContain("mcp__fabmo__get_status");
+        expect(free).toContain("mcp__fabmo__stop");
+        ["run_macro", "run_code", "run_next_job", "resume", "set_config"].forEach(function (t) {
+            expect(free).not.toContain("mcp__fabmo__" + t);
+        });
+    });
+
+    test("full control keeps the shell and still asks", function () {
+        var args = aiChat._buildArgs("full", null, "/x/mcp.json");
+        expect(args).not.toContain("--tools");
+        expect(args[args.indexOf("--permission-mode") + 1]).toBe("manual");
+    });
+
+    test("only the no-asking mode skips the questions", function () {
+        expect(aiChat._buildArgs("full_noask", null, "/x").join(" ")).toMatch(/bypassPermissions/);
+        expect(aiChat._buildArgs("guided", null, "/x").join(" ")).not.toMatch(/bypassPermissions/);
+        expect(aiChat._buildArgs("full", null, "/x").join(" ")).not.toMatch(/bypassPermissions/);
+    });
+
+    test("a conversation is resumed by its id", function () {
+        var args = aiChat._buildArgs("guided", "abc-123", "/x");
+        expect(args[args.indexOf("--resume") + 1]).toBe("abc-123");
+        expect(aiChat._buildArgs("guided", null, "/x")).not.toContain("--resume");
+    });
+});
+
+describe("what a tool call is called in the page", function () {
+    test("motion is marked as motion", function () {
+        expect(aiChat._describe("mcp__fabmo__run_macro", { number: 3 }).moves).toBe(true);
+        expect(aiChat._describe("mcp__fabmo__run_code", { code: "M2,1,1" })).toMatchObject({
+            moves: true,
+            detail: "M2,1,1",
+        });
+        expect(aiChat._describe("mcp__fabmo__run_next_job", {}).moves).toBe(true);
+        expect(aiChat._describe("mcp__fabmo__resume", {}).moves).toBe(true);
+        expect(aiChat._describe("mcp__fabmo__get_status", {}).moves).toBeFalsy();
+    });
+
+    test("a shell command shows the command", function () {
+        expect(aiChat._describe("Bash", { command: "ls /fabmo", description: "List files" })).toEqual({
+            title: "List files",
+            detail: "ls /fabmo",
+        });
+    });
+});
+
+describe("asking the person", function () {
+    test("stop and pause never ask; motion does", function () {
+        expect(aiChat._allowedWithoutAsking("mcp__fabmo__stop", {})).toBe(true);
+        expect(aiChat._allowedWithoutAsking("mcp__fabmo__pause", {})).toBe(true);
+        expect(aiChat._allowedWithoutAsking("mcp__fabmo__run_macro", { number: 3 })).toBe(false);
+        expect(aiChat._allowedWithoutAsking("Bash", { command: "ls" })).toBe(false);
+    });
+
+    test("a question from the program becomes a card, marked when it moves", function () {
+        var seen = collect();
+        aiChat._handle({
+            type: "control_request",
+            request_id: "r1",
+            request: {
+                subtype: "can_use_tool",
+                tool_name: "mcp__fabmo__run_macro",
+                input: { number: 3 },
+                tool_use_id: "t1",
+            },
+        });
+        seen.stop();
+        var ask = seen.filter(function (ev) {
+            return ev.t === "ask";
+        })[0];
+        expect(ask).toMatchObject({ id: "r1", moves: true });
+        expect(ask.title).toMatch(/^Run macro 3/);
+        expect(aiChat._state.pending.r1).toBeDefined();
+        delete aiChat._state.pending.r1;
+    });
+});
+
+describe("what the program prints", function () {
+    test("text, tool calls and their results become events", function () {
+        var seen = collect();
+        aiChat._handle({
+            type: "assistant",
+            message: {
+                content: [
+                    { type: "text", text: "Reading the status." },
+                    { type: "tool_use", id: "t9", name: "mcp__fabmo__get_status", input: {} },
+                ],
+            },
+        });
+        aiChat._handle({
+            type: "user",
+            message: {
+                content: [{ type: "tool_result", tool_use_id: "t9", content: [{ type: "text", text: "idle" }] }],
+            },
+        });
+        seen.stop();
+        expect(
+            seen.map(function (ev) {
+                return ev.t;
+            }),
+        ).toEqual(["text", "tool", "tool_result"]);
+        expect(seen[2]).toMatchObject({ id: "t9", ok: true, text: "idle" });
+    });
+
+    test("the program's own housekeeping is not shown", function () {
+        var seen = collect();
+        aiChat._handle({
+            type: "assistant",
+            message: { content: [{ type: "tool_use", id: "t10", name: "ToolSearch", input: {} }] },
+        });
+        aiChat._handle({
+            type: "user",
+            message: { content: [{ type: "tool_result", tool_use_id: "t10", content: "x" }] },
+        });
+        seen.stop();
+        expect(seen).toHaveLength(0);
+    });
+
+    test("a helper's chatter is not shown", function () {
+        var seen = collect();
+        aiChat._handle({
+            type: "assistant",
+            parent_tool_use_id: "t1",
+            message: { content: [{ type: "text", text: "inner" }] },
+        });
+        seen.stop();
+        expect(seen).toHaveLength(0);
+    });
+});
+
+describe("the machine tools", function () {
+    test("every tool has a name, a description and a schema", function () {
+        mcp.TOOLS.forEach(function (t) {
+            expect(t.name).toMatch(/^[a-z_]+$/);
+            expect(t.description.length).toBeGreaterThan(20);
+            expect(t.inputSchema.type).toBe("object");
+        });
+    });
+
+    test("every tool that never asks in guided mode exists", function () {
+        var names = mcp.TOOLS.map(function (t) {
+            return t.name;
+        });
+        var args = aiChat._buildArgs("guided", null, "/x");
+        args[args.indexOf("--allowedTools") + 1].split(",").forEach(function (t) {
+            expect(names).toContain(t.replace("mcp__fabmo__", ""));
+        });
+    });
+
+    test("tools that move the machine say so", function () {
+        ["run_macro", "run_code", "run_next_job", "resume"].forEach(function (name) {
+            var tool = mcp.TOOLS.filter(function (t) {
+                return t.name === name;
+            })[0];
+            expect(tool.description).toMatch(/MOVE/);
+        });
+    });
+
+    test("the short status keeps a message the machine is showing", function () {
+        var b = mcp.brief({
+            state: "paused",
+            posx: 1,
+            posy: 2,
+            posz: 3,
+            unit: "in",
+            in1: 1,
+            in2: 0,
+            info: { message: "Plate?" },
+        });
+        expect(b.message_on_screen).toEqual({ message: "Plate?" });
+        expect(b.inputs_on).toEqual(["in1"]);
+        expect(b.position).toMatchObject({ x: 1, y: 2, z: 3 });
+    });
+});
+
+describe("the page's Markdown", function () {
+    test("HTML in a message is shown, not run", function () {
+        var html = markdown.render('<img src=x onerror="alert(1)"> **bold**');
+        expect(html).not.toMatch(/<img/);
+        expect(html).toMatch(/<strong>bold<\/strong>/);
+    });
+
+    test("only http links become links", function () {
+        expect(markdown.render("[x](javascript:alert(1))")).not.toMatch(/<a /);
+        expect(markdown.render("[x](https://example.com/a)")).toMatch(/<a href="https:\/\/example.com\/a"/);
+    });
+
+    test("code blocks, lists and tables", function () {
+        var html = markdown.render("```\nM2,1,1\n```\n\n- a\n- b\n\n| f | s |\n|---|---|\n| 1 | 2 |");
+        expect(html).toMatch(/<pre><code>M2,1,1<\/code><\/pre>/);
+        expect(html).toMatch(/<ul><li>a<\/li><li>b<\/li><\/ul>/);
+        expect(html).toMatch(/<td>2<\/td>/);
+    });
+});
