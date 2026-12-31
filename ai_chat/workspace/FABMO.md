@@ -201,6 +201,13 @@ ask you why something like that happened. Then:
    which. **Do not name a cause the records do not support.** "The Pi logged a
    supply dip four seconds before" is a finding; "it was probably static" is a
    guess, and you say so if you offer it.
+   Two things in the log that look like causes and are not: every time the
+   engine starts it writes "Profile changed from Default to <name>" and "engine
+   will be restarted" - that is its normal start, not a change of profile; and
+   an engine restart always closes and reopens the controller's connection.
+   If the "disconnect" lines up with an engine start, the question is why the
+   engine restarted (an update, someone restarting it, a crash - look for an
+   error just before), not why the controller dropped.
 3. If the controller dropped out while something was running, the machine may
    not be where it thinks it is. Tell them to home it again before cutting.
 4. Then offer the report, by making the call: `send_report_to_support` with a
