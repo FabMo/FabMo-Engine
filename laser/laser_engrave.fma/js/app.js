@@ -33,6 +33,8 @@
         width: 3, x: 0, y: 0, scan: "Y", lpi: 100, feed: 360, overscan: 0.15,
         smin: 20, smax: 100, levels: 32, gamma: 1, contrast: 1, brightness: 0,
         dither: false, invert: false, patches: 10,
+        // Dots thinned for their spread (raster.js, DOT_CURVES). dotCurve: a strip the user measured, or "" for the built-in one.
+        dotFix: true, dotCurve: "",
         // Shading out of focus. Starting guesses, not measured: see the README.
         layered: false, lift: 0.2, spot: 0.03, shadeLpi: 50, shadeSmin: 40, shadeSmax: 150, share: 40,
         stripRows: 1, stripStep: 0.08,
@@ -42,7 +44,7 @@
     };
     var NUMBERS = ["width", "x", "y", "lpi", "feed", "overscan", "smin", "smax", "levels", "gamma", "contrast", "brightness", "patches",
         "lift", "spot", "shadeLpi", "shadeSmin", "shadeSmax", "share", "stripRows", "stripStep", "angle", "flowGap", "flowSmooth"];
-    var CHECKS = ["dither", "invert", "layered", "outline", "outlineOnly"];
+    var CHECKS = ["dither", "dotFix", "invert", "layered", "outline", "outlineOnly"];
     var STORE = "laser_engrave.settings.v1";
 
     var image = null;          // HTMLImageElement of the loaded picture
@@ -67,6 +69,7 @@
         NUMBERS.forEach(function (id) { $(id).value = s[id]; });
         CHECKS.forEach(function (id) { $(id).checked = !!s[id]; });
         $("scan").value = s.scan === "X" ? "X" : "Y";
+        $("dotCurve").value = typeof s.dotCurve === "string" ? s.dotCurve : "";
         $("hatch").value = s.hatch === "cross" || s.hatch === "flow" ? s.hatch : "single";
     }
 
@@ -78,6 +81,7 @@
         });
         CHECKS.forEach(function (id) { s[id] = $(id).checked; });
         s.scan = $("scan").value;
+        s.dotCurve = $("dotCurve").value.trim();
         s.hatch = $("hatch").value;
         s.angle = Math.max(-45, Math.min(45, Math.round(s.angle)));
         s.flowGap = Math.max(1 / s.lpi, Math.min(1, s.flowGap));
@@ -220,6 +224,12 @@
         $("brightnessOut").textContent = fmt(s.brightness);
         $("layeredRows").hidden = !s.layered;
         $("flowRows").hidden = s.hatch !== "flow";
+        $("dotRows").hidden = !s.dither;
+        // The curve that thins the dots: the user's strip if one is typed in and readable, or the built-in one.
+        var ownCurve = s.dotCurve ? R.parseCurve(s.dotCurve) : null;
+        var curve = ownCurve || R.dotCurve(s.lpi);
+        $("dotCurve").placeholder = R.curveText(R.dotCurve(s.lpi));
+        var dotsFixed = false;
         built = null;
         var vector = mode === "picture" && !!image && !!outlines && outlines.length > 0 && s.outline;
         var only = vector && s.outlineOnly;     // the outlines and nothing else
@@ -240,13 +250,18 @@
         if (mode === "strip") {
             src = R.stripDark(s.patches, STRIP_PATCH, s.lpi, s.scan);
             levels = src.levels;
-            name = "test strip S" + R.sTable(levels, s.smin, s.smax)[1] + "-" + s.smax + (heights > 1 ? " at " + heights + " heights" : "");
-            $("previewTitle").textContent = "Preview: darkness test strip" + (heights > 1 ? " (one of " + heights + ", side by side)" : "");
-            q = R.quantize(src.dark, src.rows, src.cols, levels, false);
+            // With "Dots instead of greys" the patches are shares of dots, all at the darkest S,
+            // never thinned: this is the strip the dot correction is measured from.
+            var dotStrip = s.dither;
+            name = (dotStrip ? "dot strip " + Math.round(100 / s.patches) + "-100% at S" + s.smax :
+                "test strip S" + R.sTable(levels, s.smin, s.smax)[1] + "-" + s.smax) + (heights > 1 ? " at " + heights + " heights" : "");
+            $("previewTitle").textContent = "Preview: " + (dotStrip ? "dot" : "darkness") + " test strip" + (heights > 1 ? " (one of " + heights + ", side by side)" : "");
+            q = R.quantize(src.dark, src.rows, src.cols, dotStrip ? 2 : levels, dotStrip);
+            if (dotStrip) levels = 2;
             for (n = 0; n < heights; n++) {
                 var off = n * (STRIP_PATCH + STRIP_GAP);
                 var p = {
-                    q: q, rows: src.rows, cols: src.cols, lpi: s.lpi, smin: s.smin, smax: s.smax, levels: levels,
+                    q: q, rows: src.rows, cols: src.cols, lpi: s.lpi, smin: dotStrip ? s.smax : s.smin, smax: s.smax, levels: levels,
                     x: s.x + (s.scan === "Y" ? off : 0), y: s.y + (s.scan === "Y" ? 0 : off),
                     label: n ? "raised " + fmt(n * s.stripStep, 3) + " in" : "in focus",
                 };
@@ -254,7 +269,9 @@
                 passes.push(p);
             }
             drawPreview(toneOf(q, levels), src.rows, src.cols);
-            sValues = R.sTable(levels, s.smin, s.smax).slice(1).join(", ");
+            sValues = dotStrip ? "S" + s.smax + " dots on " + Array.apply(null, Array(s.patches)).map(function (_, i) {
+                return Math.round((100 * (i + 1)) / s.patches);
+            }).join(", ") + "% of the points" : R.sTable(levels, s.smin, s.smax).slice(1).join(", ");
         } else {
             src = pictureDark(s);
             levels = s.dither ? 2 : s.levels;
@@ -284,6 +301,7 @@
             var detailS = flow ? "lines at S" + s.smax : levels === 2 ? "S" + s.smax + " dots" : "S" + s.smin + " to S" + s.smax + " in " + (levels - 1) + " steps";
             var burnOf = function (tone, rows, cols, lpi, deg, lv, dither, smin, smax, label, turn) {
                 var p = { lpi: lpi, x: s.x, y: s.y, smin: smin, smax: smax, levels: lv, label: label, deg: deg };
+                if (dither && lv === 2 && s.dotFix) { tone = R.dotTone(tone, curve); dotsFixed = true; }
                 if (!turn && (deg === 0 || deg === 90)) {
                     p.q = R.quantize(tone, rows, cols, lv, dither);
                     p.rows = rows; p.cols = cols; p.scan = deg ? "Y" : "X";
@@ -357,6 +375,10 @@
                 passes.push(burnOf(src.dark, src.rows, src.cols, s.lpi, phi, levels, s.dither, s.smin, s.smax, undefined));
                 sValues = detailS;
             }
+            if (dotsFixed) {
+                sValues += ", thinned for dot spread (" + (ownCurve ? "your strip" : s.lpi <= 100 || s.lpi >= 200 ?
+                    "built-in strip" : "built-in, a guess between 100 and 200 lines/in") + ")";
+            }
             if (vector) {
                 var op = outlinePass();
                 if (layered) op.z = zf;
@@ -420,6 +442,9 @@
         if (movesZ && z0 === null) {
             b.blocked = true;
             warn.push("The head's height is not known yet, so the Z moves cannot be worked out. Burn is disabled.");
+        }
+        if (mode === "picture" && s.dither && s.dotFix && s.dotCurve && !ownCurve) {
+            warn.push("The measured strip could not be read, so the built-in one is used. Type it as dots:darkness pairs in percent, for example 10:12 20:28 50:71 100:80.");
         }
         if (s.smin >= s.smax && levels > 2) warn.push("Lightest S is not below darkest S: every grey will burn the same.");
         if (layered && s.shadeSmin >= s.shadeSmax) warn.push("Lightest shading S is not below darkest shading S: every shade will burn the same.");
@@ -780,7 +805,7 @@
 
     function init() {
         loadSettings();
-        NUMBERS.concat(CHECKS, ["scan", "show", "hatch"]).forEach(function (id) {
+        NUMBERS.concat(CHECKS, ["scan", "show", "hatch", "dotCurve"]).forEach(function (id) {
             if (id === "height") return;
             $(id).addEventListener("input", rebuildSoon);
             $(id).addEventListener("change", rebuildSoon);

@@ -17,7 +17,7 @@
   section h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--mute); margin:0 0 8px; }
   .row { display:flex; align-items:center; gap:8px; margin:6px 0; }
   .row label { flex:0 0 118px; color:var(--ink); }
-  .row input[type=number], .row select { flex:1 1 0; min-width:0; padding:5px 6px; border:1px solid var(--line); border-radius:5px; font:inherit; }
+  .row input[type=number], .row input[type=text], .row select { flex:1 1 0; min-width:0; padding:5px 6px; border:1px solid var(--line); border-radius:5px; font:inherit; }
   .row input[type=range] { flex:1 1 0; min-width:0; }
   .row .unit { flex:0 0 auto; color:var(--mute); min-width:30px; }
   .row output { flex:0 0 38px; text-align:right; color:var(--mute); font-variant-numeric: tabular-nums; }
@@ -99,8 +99,13 @@
       <div class="row"><label for="contrast">Contrast</label><input id="contrast" type="range" min="0.5" max="3" step="0.05"><output id="contrastOut"></output></div>
       <div class="row"><label for="brightness">Brightness</label><input id="brightness" type="range" min="-0.5" max="0.5" step="0.02"><output id="brightnessOut"></output></div>
       <div class="row"><label for="dither">Dots instead of greys</label><input id="dither" type="checkbox"></div>
+      <div id="dotRows">
+        <div class="row"><label for="dotFix">Thin dots for spread</label><input id="dotFix" type="checkbox"></div>
+        <div class="row"><label for="dotCurve">Measured strip</label><input id="dotCurve" type="text" autocomplete="off" spellcheck="false"></div>
+      </div>
       <div class="row"><label for="invert">Invert</label><input id="invert" type="checkbox"></div>
       <p class="hint">S is the laser's pulse density (0–1000). White is never burned; the lightest grey gets the lightest S and black the darkest. Midtones above 1 lighten the middle greys.</p>
+      <p class="hint">Dots are all burned at the darkest S. A burned dot is wider than its space, so half the points as dots burns about three quarters dark and the middle tones fill in. "Thin dots for spread" asks for fewer dots to make up for it, and takes the picture's black as the darkest the dots reach. It uses a strip measured on light plywood at 120 in/min: S600 at 100 lines/in and S300 at 200 lines/in (between those it is a guess). For another material or setting, burn the test strip below with "Dots instead of greys" on, measure how dark each patch is against bare wood, and type the result under "Measured strip" as dots:darkness pairs in percent, lightest first (the grey text shows the built-in strip in that form). The preview shows the dots that are burned, which look lighter than the burn will.</p>
     </section>
 
     <section>
@@ -122,7 +127,7 @@
       <div class="row"><label for="patches">Patches</label><input id="patches" type="number" step="1" min="2" max="20"></div>
       <div class="row"><label for="stripRows">Heights</label><input id="stripRows" type="number" step="1" min="1" max="8"></div>
       <div class="row"><label for="stripStep">Raise per height</label><input id="stripStep" type="number" step="0.02" min="0.01" max="1"><span class="unit">in</span></div>
-      <p class="hint">Burns a row of 0.3 in squares from the lightest to the darkest S under Darkness, at the corner, resolution, feed and scan direction set here. Use it to find the S range for a new material or laser setting. With more than one height, the strip is burned again beside the first with the head raised a step further each time: that shows what S does when the beam is out of focus.</p>
+      <p class="hint">Burns a row of 0.3 in squares from the lightest to the darkest S under Darkness (with "Dots instead of greys" on: from few dots to all dots, at the darkest S, not thinned), at the corner, resolution, feed and scan direction set here. Use it to find the S range for a new material or laser setting. With more than one height, the strip is burned again beside the first with the head raised a step further each time: that shows what S does when the beam is out of focus.</p>
       <div class="buttons"><button id="stripBtn">Preview test strip</button><button id="pictureBtn" hidden>Back to the picture</button></div>
     </section>
   </div>

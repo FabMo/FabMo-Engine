@@ -46,6 +46,90 @@
         return q;
     }
 
+    /*
+     * Dot spread. A burned dot is wider than the space it is given, so dots darken the wood
+     * by more than their share of the points: 50% dots measured about 70 to 75% dark. A
+     * curve is what a strip of dot densities measured: [[share of points with a dot,
+     * darkness], ...], both 0..1, from [0, 0] up to all dots.
+     * Measured 2026-12-31 on light plywood, module on "I", in focus, 120 in/min, scan along Y
+     * (laser/calibration/2026-12-31_shading_and_dots_plywood.md):
+     *   100 lines/in at S600: all eleven points measured.
+     *   200 lines/in at S300: 9 to 50% measured; the 100% point is from the darkest parts of
+     *                         a picture, and nothing between was measured.
+     */
+    var DOT_CURVES = {
+        100: [[0, 0], [0.09, 0.094], [0.19, 0.247], [0.29, 0.408], [0.40, 0.545], [0.50, 0.748], [0.60, 0.773], [0.71, 0.844], [0.81, 0.882], [0.91, 0.921], [1, 0.957]],
+        200: [[0, 0], [0.09, 0.115], [0.20, 0.28], [0.30, 0.451], [0.40, 0.643], [0.50, 0.709], [1, 0.80]],
+    };
+
+    // Darkness a curve gives for a share of dots (straight lines between its points).
+    function curveAt(curve, dots) {
+        for (var i = 1; i < curve.length; i++) {
+            if (dots <= curve[i][0]) {
+                var w = curve[i][0] - curve[i - 1][0];
+                return w > 0 ? curve[i - 1][1] + ((curve[i][1] - curve[i - 1][1]) * (dots - curve[i - 1][0])) / w : curve[i][1];
+            }
+        }
+        return curve[curve.length - 1][1];
+    }
+
+    // A curve made fit to use: sorted, starting at [0, 0], ending at all dots, never getting lighter.
+    function tidyCurve(points) {
+        var c = points.filter(function (p) { return p[0] > 0 && p[0] <= 1 && p[1] >= 0 && p[1] <= 1; })
+            .sort(function (a, b) { return a[0] - b[0]; });
+        var out = [[0, 0]], top = 0;
+        c.forEach(function (p) {
+            top = Math.max(top, p[1]);
+            if (p[0] > out[out.length - 1][0]) out.push([p[0], top]);
+        });
+        if (out.length < 2 || top <= 0) return null;
+        if (out[out.length - 1][0] < 1) out.push([1, top]);
+        return out;
+    }
+
+    // The built-in curve for a line spacing: the measured one at or beyond 100 and 200
+    // lines/in, a blend of the two between them (a guess: nothing was measured there).
+    function dotCurve(lpi) {
+        if (lpi <= 100) return DOT_CURVES[100];
+        if (lpi >= 200) return DOT_CURVES[200];
+        var t = (lpi - 100) / 100, out = [];
+        for (var k = 0; k <= 10; k++) {
+            out.push([k / 10, (1 - t) * curveAt(DOT_CURVES[100], k / 10) + t * curveAt(DOT_CURVES[200], k / 10)]);
+        }
+        return out;
+    }
+
+    // A strip typed in as "dots:dark" pairs in percent, e.g. "10:12 20:28 30:45 ... 100:80".
+    // Returns a curve, or null if there is nothing usable in the text.
+    function parseCurve(text) {
+        var pts = [], re = /(\d+(?:\.\d+)?)\s*[:=]\s*(\d+(?:\.\d+)?)/g, m;
+        while ((m = re.exec(String(text || "")))) pts.push([parseFloat(m[1]) / 100, parseFloat(m[2]) / 100]);
+        return pts.length ? tidyCurve(pts) : null;
+    }
+
+    function curveText(curve) {
+        return curve.slice(1).map(function (p) { return Math.round(p[0] * 100) + ":" + Math.round(p[1] * 100); }).join(" ");
+    }
+
+    // The share of dots to ask for at each point so that it burns as dark as the picture says.
+    // The picture's black is the darkest the dots reach (all dots), not 100%.
+    function dotTone(dark, curve) {
+        var top = curve[curve.length - 1][1], out = new Float32Array(dark.length);
+        for (var n = 0; n < dark.length; n++) {
+            var d = Math.max(0, Math.min(1, dark[n])) * top, v = 1;
+            for (var i = 1; i < curve.length; i++) {
+                if (d <= curve[i][1]) {
+                    var h = curve[i][1] - curve[i - 1][1];
+                    v = h > 0 ? curve[i - 1][0] + ((curve[i][0] - curve[i - 1][0]) * (d - curve[i - 1][1])) / h : curve[i - 1][0];
+                    break;
+                }
+            }
+            // black is always every dot, even where the curve is flat at its top
+            out[n] = dark[n] >= 1 ? 1 : v;
+        }
+        return out;
+    }
+
     function sTable(levels, smin, smax) {
         var t = [0];
         for (var k = 1; k < levels; k++) {
@@ -257,7 +341,8 @@
                 lastZ = p.z;
                 res.seconds += 2;
             }
-            Array.prototype.push.apply(out, r.out);
+            // (not push.apply: a big picture has more lines than a call can take arguments)
+            for (var k = 0; k < r.out.length; k++) out.push(r.out[k]);
             res.lines += r.lines;
             res.seconds += r.seconds;
             res.burnInches += r.burnInches;
@@ -314,7 +399,7 @@ function stripDark(patches, patchIn, lpi, scan) {
         return { dark: dark, rows: rows, cols: cols, levels: patches + 1 };
     }
 
-    var api = { quantize: quantize, sTable: sTable, toGcode: toGcode, program: program, scanLines: scanLines, turned: turned, turnedAt: turnedAt, maskOff: maskOff, turnOf: turnOf, stripDark: stripDark, maxS: maxS, strokeSeconds: strokeSeconds };
+    var api = { quantize: quantize, sTable: sTable, toGcode: toGcode, program: program, scanLines: scanLines, turned: turned, turnedAt: turnedAt, maskOff: maskOff, turnOf: turnOf, stripDark: stripDark, maxS: maxS, dotCurve: dotCurve, parseCurve: parseCurve, curveText: curveText, dotTone: dotTone, curveAt: curveAt, strokeSeconds: strokeSeconds };
     if (typeof module !== "undefined" && module.exports) module.exports = api;
     else root.LaserRaster = api;
 })(this);

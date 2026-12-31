@@ -7,11 +7,12 @@ Work in progress from a PRS Alpha with a 45 W diode laser module wired to G2 out
 
 | Path | What |
 |------|------|
-| `laser_engrave.fma/` | "Laser Engrave" dashboard app: load a picture, size and place it, preview, burn. `js/raster.js` turns a picture into raster G-code and `js/layers.js` splits a picture into a shading burn and a detail burn; neither has DOM dependencies (`test/laser_layers.test.js`). `js/app.js` is the page and the burn sequence. |
+| `laser_engrave.fma/` | "Laser Engrave" dashboard app: load a picture, size and place it, preview, burn. `js/raster.js` turns a picture into raster G-code (and thins dots for their spread) and `js/layers.js` splits a picture into a shading burn and a detail burn; neither has DOM dependencies (`test/laser_layers.test.js`, `test/laser_raster.test.js`). `js/app.js` is the page and the burn sequence. |
 | `install_app.sh` | Zips the app and installs it on the tool it is run on (an engine update removes add-in apps). |
 | `img2laser.py` | Command-line picture/test-strip to G-code generator (OpenCV). |
 | `engrave.py` | Command-line runner: selects tool 5, runs a file, restores tool 0. |
-| `calibration/` | Darkness measurements on plywood, taken with the gantry camera. |
+| `tools/` | Command-line builders used for the calibration burns, on the app's own modules: dot strips, raised sweeps, a shaded picture, a picture in thinned dots. They write a `.nc` for `engrave.py`. |
+| `calibration/` | Darkness measurements on plywood, taken with the gantry and scanner cameras. |
 
 ## What has to be true for a burn to work
 
@@ -30,6 +31,9 @@ Work in progress from a PRS Alpha with a 45 W diode laser module wired to G2 out
   on branch `fix/laser-step-rebase` of FabMo-G2-Core.
 - The software cannot see the beam. Neither `spc` nor reading `out15` back shows a stuck or
   missing beam; the laser's own power switch is the stop to trust.
+- **When everything reads normal and nothing burns**, it has been one of three things, none
+  of which the controller can see: the laser not armed, the protective glass fouled, or the
+  nozzle opening clogged.
 
 ## Settings that worked (light plywood, module on its 50% "I" setting)
 
@@ -38,7 +42,28 @@ Greys by varying S do not work on this wood: nothing burns below about S60 and i
 about 30% dark by S80. Darkness follows S; the feed rate only caps how high S can go. Air
 assist blows the ash away and makes the mark lighter. See `calibration/`.
 
-## Shading out of focus (built 2026-12-29, NOT YET BURNED)
+Measured 2026-12-31 (`calibration/2026-12-31_shading_and_dots_plywood.md`):
+
+- **Dots spread.** Half the points as dots burns about three quarters dark, so mid-tones fill
+  in. The app thins the dots to make up for it ("Thin dots for spread", on by default with
+  dots), from a strip measured at 100 lines/in S600 and at 200 lines/in S300. For another
+  material, burn the test strip with dots on and type what it measures under "Measured strip".
+- **Line spacing.** S for the same darkness goes as 1 / (lines per inch): S600 at 100, S300 at
+  200. At 200 the tone is smooth and no dots show, but light gaps under about 0.04 in close
+  up; at 100 they survive. The burned dot looks to be about 0.01 in wide (not measured; the
+  head is rated 125 DPI).
+- **A little air** from the nozzle keeps smoke off the glass. More sprays ash over the work.
+
+## Shading out of focus (built 2026-12-29, burned 2026-12-31: of little use on plywood as built)
+
+**What the burns showed** (`calibration/2026-12-31_shading_and_dots_plywood.md`): raising the
+head makes the burn darker and more even, not lighter, until the wide spot drops under the
+wood's threshold and burns in blotches. Raised 0.9 in the only usable ramp is S130 to S160
+(33 to 78% dark), so a raised burn can lay a mid-to-dark base but no light tones: the sky of
+a test picture got no shading at all from the app's even spread of S. `tools/build_shaded2.js`
+(shading only where it can reach 33%, S from a measured table) did work, and dots alone,
+thinned for spread, did about as well in a third of the time. The section below describes the
+app as built; its defaults are still the guesses.
 
 Wood gives almost no greys from S alone (see above), so the app can make the smooth tones a
 different way: raise the head so the beam is a wide, soft spot, burn the shading with that,
@@ -135,4 +160,4 @@ same point, which may show as a darker spot.
 This part needs a browser, so it has no test under `npm test`; it was checked in headless
 Chromium against a drawing with transforms, a two-part path, hidden shapes and text.
 
-`img2laser.py` does none of this (shading, hatch or outlines); only the app does.
+`img2laser.py` does none of this (shading, hatch, outlines or thinning dots); only the app does.
