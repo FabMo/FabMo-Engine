@@ -249,9 +249,47 @@ describe("the machine tools", function () {
             in2: 0,
             info: { message: "Plate?" },
         });
-        expect(b.message_on_screen).toEqual({ message: "Plate?" });
+        expect(b.message_on_screen).toBe("Plate?");
         expect(b.inputs_on).toEqual(["in1"]);
         expect(b.position).toMatchObject({ x: 1, y: 2, z: 3 });
+    });
+});
+
+describe("how a run ended", function () {
+    var began = Date.parse("2026-12-31T00:23:44.000Z");
+    var log = [
+        "2026-12-31T00:10:00.000Z info: Quitting the current runtime... [machine]", // an earlier run
+        "2026-12-31T00:23:45.000Z info: Starting OpenSBP program {SBPRuntime.proto._run} [sbp]",
+        "2026-12-31T00:24:00.000Z warn: Mirror rename failed: ENOENT [config]",
+        "2026-12-31T00:24:43.000Z info: Quitting the current runtime... [machine]",
+        '2026-12-31T00:24:43.100Z error: {"er":{"fb":101.07,"st":207,"msg":"Kill job - Job killed by ^d"}} [g2]',
+    ].join("\n");
+
+    test("a quit since the run began is seen; an older one is not", function () {
+        expect(mcp.readEnding(log, began).quit).toBe(true);
+        expect(mcp.readEnding(log, Date.parse("2026-12-31T00:30:00.000Z")).quit).toBe(false);
+    });
+
+    test("the engine's complaints come along, without the noise of the quit itself", function () {
+        var notes = mcp.readEnding(log, began).notes;
+        expect(notes).toHaveLength(1);
+        expect(notes[0]).toMatch(/Mirror rename failed/);
+    });
+
+    test("a run that reached its end is not called stopped", function () {
+        expect(mcp.readEnding(log.split("\n").slice(1, 3).join("\n"), began).quit).toBe(false);
+    });
+
+    test("inputs that are on are named with what they are wired as", function () {
+        var b = mcp.brief({ state: "idle", in2: 1, in4: 1, in6: 0 }, { di2type: "x_limit", di4type: "none" });
+        expect(b.inputs_on).toEqual(["in2 (x_limit)", "in4"]);
+    });
+
+    test("a message on screen is read as plain words", function () {
+        expect(mcp.messageOf({ message: "The tool is on an X or Y <b>limit switch</b>." })).toBe(
+            "The tool is on an X or Y limit switch .",
+        );
+        expect(mcp.messageOf(null)).toBeNull();
     });
 });
 

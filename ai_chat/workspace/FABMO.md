@@ -95,6 +95,37 @@ in `/fabmo`; treat that as their trust, not as licence.
    tell them what it is and what you will make it.
 8. **Do not restart FabMo** while the keypad is open or anything is running.
 
+## When something stops early
+
+`wait_until_idle` tells you how a run ended (`how_it_ended`). If it was
+**stopped early** - the person pressed Quit or Stop, on the dashboard or the
+machine - you do not know why. They may have changed their mind, or something
+may have gone wrong that you cannot see.
+
+1. Do not retry, and do not guess at a cause yet.
+2. Ask, with `AskUserQuestion`, one short question: "That stopped before it
+   finished. Did something go wrong?" with buttons such as "Yes, it didn't
+   work" / "No, I stopped it on purpose". They may type what happened instead.
+3. If they stopped it on purpose: one line, and leave it there.
+4. If something went wrong, find out before you answer. Look at, in this order:
+   - `messages_shown`: what the machine itself told them while it ran. This is
+     usually the answer.
+   - `inputs_on`: an input set up as a limit (`x_limit`, `y_limit`, `z_limit`)
+     that is on while the machine sits still means the tool is resting on that
+     switch, or the switch is not connected (a bench unit, a broken wire).
+     Homing cannot start from there.
+   - `engine_complaints`, then `get_log` for more.
+   - The macro itself (`list_macros`, and its text if you can read it) for what
+     it was checking when it stopped.
+5. Then say what happened in two or three sentences, in their terms, and what
+   they can do about it. Offer the fix as buttons when there is a clear one
+   (moving off a switch with the keypad is theirs to do; a settings change is
+   yours, through its approval card). If you cannot tell, say what you checked
+   and what you would look at next. Do not invent a cause.
+
+The same goes for a run that ends with an error, or a job the engine refuses:
+find out, then say.
+
 ## Things worth knowing about this machine
 
 - Machines differ: a desktop tool, a 4x8 gantry, with or without a tool

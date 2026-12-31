@@ -50,7 +50,7 @@ async function call(method, route, body) {
 
 // The parts of the status worth an assistant's attention (the full report
 // has every input and output and is mostly noise).
-function brief(status) {
+function brief(status, roles) {
     var s = status || {};
     var out = {
         state: s.state,
@@ -67,24 +67,141 @@ function brief(status) {
     if (s.info) {
         // A message the machine is showing the person (a PAUSE in a file, an
         // error, a question). It waits for an answer on the dashboard.
-        out.message_on_screen = s.info;
+        out.message_on_screen = messageOf(s.info) || s.info;
     }
     if (s.inFeedHold) {
         out.paused = true;
     }
-    var inputs = {};
+    // Inputs that are on, with what each is set up as (x_limit, z_limit...).
+    // A limit input that is on while the machine sits still means the tool is
+    // resting on that switch, or the switch is not connected.
+    out.inputs_on = [];
     Object.keys(s).forEach(function (k) {
-        if (/^in\d+$/.test(k) && s[k]) {
-            inputs[k] = s[k];
+        var m = /^in(\d+)$/.exec(k);
+        if (m && s[k]) {
+            var role = roles && roles["di" + m[1] + "type"];
+            out.inputs_on.push(role && role !== "none" ? k + " (" + role + ")" : k);
         }
     });
-    out.inputs_on = Object.keys(inputs);
     return out;
+}
+
+// What each input is set up as, from the machine settings. Kept for a short
+// while so following a move does not re-read the settings every second.
+var rolesCache = { at: 0, roles: null };
+
+async function inputRoles() {
+    if (Date.now() - rolesCache.at < 30000) {
+        return rolesCache.roles;
+    }
+    try {
+        var data = await call("GET", "/config");
+        var machine = (data.config || data).machine || {};
+        var roles = {};
+        Object.keys(machine).forEach(function (k) {
+            if (/^di\d+type$/.test(k)) {
+                roles[k] = machine[k];
+            }
+        });
+        rolesCache = { at: Date.now(), roles: roles };
+    } catch (e) {
+        rolesCache = { at: Date.now(), roles: null };
+    }
+    return rolesCache.roles;
 }
 
 async function getStatus(full) {
     var data = await call("GET", "/status");
-    return full ? data.status : brief(data.status);
+    return full ? data.status : brief(data.status, await inputRoles());
+}
+
+// ---------------------------------------------------------------------------
+// How a motion ended
+//
+// "Idle again" looks the same whether a macro finished or the person pressed
+// Quit half way. The difference is in what the machine showed while it ran
+// and in the engine's log, so both are kept from the moment a tool starts a
+// motion until the wait for it returns.
+// ---------------------------------------------------------------------------
+
+var motion = null; // { what, startedAt, messages: [], stoppedByAssistant }
+
+function beginMotion(what) {
+    motion = { what: what, startedAt: Date.now(), messages: [], stoppedByAssistant: false };
+}
+
+function messageOf(info) {
+    if (!info) {
+        return null;
+    }
+    if (typeof info === "string") {
+        return info;
+    }
+    var text = info.message || info.error || (info.input && info.input.message) || (info.custom && info.custom.message);
+    return text
+        ? String(text)
+              .replace(/<[^>]+>/g, " ")
+              .replace(/\s+/g, " ")
+              .trim()
+        : null;
+}
+
+function noteMessage(status) {
+    var text = messageOf(status && status.info);
+    if (motion && text && motion.messages.indexOf(text) === -1) {
+        motion.messages.push(text);
+    }
+}
+
+// From the engine's log since `since` (ms): was the run quit, and what did
+// the engine complain about? Lines begin with an ISO time.
+function readEnding(logText, since) {
+    var quit = false;
+    var notes = [];
+    String(logText || "")
+        .split("\n")
+        .forEach(function (line) {
+            var m = /^(\d{4}-\d\d-\d\dT[\d:.]+Z)\s+(\w+):\s*(.*)$/.exec(line);
+            if (!m || Date.parse(m[1]) < since - 1000) {
+                return;
+            }
+            if (/Quitting the current runtime/.test(m[3])) {
+                quit = true;
+            } else if ((m[2] === "error" || m[2] === "warn") && !/Job killed by|exception report/.test(m[3])) {
+                if (notes.length < 12) {
+                    notes.push(m[2] + ": " + m[3].slice(0, 240));
+                }
+            }
+        });
+    return { quit: quit, notes: notes };
+}
+
+async function howItEnded() {
+    if (!motion) {
+        return null;
+    }
+    var ending = { quit: false, notes: [] };
+    try {
+        var response = await fetch(BASE + "/log?nosave=1");
+        ending = readEnding(await response.text(), motion.startedAt);
+    } catch (e) {
+        // the log is extra evidence, not the answer
+    }
+    var out = { what: motion.what, messages_shown: motion.messages.slice() };
+    if (ending.notes.length) {
+        out.engine_complaints = ending.notes;
+    }
+    if (ending.quit && motion.stoppedByAssistant) {
+        out.ended = "stopped: you stopped it";
+    } else if (ending.quit) {
+        out.ended = "STOPPED EARLY: someone pressed Quit or Stop before it finished";
+        out.next =
+            "Do not retry and do not diagnose yet. Ask the person, with buttons, whether something went wrong " +
+            "(see 'When something stops early' in FABMO.md).";
+    } else {
+        out.ended = "ran to its end";
+    }
+    return out;
 }
 
 function sleep(ms) {
@@ -186,6 +303,7 @@ var TOOLS = [
             required: ["number"],
         },
         run: async function (a) {
+            beginMotion("macro " + a.number);
             await call("POST", "/macros/" + encodeURIComponent(a.number) + "/run", {});
             return "Macro " + a.number + " started.";
         },
@@ -205,6 +323,7 @@ var TOOLS = [
             required: ["code"],
         },
         run: async function (a) {
+            beginMotion("console commands");
             await call("POST", "/code", { cmd: a.code, runtime: a.runtime || "opensbp" });
             return "Started.";
         },
@@ -300,6 +419,7 @@ var TOOLS = [
             "the table; do not look for a way round that, tell the person. Returns once it has started.",
         inputSchema: { type: "object", properties: {} },
         run: async function () {
+            beginMotion("the next job");
             var data = await call("POST", "/jobs/queue/run", {});
             return { started: data && data.job ? data.job.name || true : true };
         },
@@ -308,7 +428,9 @@ var TOOLS = [
         name: "wait_until_idle",
         description:
             "Wait while the machine is busy, and return its status when it is idle again or when it needs the " +
-            "person (paused, showing a message, stopped). Use after run_macro, run_code or run_next_job.",
+            "person (paused, showing a message, keypad open). Use after run_macro, run_code or run_next_job. When " +
+            "the machine is idle again, how_it_ended says whether the run reached its end or was stopped early, " +
+            "what messages the machine showed, and what the engine complained about.",
         inputSchema: {
             type: "object",
             properties: { timeout_seconds: { type: "number", description: "Default 120, at most 600." } },
@@ -317,20 +439,38 @@ var TOOLS = [
             var limit = Math.min(Math.max(Number(a.timeout_seconds) || 120, 1), 600) * 1000;
             var began = Date.now();
             await sleep(700); // let the start be seen
+            var roles = await inputRoles();
             for (;;) {
                 var s = await getStatus(true);
+                noteMessage(s);
+                // "manual" in the middle of a run is the macro handing the
+                // person the keypad (for example to move off a switch).
                 var waitingOnPerson =
-                    s.state === "paused" || s.state === "stopped" || s.state === "interlock" || !!s.info;
-                if (s.state === "idle" || waitingOnPerson) {
-                    var out = brief(s);
+                    s.state === "paused" ||
+                    s.state === "stopped" ||
+                    s.state === "interlock" ||
+                    s.state === "manual" ||
+                    !!s.info;
+                if (s.state === "idle" && !s.info) {
+                    var out = brief(s, roles);
                     out.waited_seconds = Math.round((Date.now() - began) / 1000);
-                    if (waitingOnPerson && s.state !== "idle") {
-                        out.note = "The machine is waiting for the person at the dashboard.";
+                    var ending = await howItEnded();
+                    if (ending) {
+                        out.how_it_ended = ending;
+                        motion = null;
                     }
                     return out;
                 }
+                if (waitingOnPerson) {
+                    var held = brief(s, roles);
+                    held.waited_seconds = Math.round((Date.now() - began) / 1000);
+                    held.note =
+                        "The machine is waiting for the person at the dashboard (a message, the keypad, or a pause). " +
+                        "Tell them in one line, then call wait_until_idle again to see how it ends.";
+                    return held;
+                }
                 if (Date.now() - began > limit) {
-                    var late = brief(s);
+                    var late = brief(s, roles);
                     late.note =
                         "Still busy after " + Math.round(limit / 1000) + " seconds. Call again to keep waiting.";
                     return late;
@@ -353,6 +493,7 @@ var TOOLS = [
         description: "Resume after a pause. THE MACHINE MOVES.",
         inputSchema: { type: "object", properties: {} },
         run: async function () {
+            beginMotion((motion && motion.what) || "a resumed run");
             await call("POST", "/resume", {});
             return "Resumed.";
         },
@@ -362,6 +503,9 @@ var TOOLS = [
         description: "Stop the machine and end what it is running (quit). Never needs asking.",
         inputSchema: { type: "object", properties: {} },
         run: async function () {
+            if (motion) {
+                motion.stoppedByAssistant = true;
+            }
             await call("POST", "/quit", {});
             return "Stopped.";
         },
@@ -473,4 +617,4 @@ if (require.main === module) {
     main();
 }
 
-module.exports = { TOOLS: TOOLS, brief: brief, onMessage: onMessage };
+module.exports = { TOOLS: TOOLS, brief: brief, onMessage: onMessage, readEnding: readEnding, messageOf: messageOf };

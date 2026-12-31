@@ -12,6 +12,13 @@ asked for only part of it ("home it", "just zero the Z"), do only that part.
 1. `get_status` and `list_macros` together, without comment. If the state is
    not `idle`, say what it is doing or showing and stop there. Pick the homing
    and Z-zero macros by their names on this machine (usually 3 and 2).
+   **Check the limit inputs first.** If `inputs_on` lists an input set up as a
+   limit (`x_limit`, `y_limit`, `z_limit`) while the machine is sitting still,
+   homing will not work from here: the tool is resting on that switch, or the
+   switch is not connected (a bench unit, a loose wire). Say so in one line,
+   naming the axes, and ask with `AskUserQuestion` what they want: "Try homing
+   anyway" / "I'll move it off the switch first" / "Don't home". Do not start
+   the macro before they answer.
 2. **Home.** One line ("Homing - keep clear."), then `run_macro`. The approval
    card that appears is the person's confirmation that the table is clear; do
    not ask separately. Then `wait_until_idle`. If it comes back with
