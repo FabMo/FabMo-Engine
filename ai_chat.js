@@ -164,13 +164,27 @@ function engineUrl() {
     return "http://127.0.0.1:" + port;
 }
 
+// runuser lives in a system folder that is not on the login user's search
+// path (which is what the child is given), so it is found by its full path.
+function runuserPath() {
+    var places = ["/usr/sbin/runuser", "/sbin/runuser", "/usr/bin/runuser", "/bin/runuser"];
+    for (var i = 0; i < places.length; i++) {
+        if (fs.existsSync(places[i])) {
+            return places[i];
+        }
+    }
+    throw new Error(
+        "This system has no runuser command, so the assistant cannot be started as " + account().name + ".",
+    );
+}
+
 // Run `program args` as the login user. As root that goes through runuser so
 // the user's groups (video, dialout...) come along; otherwise it is run as is.
 function spawnAsUser(program, args, options) {
     var a = account();
     var opts = Object.assign({ env: childEnv(a), stdio: ["pipe", "pipe", "pipe"] }, options || {});
     if (typeof process.getuid === "function" && process.getuid() === 0 && a.uid !== 0) {
-        return child_process.spawn("runuser", ["-u", a.name, "--", program].concat(args), opts);
+        return child_process.spawn(runuserPath(), ["-u", a.name, "--", program].concat(args), opts);
     }
     return child_process.spawn(program, args, opts);
 }
@@ -800,7 +814,11 @@ function programStatus(callback) {
         proc.stdout.on("data", function (c) {
             text += c.toString("utf8");
         });
-        proc.on("error", finish);
+        proc.on("error", function (err) {
+            // not the same thing as "nobody is signed in": say so in the log
+            log.warn("Could not ask the assistant program whether anyone is signed in: " + err.message);
+            finish();
+        });
         proc.on("exit", finish);
         setTimeout(function () {
             try {
@@ -811,6 +829,7 @@ function programStatus(callback) {
             finish();
         }, 15000).unref();
     } catch (e) {
+        log.warn("Could not ask the assistant program whether anyone is signed in: " + e.message);
         finish();
     }
 }
