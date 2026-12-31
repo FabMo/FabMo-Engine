@@ -289,7 +289,11 @@ function ensureWorkspace() {
     });
     var mcp = {
         mcpServers: {
-            fabmo: { command: process.execPath, args: [MCP_SERVER], env: { FABMO_URL: engineUrl() } },
+            fabmo: {
+                command: process.execPath,
+                args: [MCP_SERVER],
+                env: { FABMO_URL: engineUrl(), FABMO_CAMERA_PORTS: process.env.FABMO_CAMERA_PORTS || "" },
+            },
             // ShopBot's design and toolpath services. They need no account, so
             // every machine gets them, whatever the person's own AI account has.
             loom: { type: "http", url: SERVICES.loom },
@@ -652,6 +656,11 @@ function describe(tool, input) {
                 return { title: "Read the log" };
             case "get_diagnostics":
                 return { title: "Read the diagnostic records" };
+            case "look_through_camera":
+                return {
+                    title: "Take a picture with the machine's camera" + (input.camera === 2 ? " (camera 2)" : ""),
+                    detail: "The picture is shown here and sent to your AI service, like the rest of this chat.",
+                };
             case "send_report_to_support":
                 return {
                     title: "Send this machine's diagnostic logs to ShopBot support",
@@ -775,13 +784,17 @@ function resultText(content) {
     return content
         .map(function (part) {
             if (part.type === "text") {
-                return part.text;
+                // where the program kept its own copy of a picture is of no use to a person
+                return String(part.text)
+                    .split("\n")
+                    .filter(function (line) {
+                        return !/^\[Image: source: /.test(line);
+                    })
+                    .join("\n");
             }
-            if (part.type === "image") {
-                return "[picture]";
-            }
-            return "";
+            return ""; // a picture is shown as a picture
         })
+        .filter(Boolean)
         .join("\n");
 }
 

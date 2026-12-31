@@ -413,3 +413,91 @@ describe("when the machine itself had a problem", function () {
         expect(byName.send_report_to_support.inputSchema.required).toEqual(["note"]);
     });
 });
+
+describe("looking through the camera", function () {
+    var http = require("http");
+    var JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(2000, 7), Buffer.from([0xff, 0xd9])]);
+    var OLD = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(300, 1), Buffer.from([0xff, 0xd9])]);
+
+    function part(frame) {
+        return Buffer.concat([
+            Buffer.from("--frame\r\nContent-type: image/jpeg\r\nContent-length: " + frame.length + "\r\n\r\n"),
+            frame,
+        ]);
+    }
+
+    test("a whole picture is taken out of the stream, and only a whole one", function () {
+        var stream = Buffer.concat([part(OLD), part(JPEG)]);
+        expect(mcp.frameFrom(stream.subarray(0, 120))).toBeNull();
+        var first = mcp.frameFrom(stream);
+        expect(first.frame.equals(OLD)).toBe(true);
+        expect(mcp.frameFrom(first.rest).frame.equals(JPEG)).toBe(true);
+        expect(mcp.frameFrom(Buffer.from("no picture here"))).toBeNull();
+    });
+
+    test("the picture taken is a fresh one, and the stream is closed after it", function () {
+        var closed = false;
+        var server = http.createServer(function (req, res) {
+            res.writeHead(200, { "Content-Type": "multipart/x-mixed-replace;boundary=frame" });
+            res.write(part(OLD));
+            var timer = setInterval(function () {
+                res.write(part(JPEG));
+            }, 20);
+            req.on("close", function () {
+                closed = true;
+                clearInterval(timer);
+            });
+        });
+        return new Promise(function (resolve) {
+            server.listen(0, "127.0.0.1", resolve);
+        })
+            .then(function () {
+                return mcp.takePicture(server.address().port, 3000);
+            })
+            .then(function (picture) {
+                expect(picture.equals(JPEG)).toBe(true);
+                return new Promise(function (resolve) {
+                    setTimeout(resolve, 100);
+                });
+            })
+            .then(function () {
+                expect(closed).toBe(true);
+            })
+            .finally(function () {
+                server.closeAllConnections();
+                server.close();
+            });
+    });
+
+    test("no camera is said plainly, not waited on for ever", function () {
+        var server = http.createServer(function (req, res) {
+            res.writeHead(200, { "Content-Type": "multipart/x-mixed-replace;boundary=frame" });
+            res.write("--frame\r\n"); // a service with no camera: it never sends a picture
+        });
+        return new Promise(function (resolve) {
+            server.listen(0, "127.0.0.1", resolve);
+        })
+            .then(function () {
+                return mcp.takePicture(server.address().port, 300);
+            })
+            .then(
+                function () {
+                    throw new Error("a picture came from nowhere");
+                },
+                function (err) {
+                    expect(err.name).toBe("AbortError");
+                },
+            )
+            .finally(function () {
+                server.closeAllConnections();
+                server.close();
+            });
+    });
+
+    test("the person is asked before a picture is taken", function () {
+        var tool = "mcp__fabmo__look_through_camera";
+        expect(aiChat._allowedWithoutAsking(tool, {})).toBe(false);
+        expect(aiChat._buildArgs("guided", null, "/x").join(" ")).not.toMatch(/look_through_camera/);
+        expect(aiChat._describe(tool, {}).detail).toMatch(/sent to your AI service/);
+    });
+});

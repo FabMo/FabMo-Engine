@@ -136,6 +136,14 @@ the next time it opens. There is one design behind an app: a change is a change
 for everyone who uses it. Every open and every Update makes a new revision on
 Loom's side.
 
+## The camera
+
+`look_through_camera` takes one JPEG out of the camera service's stream
+(`video.fma/camera-server`, ports 3141 and 3142) and hands it back as a
+picture: the assistant sees it and the chat shows it under the step. It is
+asked about first (the picture goes to the person's AI service), with "always
+allow" available. Pictures over 500 KB are refused rather than shrunk.
+
 ## When the machine itself had a problem
 
 The assistant only speaks when spoken to, so the engine puts what happens
@@ -168,7 +176,8 @@ is refused.
 
 ## Not done yet
 
-- A camera tool ("photograph the table at X,Y") for the sweep recipe.
+- Moving the camera over a spot by itself ("photograph the table at X,Y"): the
+  offset between camera and bit is not known to the tools.
 - Pictures from the person (a photo of a cut); pictures from tools are shown.
 - Translations.
 - Other AI programs. The seam is `buildArgs` and `handle` in `ai_chat.js`.

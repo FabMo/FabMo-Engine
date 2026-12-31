@@ -212,6 +212,81 @@ function sleep(ms) {
 
 var MAX_FETCH_BYTES = 25 * 1024 * 1024;
 
+// ---------------------------------------------------------------------------
+// The machine's cameras
+//
+// The camera service (dashboard/apps/video.fma/camera-server) sends a stream
+// of JPEG pictures, each with its length, on port 3141 (camera 1) and 3142
+// (camera 2). One picture is taken out of the stream and the stream closed.
+// ---------------------------------------------------------------------------
+
+var CAMERA_PORTS = { 1: 3141, 2: 3142 };
+// FABMO_CAMERA_PORTS="3141,3142" points the tool at cameras served elsewhere
+// (a trial with a stand-in camera).
+(process.env.FABMO_CAMERA_PORTS || "").split(",").forEach(function (p, i) {
+    if (/^\d+$/.test(p.trim()) && i < 2) {
+        CAMERA_PORTS[i + 1] = parseInt(p.trim(), 10);
+    }
+});
+var MAX_PICTURE_BYTES = 500 * 1024; // what the chat will show
+var cameraHost = "127.0.0.1";
+
+// The first whole picture in `buffer` (what has arrived so far of the
+// stream) -> { frame, rest }, or null when one has not fully arrived yet.
+function frameFrom(buffer) {
+    var header = /Content-length:\s*(\d+)\r\n\r\n/i.exec(buffer.toString("latin1", 0, Math.min(buffer.length, 4096)));
+    if (!header) {
+        return null;
+    }
+    var start = header.index + header[0].length;
+    var length = parseInt(header[1], 10);
+    if (!length || buffer.length < start + length) {
+        return null;
+    }
+    return { frame: buffer.subarray(start, start + length), rest: buffer.subarray(start + length) };
+}
+
+// One picture from a camera. The first in a stream can be an old one the
+// service kept, so the second is the one taken.
+async function takePicture(port, waitMs) {
+    var controller = new AbortController();
+    var timer = setTimeout(function () {
+        controller.abort();
+    }, waitMs || 7000);
+    try {
+        var response = await fetch("http://" + cameraHost + ":" + port + "/?" + Date.now(), {
+            signal: controller.signal,
+        });
+        if (!response.ok || !response.body) {
+            throw new Error("the camera service answered " + response.status);
+        }
+        var reader = response.body.getReader();
+        var buffer = Buffer.alloc(0);
+        var seen = 0;
+        for (;;) {
+            var chunk = await reader.read();
+            if (chunk.done) {
+                throw new Error("the camera stopped sending");
+            }
+            buffer = Buffer.concat([buffer, Buffer.from(chunk.value)]);
+            if (buffer.length > 8 * 1024 * 1024) {
+                throw new Error("the camera's picture is too big");
+            }
+            var got;
+            while ((got = frameFrom(buffer))) {
+                seen++;
+                buffer = got.rest;
+                if (seen >= 2) {
+                    return Buffer.from(got.frame);
+                }
+            }
+        }
+    } finally {
+        clearTimeout(timer);
+        controller.abort(); // stop the stream
+    }
+}
+
 function fileNameFrom(disposition, link) {
     var m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition || "");
     var name = m ? decodeURIComponent(m[1]) : decodeURIComponent(link.pathname.split("/").pop() || "");
@@ -571,6 +646,74 @@ var TOOLS = [
         },
     },
     {
+        name: "look_through_camera",
+        description:
+            "Take one picture with a camera on the machine and look at it: a cut, the material, where the bit is, " +
+            "what is on the table. Camera 1 is the main one; some machines have a second. You see the picture and " +
+            "so does the person, in the chat. The picture is sent to the person's AI service like the rest of the " +
+            "conversation, so they are asked first. The camera shows what is in front of it NOW: to look at a " +
+            "particular spot, the machine (or the camera) has to be there first.",
+        inputSchema: {
+            type: "object",
+            properties: { camera: { type: "integer", enum: [1, 2], description: "Default 1." } },
+        },
+        run: async function (a) {
+            var which = a.camera === 2 ? 2 : 1;
+            var picture;
+            try {
+                picture = await takePicture(CAMERA_PORTS[which]);
+            } catch (e) {
+                var refused = e && e.cause && e.cause.code === "ECONNREFUSED";
+                throw new Error(
+                    refused
+                        ? "The camera service is not running on this machine."
+                        : "No picture came from camera " +
+                              which +
+                              " (" +
+                              (e && e.name === "AbortError" ? "nothing arrived in time" : e.message) +
+                              "). Is a camera plugged in? The Camera app on the dashboard shows whether it is working.",
+                );
+            }
+            if (picture.length > MAX_PICTURE_BYTES) {
+                throw new Error(
+                    "The camera's picture is too large to show (" + Math.round(picture.length / 1024) + " KB).",
+                );
+            }
+            var status = null;
+            try {
+                status = await getStatus(false);
+            } catch (e) {
+                // the picture is still worth having
+            }
+            return {
+                content: [
+                    { type: "image", data: picture.toString("base64"), mimeType: "image/jpeg" },
+                    {
+                        type: "text",
+                        text:
+                            "Camera " +
+                            which +
+                            ", taken just now." +
+                            (status
+                                ? " The tool is at X " +
+                                  status.position.x +
+                                  ", Y " +
+                                  status.position.y +
+                                  ", Z " +
+                                  status.position.z +
+                                  " (" +
+                                  status.unit +
+                                  "), state " +
+                                  status.state +
+                                  "."
+                                : "") +
+                            " Where the camera points relative to the bit is not known to you unless the person has said.",
+                    },
+                ],
+            };
+        },
+    },
+    {
         name: "get_diagnostics",
         description:
             "The evidence for working out what went wrong with the machine itself (a controller disconnect, a " +
@@ -710,6 +853,9 @@ async function onMessage(msg) {
             }
             try {
                 var result = await tool.run(params.arguments || {});
+                if (result && Array.isArray(result.content)) {
+                    return reply(msg.id, { content: result.content }); // a picture, with its words
+                }
                 return reply(msg.id, { content: [{ type: "text", text: asText(result) }] });
             } catch (e) {
                 var why = e && e.message ? e.message : String(e);
@@ -761,5 +907,10 @@ module.exports = {
     onMessage: onMessage,
     readEnding: readEnding,
     fileNameFrom: fileNameFrom,
+    frameFrom: frameFrom,
+    takePicture: takePicture,
+    _setCameraHost: function (host) {
+        cameraHost = host;
+    },
     messageOf: messageOf,
 };
