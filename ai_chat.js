@@ -773,6 +773,7 @@ function programStatus(callback) {
         busy: state.busy,
         running: !!state.proc,
         has_conversation: !!state.sessionId,
+        installing: !!install,
         last_seq: state.seq,
     };
     if (!program) {
@@ -812,6 +813,97 @@ function programStatus(callback) {
     } catch (e) {
         finish();
     }
+}
+
+// ---------------------------------------------------------------------------
+// Installing the program
+//
+// For a machine that has the app but not the program: run Anthropic's own
+// installer, as the login user, when the person presses Install. It puts the
+// program in that user's home folder (~/.local/bin); nothing is installed
+// system-wide and nothing of FabMo's is changed. The page follows it through
+// "install" events.
+// ---------------------------------------------------------------------------
+
+var INSTALL_COMMAND = "set -o pipefail; curl -fsSL https://claude.ai/install.sh | bash";
+var INSTALL_LIMIT_MS = 15 * 60 * 1000;
+var install = null; // { proc } while one is running
+
+function cleanLine(text) {
+    // installers draw progress with colour codes and carriage returns
+    var colourCodes = new RegExp(String.fromCharCode(27) + "\\[[0-9;?]*[A-Za-z]", "g");
+    return String(text).replace(colourCodes, "").split("\r").pop().trim();
+}
+
+function runInstall(command) {
+    var a = account();
+    if (!a) {
+        throw new Error("No login user to install the assistant for.");
+    }
+    if (install) {
+        return; // already under way; the page is following it
+    }
+    log.info("Installing the assistant program for " + a.name);
+    var proc = spawnAsUser("bash", ["-c", command], { cwd: a.home });
+    var mine = { proc: proc };
+    install = mine;
+    var tail = "";
+    var lastLine = "";
+    var onData = function (chunk) {
+        tail = (tail + chunk.toString("utf8")).slice(-4000);
+        var line = cleanLine(tail.split("\n").filter(Boolean).pop() || "");
+        if (line && line !== lastLine) {
+            lastLine = line;
+            passing({ t: "install", state: "running", line: line.slice(0, 200) });
+        }
+    };
+    proc.stdout.on("data", onData);
+    proc.stderr.on("data", onData);
+    var timer = setTimeout(function () {
+        try {
+            proc.kill("SIGTERM");
+        } catch (e) {
+            // gone
+        }
+    }, INSTALL_LIMIT_MS);
+    timer.unref();
+    var finished = false;
+    var finish = function (code, err) {
+        if (finished) {
+            return;
+        }
+        finished = true;
+        clearTimeout(timer);
+        if (install === mine) {
+            install = null;
+        }
+        var ok = code === 0 && !!findProgram();
+        if (ok) {
+            log.info("The assistant program is installed.");
+            passing({ t: "install", state: "done" });
+        } else {
+            var why = (err && err.message) || lastLine || "The installer stopped with code " + code + ".";
+            if (code === 0) {
+                why = "The installer finished, but the claude program was not found afterwards.";
+            }
+            log.warn("Installing the assistant program failed: " + why);
+            passing({ t: "install", state: "failed", message: why });
+        }
+    };
+    proc.on("error", function (err) {
+        finish(1, err);
+    });
+    proc.on("exit", function (code) {
+        finish(code === null ? 1 : code);
+    });
+    passing({ t: "install", state: "running", line: "Starting the installer..." });
+}
+
+function installStart() {
+    if (findProgram()) {
+        throw new Error("The assistant program is already installed.");
+    }
+    runInstall(INSTALL_COMMAND);
 }
 
 // ---------------------------------------------------------------------------
@@ -1064,12 +1156,14 @@ exports.snapshot = snapshot;
 exports.on = emitter.on.bind(emitter);
 exports.removeListener = emitter.removeListener.bind(emitter);
 exports.shutdown = stopProcess;
+exports.installStart = installStart;
 exports.loginStart = loginStart;
 exports.loginCode = loginCode;
 exports.loginCancel = endLogin;
 
 // For tests
 exports._buildArgs = buildArgs;
+exports._runInstall = runInstall;
 exports._describe = describe;
 exports._handle = handle;
 exports._state = state;

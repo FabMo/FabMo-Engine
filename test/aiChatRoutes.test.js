@@ -151,9 +151,9 @@ describe("the event stream", function () {
     });
 });
 
-describe("signing in", function () {
-    test("is held to the same rule as the rest", function () {
-        ["POST /ai/login", "POST /ai/login/code", "POST /ai/login/cancel"].forEach(function (key) {
+describe("installing and signing in", function () {
+    test("are held to the same rule as the rest", function () {
+        ["POST /ai/install", "POST /ai/login", "POST /ai/login/code", "POST /ai/login/cancel"].forEach(function (key) {
             var res = response();
             routes[key](request({ url: key.split(" ")[1], body: { code: "x" } }), res, function () {});
             expect(res.sent).toMatchObject({ status: "error", message: expect.stringMatching(/Sign in/) });

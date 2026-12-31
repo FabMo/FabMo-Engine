@@ -11,6 +11,7 @@
  *   POST /ai/interrupt
  *   POST /ai/mode      {mode: "guided" | "full" | "full_noask"}
  *   POST /ai/new                    forget the conversation
+ *   POST /ai/install                install the program (progress: "install" events)
  *   POST /ai/login                  start the program's sign-in -> {url}
  *   POST /ai/login/code {code}      the code its sign-in page gave -> {signed_in}
  *   POST /ai/login/cancel
@@ -169,6 +170,14 @@ function waited(req, res, next, work) {
     });
 }
 
+// Installing the program: Anthropic's installer, run as the login user.
+var installStart = function (req, res, next) {
+    act(req, res, next, function () {
+        log.info("AI chat install started by " + (req.user && req.user.username));
+        aiChat.installStart();
+    });
+};
+
 var loginStart = function (req, res, next) {
     waited(req, res, next, function (body, done) {
         log.info("AI chat sign-in started by " + (req.user && req.user.username));
@@ -196,6 +205,7 @@ module.exports = function (server) {
     server.post("/ai/interrupt", interrupt);
     server.post("/ai/mode", setMode);
     server.post("/ai/new", newConversation);
+    server.post("/ai/install", installStart);
     server.post("/ai/login", loginStart);
     server.post("/ai/login/code", loginCode);
     server.post("/ai/login/cancel", loginCancel);

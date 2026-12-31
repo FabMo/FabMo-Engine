@@ -252,6 +252,12 @@
                 divider(MODE_SAID[ev.mode] || "");
                 return;
 
+            case "install":
+                if (installProgress) {
+                    installProgress(ev);
+                }
+                return;
+
             case "cleared":
                 messages.innerHTML = "";
                 steps = {};
@@ -309,6 +315,54 @@
     // Signing in without the terminal: the engine starts the program's own
     // sign-in and gives us the address of its page; the person signs in
     // there, in their own browser tab, and pastes back the code it shows.
+    // Installing the program, for a machine that has this app and nothing
+    // else: one button, and the installer's own progress under it.
+    var installProgress = null;
+
+    function showInstall(alreadyRunning) {
+        showSetup(
+            "<h2>Set up your assistant</h2>" +
+                "<p>This is a chat window for <b>Claude Code</b>, an AI program from Anthropic that runs on this machine and that you sign in to with your own Claude account. It is not part of FabMo, so it has to be installed first.</p>" +
+                '<div class="signin">' +
+                '<button type="button" id="install-start">Install Claude Code</button>' +
+                '<p class="signin-small">Downloads Anthropic\'s installer from claude.ai and runs it on this machine. The machine must be on the internet; allow a few minutes.</p>' +
+                '<p class="install-line" id="install-line"></p>' +
+                '<p class="signin-message" id="install-message"></p>' +
+                "</div>"
+        );
+        var button = $("install-start");
+        var line = $("install-line");
+        var message = $("install-message");
+        var running = function (text) {
+            button.disabled = true;
+            button.textContent = "Installing...";
+            line.textContent = text || "";
+            message.textContent = "";
+        };
+        installProgress = function (ev) {
+            if (ev.state === "running") {
+                running(ev.line);
+            } else if (ev.state === "done") {
+                installProgress = null;
+                start(); // installed: on to signing in
+            } else {
+                button.disabled = false;
+                button.textContent = "Try again";
+                line.textContent = "";
+                message.textContent = "The install did not finish: " + (ev.message || "no reason given") + "";
+            }
+        };
+        if (alreadyRunning) {
+            running("Still installing...");
+        }
+        button.addEventListener("click", function () {
+            running("Starting the installer...");
+            post("/ai/install").catch(function (e) {
+                installProgress({ state: "failed", message: e.message });
+            });
+        });
+    }
+
     // Open a page outside FabMo in a new browser tab. An app runs in a
     // restricted frame, and a tab opened from it inherits the restrictions
     // (no forms - no sign-in). The dashboard's own window has none, so the
@@ -434,17 +488,14 @@
                 modeSelect.value = mode;
                 if (!s.installed) {
                     usable = false;
-                    showSetup(
-                        "<h2>Set up your assistant</h2>" +
-                            "<p>This page is a chat window for an AI program that you install on the machine and sign in to with your own account. FabMo does not include one.</p>" +
-                            "<ol><li>Open the <b>Updater</b>, then its <b>Terminal</b>.</li>" +
-                            "<li>Install Claude Code: <code>curl -fsSL https://claude.ai/install.sh | bash</code></li>" +
-                            "<li>Type <code>claude</code>, and follow its sign-in.</li>" +
-                            "<li>Come back here and reload.</li></ol>"
-                    );
+                    if (!$("install-start")) {
+                        showInstall(!!s.installing);
+                    }
                 } else if (!s.signed_in) {
                     usable = false;
-                    showSignIn();
+                    if (!$("signin-start")) {
+                        showSignIn(); // not redrawn over a sign-in under way
+                    }
                 } else {
                     usable = true;
                     showSetup("");
@@ -452,8 +503,8 @@
                 input.disabled = !usable;
                 sendButton.disabled = !usable;
                 setBusy(!!s.busy);
+                listen(); // also while setting up: the install reports through it
                 if (usable) {
-                    listen();
                     input.focus();
                 }
             })

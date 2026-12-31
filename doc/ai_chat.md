@@ -36,6 +36,15 @@ handles the sign-in.
 - Other tools on the person's account (FabMo Loom, ShopBot Toolpaths) come with
   their sign-in; nothing is configured here for them.
 
+## Installing
+
+On a machine without the program the page offers one button, Install Claude
+Code. It runs Anthropic's installer (`curl -fsSL https://claude.ai/install.sh |
+bash`) as the login user, which puts the program in that user's `~/.local/bin`;
+nothing is installed system-wide. Progress reaches the page as `install` events
+on the event stream. It needs the internet, and it only runs when a signed-in
+person presses the button. Then the page moves on to signing in.
+
 ## Signing in
 
 The page's Sign in button runs the program's own `claude auth login` (as the
@@ -73,7 +82,6 @@ is refused.
 
 ## Not done yet
 
-- Installing the program from the page (today: the Updater's terminal).
 - A camera tool ("photograph the table at X,Y") for the sweep recipe.
 - Pictures in the chat, and the program's question forms (`AskUserQuestion` is
   switched off; it asks in words).
