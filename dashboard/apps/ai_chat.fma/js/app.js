@@ -306,6 +306,114 @@
         box.hidden = !html;
     }
 
+    // Signing in without the terminal: the engine starts the program's own
+    // sign-in and gives us the address of its page; the person signs in
+    // there, in their own browser tab, and pastes back the code it shows.
+    // Open a page outside FabMo in a new browser tab. An app runs in a
+    // restricted frame, and a tab opened from it inherits the restrictions
+    // (no forms - no sign-in). The dashboard's own window has none, so the
+    // tab is opened from there when we are inside the dashboard.
+    function openOutside(url) {
+        var from = window;
+        try {
+            if (window.top && window.top !== window && window.top.location.host === window.location.host) {
+                from = window.top;
+            }
+        } catch (e) {
+            // not ours to use
+        }
+        try {
+            return !!from.open(url, "_blank");
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function showSignIn() {
+        showSetup(
+            "<h2>Sign in to your assistant</h2>" +
+                "<p>Claude Code is installed on this machine, but nobody is signed in. You sign in with your own Claude account; FabMo does not see your password.</p>" +
+                '<div class="signin">' +
+                '<button type="button" id="signin-start">Sign in</button>' +
+                '<div id="signin-steps" hidden>' +
+                '<p><b>1.</b> <a id="signin-link" target="_blank" rel="noopener noreferrer">Open the Claude sign-in page</a> and sign in there.</p>' +
+                '<p class="signin-small">If no tab opens, copy this address into a new one: <input id="signin-address" class="compact" type="text" readonly></p>' +
+                "<p><b>2.</b> It will show you a code. Paste it here:</p>" +
+                '<div class="signin-row"><input id="signin-code" class="compact" type="text" autocomplete="off" spellcheck="false" placeholder="Code from the sign-in page">' +
+                '<button type="button" id="signin-finish">Finish</button>' +
+                '<button type="button" id="signin-cancel" class="quiet">Cancel</button></div>' +
+                "</div>" +
+                '<p class="signin-message" id="signin-message"></p>' +
+                "</div>"
+        );
+        var message = $("signin-message");
+        var startButton = $("signin-start");
+        var steps = $("signin-steps");
+        var say = function (text) {
+            message.textContent = text || "";
+        };
+        startButton.addEventListener("click", function () {
+            say("Getting the sign-in page ready...");
+            startButton.disabled = true;
+            post("/ai/login")
+                .then(function (data) {
+                    var link = $("signin-link");
+                    link.href = data.url;
+                    link.onclick = function (e) {
+                        if (openOutside(data.url)) {
+                            e.preventDefault();
+                        }
+                    };
+                    $("signin-address").value = data.url;
+                    startButton.hidden = true;
+                    steps.hidden = false;
+                    say(openOutside(data.url) ? "" : "Your browser did not open a new tab. Use the link above.");
+                    $("signin-code").focus();
+                })
+                .catch(function (e) {
+                    startButton.disabled = false;
+                    say(e.message);
+                });
+        });
+        $("signin-address").addEventListener("focus", function () {
+            this.select();
+        });
+        var finish = function () {
+            var code = $("signin-code").value.trim();
+            if (!code) {
+                return;
+            }
+            $("signin-finish").disabled = true;
+            say("Finishing the sign-in...");
+            post("/ai/login/code", { code: code })
+                .then(function () {
+                    start(); // signed in: the chat opens
+                })
+                .catch(function (e) {
+                    // A code works once; a failed one needs a new sign-in.
+                    say(e.message);
+                    steps.hidden = true;
+                    $("signin-code").value = "";
+                    $("signin-finish").disabled = false;
+                    startButton.hidden = false;
+                    startButton.disabled = false;
+                });
+        };
+        $("signin-finish").addEventListener("click", finish);
+        $("signin-code").addEventListener("keydown", function (e) {
+            if (e.key === "Enter") {
+                finish();
+            }
+        });
+        $("signin-cancel").addEventListener("click", function () {
+            post("/ai/login/cancel").catch(function () {});
+            steps.hidden = true;
+            startButton.hidden = false;
+            startButton.disabled = false;
+            say("");
+        });
+    }
+
     function start() {
         fetch("/ai/status", { credentials: "same-origin" })
             .then(function (r) {
@@ -336,13 +444,7 @@
                     );
                 } else if (!s.signed_in) {
                     usable = false;
-                    showSetup(
-                        "<h2>Sign in to your assistant</h2>" +
-                            "<p>Claude Code is installed, but nobody is signed in.</p>" +
-                            "<ol><li>Open the <b>Updater</b>, then its <b>Terminal</b>.</li>" +
-                            "<li>Type <code>claude</code>, and follow its sign-in.</li>" +
-                            "<li>Come back here and reload.</li></ol>"
-                    );
+                    showSignIn();
                 } else {
                     usable = true;
                     showSetup("");

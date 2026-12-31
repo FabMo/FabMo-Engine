@@ -278,3 +278,21 @@ main {
     .bubble { max-width: 96%; }
     .mode-label { display: none; }
 }
+
+/* ---- signing in ---- */
+.signin { margin-top: 10px; }
+.signin p { margin: 8px 0; }
+.signin a { color: #2a6fb0; font-weight: 600; }
+.signin-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+input.compact {
+    height: 30px;
+    padding: 2px 8px;
+    font: inherit;
+    font-size: 13px;
+    border: 1px solid #c3c8cd;
+    border-radius: 4px;
+    flex: 1 1 260px;
+    min-width: 0;
+}
+.signin-message { color: #8c2a20; font-size: 13px; min-height: 1.2em; }
+.signin-small { font-size: 12.5px; color: #5c636a; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }

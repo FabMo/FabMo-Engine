@@ -150,3 +150,23 @@ describe("the event stream", function () {
         expect(res.written).toHaveLength(count);
     });
 });
+
+describe("signing in", function () {
+    test("is held to the same rule as the rest", function () {
+        ["POST /ai/login", "POST /ai/login/code", "POST /ai/login/cancel"].forEach(function (key) {
+            var res = response();
+            routes[key](request({ url: key.split(" ")[1], body: { code: "x" } }), res, function () {});
+            expect(res.sent).toMatchObject({ status: "error", message: expect.stringMatching(/Sign in/) });
+        });
+    });
+
+    test("a code with no sign-in under way is turned away", function () {
+        return new Promise(function (resolve) {
+            var res = response();
+            routes["POST /ai/login/code"](request({ user: admin, body: { code: "abc#def" } }), res, function () {
+                expect(res.sent).toMatchObject({ status: "error", message: expect.stringMatching(/again/) });
+                resolve();
+            });
+        });
+    });
+});

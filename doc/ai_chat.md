@@ -36,6 +36,17 @@ handles the sign-in.
 - Other tools on the person's account (FabMo Loom, ShopBot Toolpaths) come with
   their sign-in; nothing is configured here for them.
 
+## Signing in
+
+The page's Sign in button runs the program's own `claude auth login` (as the
+login user). That prints the address of Claude's sign-in page and waits for the
+code the page gives; the app opens the address in a new browser tab - from the
+dashboard's window, not the app frame, whose restrictions a new tab would
+inherit - and passes the pasted code to the program. The code is used once, is
+not kept or logged, and the sign-in it produces is stored by the program in the
+user's home folder, as if it had been typed in a terminal. The password is only
+ever typed on Claude's own page.
+
 ## Modes
 
 | Mode | The assistant has | Asks first |
@@ -62,8 +73,7 @@ is refused.
 
 ## Not done yet
 
-- Installing the program and signing in from the page (today: the Updater's
-  terminal).
+- Installing the program from the page (today: the Updater's terminal).
 - A camera tool ("photograph the table at X,Y") for the sweep recipe.
 - Pictures in the chat, and the program's question forms (`AskUserQuestion` is
   switched off; it asks in words).

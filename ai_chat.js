@@ -814,6 +814,129 @@ function programStatus(callback) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Signing in
+//
+// The program's own sign-in, without the terminal: `claude auth login` prints
+// the address of the sign-in page and waits for the code that page gives the
+// person. The page opens the address in a browser tab and passes the code
+// back. The code is handed straight to the program and is not kept or logged;
+// the sign-in it produces is the program's, in the user's own home folder.
+// ---------------------------------------------------------------------------
+
+var login = null; // { proc, url, output, timer }
+var LOGIN_LIMIT_MS = 10 * 60 * 1000;
+
+function endLogin() {
+    if (!login) {
+        return;
+    }
+    var l = login;
+    login = null;
+    clearTimeout(l.timer);
+    try {
+        l.proc.kill("SIGTERM");
+    } catch (e) {
+        // already gone
+    }
+}
+
+function loginStart(callback) {
+    var a = account();
+    var program = findProgram();
+    if (!program) {
+        return callback(new Error("The claude program is not installed on this machine."));
+    }
+    endLogin();
+    var env = childEnv(a);
+    env.BROWSER = "/bin/false"; // the browser is the person's, not one on this machine
+    var proc;
+    try {
+        proc = spawnAsUser(program, ["auth", "login"], { cwd: a.home, env: env });
+    } catch (e) {
+        return callback(e);
+    }
+    var mine = { proc: proc, url: null, output: "", timer: null, finished: null };
+    login = mine;
+    var answered = false;
+    var answer = function (err, data) {
+        if (!answered) {
+            answered = true;
+            callback(err, data);
+        }
+    };
+    var onData = function (chunk) {
+        mine.output = (mine.output + chunk.toString("utf8")).slice(-6000);
+        if (!mine.url) {
+            var m = /https:\/\/\S+/.exec(mine.output);
+            // the address is complete once the line after it has begun
+            if (m && /https:\/\/\S+\s/.test(mine.output)) {
+                mine.url = m[0];
+                answer(null, { url: mine.url });
+            }
+        }
+    };
+    proc.stdout.on("data", onData);
+    proc.stderr.on("data", onData);
+    proc.stdin.on("error", function () {});
+    proc.on("error", function (err) {
+        answer(err);
+    });
+    proc.on("exit", function (code) {
+        clearTimeout(mine.timer);
+        if (login === mine) {
+            login = null;
+        }
+        var said = /Login failed:\s*([^\n]+)/.exec(mine.output);
+        var result = { ok: code === 0, message: said ? said[1].trim() : null };
+        if (mine.finished) {
+            mine.finished(result);
+        }
+        answer(new Error(result.message || "The sign-in could not be started."));
+    });
+    mine.timer = setTimeout(function () {
+        if (login === mine) {
+            endLogin();
+        }
+    }, LOGIN_LIMIT_MS);
+    mine.timer.unref();
+    setTimeout(function () {
+        answer(new Error("The sign-in page's address did not arrive. Is the machine on the internet?"));
+    }, 30000).unref();
+}
+
+function loginCode(code, callback) {
+    code = String(code || "").trim();
+    if (!login) {
+        return callback(new Error("Start the sign-in again; the last one ran out."));
+    }
+    if (!code || /\s/.test(code)) {
+        return callback(new Error("Paste the code from the sign-in page."));
+    }
+    var mine = login;
+    var answered = false;
+    var answer = function (err, data) {
+        if (!answered) {
+            answered = true;
+            callback(err, data);
+        }
+    };
+    mine.finished = function (result) {
+        if (result.ok) {
+            answer(null, { signed_in: true });
+        } else {
+            answer(new Error(result.message || "That code was not accepted. Start the sign-in again."));
+        }
+    };
+    mine.proc.stdin.write(code + "\n");
+    setTimeout(function () {
+        answer(new Error("The sign-in did not finish. Start it again."));
+        if (login === mine) {
+            endLogin();
+        }
+    }, 45000).unref();
+}
+
 function say(text) {
     load();
     text = String(text || "").trim();
@@ -916,6 +1039,7 @@ function snapshot() {
 
 // The program must not outlive the engine.
 process.on("exit", function () {
+    endLogin();
     if (state.proc) {
         try {
             state.proc.kill("SIGTERM");
@@ -940,6 +1064,9 @@ exports.snapshot = snapshot;
 exports.on = emitter.on.bind(emitter);
 exports.removeListener = emitter.removeListener.bind(emitter);
 exports.shutdown = stopProcess;
+exports.loginStart = loginStart;
+exports.loginCode = loginCode;
+exports.loginCancel = endLogin;
 
 // For tests
 exports._buildArgs = buildArgs;

@@ -11,6 +11,9 @@
  *   POST /ai/interrupt
  *   POST /ai/mode      {mode: "guided" | "full" | "full_noask"}
  *   POST /ai/new                    forget the conversation
+ *   POST /ai/login                  start the program's sign-in -> {url}
+ *   POST /ai/login/code {code}      the code its sign-in page gave -> {signed_in}
+ *   POST /ai/login/cancel
  *
  * Errors follow the support routes: HTTP 200 + {status: "error", message}.
  *
@@ -151,6 +154,40 @@ var newConversation = function (req, res, next) {
     });
 };
 
+// Signing in to the program (its own sign-in; see ai_chat.js).
+function waited(req, res, next, work) {
+    if (refused(req, res)) {
+        return next();
+    }
+    work(bodyOf(req), function (err, data) {
+        if (err) {
+            res.json({ status: "error", message: err.message || String(err) });
+        } else {
+            res.json({ status: "success", data: data });
+        }
+        next();
+    });
+}
+
+var loginStart = function (req, res, next) {
+    waited(req, res, next, function (body, done) {
+        log.info("AI chat sign-in started by " + (req.user && req.user.username));
+        aiChat.loginStart(done);
+    });
+};
+
+var loginCode = function (req, res, next) {
+    waited(req, res, next, function (body, done) {
+        aiChat.loginCode(body.code, done);
+    });
+};
+
+var loginCancel = function (req, res, next) {
+    act(req, res, next, function () {
+        aiChat.loginCancel();
+    });
+};
+
 module.exports = function (server) {
     server.get("/ai/status", getStatus);
     server.get("/ai/events", getEvents);
@@ -159,4 +196,7 @@ module.exports = function (server) {
     server.post("/ai/interrupt", interrupt);
     server.post("/ai/mode", setMode);
     server.post("/ai/new", newConversation);
+    server.post("/ai/login", loginStart);
+    server.post("/ai/login/code", loginCode);
+    server.post("/ai/login/cancel", loginCancel);
 };
