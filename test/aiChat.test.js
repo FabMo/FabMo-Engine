@@ -371,3 +371,45 @@ describe("the page's Markdown", function () {
         expect(html).toMatch(/<td>2<\/td>/);
     });
 });
+
+describe("when the machine itself had a problem", function () {
+    test("sending logs to support is asked about every time, even after an always", function () {
+        var tool = "mcp__fabmo__send_report_to_support";
+        aiChat._state.always[tool] = true;
+        expect(aiChat._allowedWithoutAsking(tool, { note: "x" })).toBe(false);
+        delete aiChat._state.always[tool];
+
+        var seen = collect();
+        aiChat._handle({
+            type: "control_request",
+            request_id: "s1",
+            request: {
+                subtype: "can_use_tool",
+                tool_name: tool,
+                input: { note: "G2 dropped out at 3:42", email: "a@b.c" },
+            },
+        });
+        seen.stop();
+        expect(seen[0]).toMatchObject({ t: "ask", once: true });
+        expect(seen[0].detail).toMatch(/G2 dropped out at 3:42/);
+        expect(seen[0].detail).toMatch(/support@shopbottools\.com/);
+        delete aiChat._state.pending.s1;
+    });
+
+    test("it is never among the calls that go ahead without asking", function () {
+        ["guided", "full"].forEach(function (mode) {
+            var args = aiChat._buildArgs(mode, null, "/x");
+            expect(args[args.indexOf("--allowedTools") + 1]).not.toMatch(/send_report/);
+        });
+    });
+
+    test("the tools to look and to report exist, and the report says it leaves the machine", function () {
+        var byName = {};
+        mcp.TOOLS.forEach(function (t) {
+            byName[t.name] = t;
+        });
+        expect(byName.get_diagnostics).toBeDefined();
+        expect(byName.send_report_to_support.description).toMatch(/SENDS DATA OFF THE MACHINE/);
+        expect(byName.send_report_to_support.inputSchema.required).toEqual(["note"]);
+    });
+});

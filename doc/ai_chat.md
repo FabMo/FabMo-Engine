@@ -136,6 +136,23 @@ the next time it opens. There is one design behind an app: a change is a change
 for everyone who uses it. Every open and every Update makes a new revision on
 Loom's side.
 
+## When the machine itself had a problem
+
+The assistant only speaks when spoken to, so the engine puts what happens
+between messages into the chat itself. Today that is one thing: the motion
+controller disconnecting and coming back (`watchMachine` in `ai_chat.js`
+listens to the driver's `disconnect` and `reconnected`). The chat shows a card
+"From the machine" with "Look into it" / "Not now"; nothing is sent to the AI,
+and nothing is spent, until the person presses the first.
+
+To look, the assistant has `get_diagnostics` (one read of `GET
+/log/diagnostics`: the Pi's power events, the tail of the flight recorder, the
+log lines of note, the status now) and `get_log`. To report, it has
+`send_report_to_support`, which is `POST /log/bundle/send` with its findings as
+the note. That call sends the machine's logs to ShopBot, so it is asked about
+every time, in every mode that asks: the card shows the note, and there is no
+"always allow" for it.
+
 ## Who may use it
 
 Tighter than the rest of the API: a signed-in dashboard user who is not an

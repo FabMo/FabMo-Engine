@@ -389,11 +389,15 @@
                     card.appendChild(el("pre", "", ev.detail));
                 }
                 var buttons = el("div", "ask-buttons");
-                [
-                    ["allow", ev.moves ? "Yes, go ahead" : "Allow", ""],
+                var choices = [
+                    ["allow", ev.moves ? "Yes, go ahead" : ev.once ? "Yes, send it" : "Allow", ""],
                     ["always", "Always allow this", "quiet"],
                     ["deny", "No", "quiet"],
-                ].forEach(function (b) {
+                ];
+                if (ev.once) {
+                    choices.splice(1, 1); // asked every time: there is no "always"
+                }
+                choices.forEach(function (b) {
                     var button = el("button", b[2], b[1]);
                     button.type = "button";
                     button.addEventListener("click", function () {
@@ -424,6 +428,49 @@
                 endLive();
                 drawDesign(ev);
                 return;
+
+            case "notice": {
+                endLive();
+                var note = el("div", "ask notice");
+                note.appendChild(el("div", "ask-kicker", "From the machine"));
+                note.appendChild(el("div", "ask-title", ev.title));
+                if (ev.detail) {
+                    note.appendChild(el("div", "notice-detail", ev.detail));
+                }
+                if (ev.question) {
+                    note.appendChild(el("div", "notice-question", ev.question));
+                }
+                var noteButtons = el("div", "ask-buttons");
+                (ev.buttons || []).forEach(function (b, i) {
+                    var nb = el("button", i === 0 ? "" : "quiet", b.label);
+                    nb.type = "button";
+                    nb.addEventListener("click", function () {
+                        post("/ai/notice", { id: ev.id, choice: b.choice }).catch(function (e) {
+                            showError(e.message);
+                        });
+                    });
+                    noteButtons.appendChild(nb);
+                });
+                note.appendChild(noteButtons);
+                note.appendChild(el("div", "ask-outcome"));
+                asks[ev.id] = note;
+                add(note);
+                scroll.scrollTop = scroll.scrollHeight;
+                return;
+            }
+
+            case "notice_done": {
+                var n = asks[ev.id];
+                if (n) {
+                    n.className += " done";
+                    n.querySelector(".ask-outcome").textContent = {
+                        look: "You asked the assistant to look into it.",
+                        dismiss: "Not now.",
+                        expired: "",
+                    }[ev.choice];
+                }
+                return;
+            }
 
             case "answered": {
                 var c = asks[ev.id];

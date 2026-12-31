@@ -9,6 +9,7 @@
  *   POST /ai/say       {text}
  *   POST /ai/answer    {id, decision: "allow" | "always" | "deny"}     a "may I?" card
  *                      {id, answers: {question: answer}}               a question's buttons
+ *   POST /ai/notice    {id, choice: "look" | "dismiss"}   a card the machine put up
  *   POST /ai/interrupt
  *   POST /ai/mode      {mode: "guided" | "full" | "full_noask"}
  *   POST /ai/new                    forget the conversation
@@ -221,7 +222,16 @@ var loginCancel = function (req, res, next) {
     });
 };
 
+// A button on something the machine brought up (a reconnect notice).
+var notice = function (req, res, next) {
+    act(req, res, next, function (body) {
+        aiChat.noticeAnswer(String(body.id || ""), body.choice);
+    });
+};
+
 module.exports = function (server) {
+    aiChat.watchMachine();
+    server.post("/ai/notice", notice);
     server.get("/ai/status", getStatus);
     server.get("/ai/events", getEvents);
     server.post("/ai/say", say);

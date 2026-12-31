@@ -404,7 +404,35 @@ var sendLogBundle = function (req, res, next) {
     });
 };
 
+// What a diagnosis starts from, in one read: the Pi's power events, the last
+// of the flight recorder (the traffic with the motion controller), and which
+// saved logs there are. Read-only; used by the Assistant's machine tools.
+var getDiagnostics = function (req, res, next) {
+    var out = {};
+    try {
+        out.power = require("../power_log").summary();
+    } catch (e) {
+        out.power = "not available (" + e.message + ")";
+    }
+    try {
+        var flight = log.getFlightLog() || {};
+        var records = flight.records || [];
+        out.flight = { info: flight.info, records: records.slice(-150), total: records.length };
+    } catch (e) {
+        out.flight = { error: e.message };
+    }
+    try {
+        var dir = require("../config").getDataDir("log");
+        out.saved_logs = fs.readdirSync(dir).sort().slice(-20);
+    } catch (e) {
+        out.saved_logs = [];
+    }
+    res.json({ status: "success", data: out });
+    next();
+};
+
 module.exports = function (server) {
+    server.get("/log/diagnostics", getDiagnostics);
     server.get("/log", getLog);
     server.post("/log/save", saveLog);
     server.del("/log", clearLog);

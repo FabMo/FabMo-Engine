@@ -394,3 +394,10 @@ input.compact {
 .design-message.bad { color: #8c2a20; }
 .design-message.good { color: #1f6b41; }
 .design.done .design-controls { display: none; }
+
+/* ---- something the machine brought up ---- */
+.ask.notice { border-color: #d98200; }
+.ask.notice .ask-kicker { color: #a86400; font-weight: 600; }
+.notice-detail { font-size: 13.5px; margin: 0 0 6px; }
+.notice-question { margin: 0 0 8px; }
+.ask.notice.done { border-color: #d6d9dc; }

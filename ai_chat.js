@@ -69,6 +69,7 @@ var GUIDED_FREE = [
     "list_macros",
     "list_jobs",
     "get_log",
+    "get_diagnostics",
     "wait_until_idle",
     "submit_job",
     "pause",
@@ -93,6 +94,9 @@ var MODE_NOTES = {
 
 // Housekeeping of the program's own that says nothing to a person.
 var QUIET_TOOLS = ["ToolSearch", "AskUserQuestion"];
+// Calls that are asked about every single time, whatever was allowed before:
+// they send the machine's data to someone else.
+var ASK_EVERY_TIME = ["mcp__fabmo__send_report_to_support"];
 var shown = {}; // tool call id -> drawn in the page, so its result is too
 
 var emitter = new EventEmitter();
@@ -347,6 +351,19 @@ function load() {
             })
             .forEach(function (ev) {
                 record({ t: "answered", id: ev.id, decision: "expired" });
+            });
+        var noticeDone = {};
+        state.events.forEach(function (ev) {
+            if (ev.t === "notice_done") {
+                noticeDone[ev.id] = true;
+            }
+        });
+        state.events
+            .filter(function (ev) {
+                return ev.t === "notice" && !noticeDone[ev.id];
+            })
+            .forEach(function (ev) {
+                record({ t: "notice_done", id: ev.id, choice: "expired" });
             });
     } catch (e) {
         // no history
@@ -633,6 +650,16 @@ function describe(tool, input) {
                 return { title: "Read the job queue" };
             case "get_log":
                 return { title: "Read the log" };
+            case "get_diagnostics":
+                return { title: "Read the diagnostic records" };
+            case "send_report_to_support":
+                return {
+                    title: "Send this machine's diagnostic logs to ShopBot support",
+                    detail:
+                        "Logs and settings (passwords removed) go to support@shopbottools.com with this note:\n\n" +
+                        String(input.note || "") +
+                        (input.email ? "\n\nReply to: " + input.email : ""),
+                };
             case "wait_until_idle":
                 return { title: "Wait for the machine to finish" };
         }
@@ -718,6 +745,9 @@ function insideWorkspace(file) {
 // In guided mode so do the assistant's own files in its workspace.
 function allowedWithoutAsking(tool, input) {
     var name = shortName(tool);
+    if (ASK_EVERY_TIME.indexOf(tool) !== -1) {
+        return false;
+    }
     if (isMachineTool(tool) && (name === "stop" || name === "pause")) {
         return true;
     }
@@ -1143,6 +1173,7 @@ function handle(m) {
             record({
                 t: "ask",
                 id: m.request_id,
+                once: ASK_EVERY_TIME.indexOf(r.tool_name) !== -1 || undefined, // no "always allow" for this one
                 tool: r.tool_name,
                 tool_use_id: r.tool_use_id,
                 title: d.title,
@@ -1180,6 +1211,134 @@ function answerProgram(requestId, allow, input, message) {
     send({
         type: "control_response",
         response: { subtype: "success", request_id: requestId, response: response },
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Things the machine itself brings up
+//
+// The assistant only speaks when spoken to, so something that happens between
+// messages - the motion controller dropping out and coming back - is put in
+// the chat by the engine, as a card with buttons. Pressing "Look into it"
+// sends the assistant an ordinary message; until then nothing is spent.
+// ---------------------------------------------------------------------------
+
+var notices = {}; // id -> { say } for the cards still open
+var noticeCount = 0;
+
+function timeOfDay(ms) {
+    var d = new Date(ms);
+    var h = d.getHours();
+    var m = d.getMinutes();
+    return (h % 12 || 12) + ":" + (m < 10 ? "0" : "") + m + (h < 12 ? " am" : " pm");
+}
+
+// The controller went away at `since` and is back now.
+function noticeReconnected(since, payload, running) {
+    load();
+    if (!workspaceDir()) {
+        return;
+    }
+    var reason = (payload && payload.reason) || "unknown";
+    var facts = ["reason given by the driver: " + reason];
+    if (payload && payload.timeSinceLastData != null) {
+        facts.push("last data " + payload.timeSinceLastData + " ms before");
+    }
+    if (payload && payload.lastStat != null) {
+        facts.push("last controller state " + payload.lastStat);
+    }
+    if (running) {
+        facts.push("it was running: " + running);
+    }
+    var id = "n" + Date.now() + "-" + ++noticeCount;
+    var away = Math.max(1, Math.round((Date.now() - since) / 1000));
+    notices[id] = {
+        say:
+            "The motion controller (G2) disconnected at " +
+            timeOfDay(since) +
+            " and reconnected " +
+            away +
+            " seconds later (" +
+            facts.join("; ") +
+            "). Look into what happened.",
+    };
+    record({
+        t: "notice",
+        id: id,
+        kind: "g2_disconnect",
+        title: "The motion controller disconnected at " + timeOfDay(since) + " and has reconnected.",
+        detail: running
+            ? "It was running " + running + " at the time. Check where the tool is before going on."
+            : undefined,
+        question: "Do you want me to look into what happened?",
+        buttons: [
+            { choice: "look", label: "Look into it" },
+            { choice: "dismiss", label: "Not now" },
+        ],
+    });
+}
+
+// The person pressed a button on a notice. -> what to say to the assistant
+// for them (null when they dismissed it).
+function noticeAnswer(id, choice) {
+    var notice = notices[id];
+    if (!notice) {
+        throw new Error("That is no longer open.");
+    }
+    if (choice === "look" && state.busy) {
+        throw new Error("The assistant is busy. Try again when it has finished.");
+    }
+    delete notices[id];
+    record({ t: "notice_done", id: id, choice: choice === "look" ? "look" : "dismiss" });
+    if (choice === "look") {
+        say(notice.say);
+    }
+}
+
+// Watch the motion controller's connection. Called once the engine is up.
+var watching = false;
+
+function watchMachine(attempt) {
+    if (watching) {
+        return;
+    }
+    var machine = null;
+    try {
+        machine = require("./machine").machine;
+    } catch (e) {
+        // not in the engine (tests)
+    }
+    if (!machine || !machine.driver) {
+        if ((attempt || 0) < 60) {
+            setTimeout(function () {
+                watchMachine((attempt || 0) + 1);
+            }, 5000).unref();
+        }
+        return;
+    }
+    watching = true;
+    var lost = null; // { at, payload, running } while the controller is away
+    machine.driver.on("disconnect", function (payload) {
+        if (!lost) {
+            var job = machine.status && machine.status.job;
+            lost = {
+                at: Date.now(),
+                payload: payload,
+                running: job && job.name ? "the job \u201c" + job.name + "\u201d" : null,
+            };
+        }
+    });
+    machine.driver.on("reconnected", function () {
+        if (!lost) {
+            return; // the first connection at startup
+        }
+        var was = lost;
+        lost = null;
+        try {
+            noticeReconnected(was.at, was.payload, was.running);
+        } catch (e) {
+            log.warn("Could not put the reconnect notice in the chat: " + e.message);
+        }
     });
 }
 
@@ -1492,6 +1651,9 @@ function answer(id, decision) {
         throw new Error("Unknown answer.");
     }
     delete state.pending[id];
+    if (decision === "always" && ASK_EVERY_TIME.indexOf(waiting.tool) !== -1) {
+        decision = "allow";
+    }
     if (decision === "always") {
         state.always[waiting.tool] = true;
         saveState();
@@ -1619,6 +1781,9 @@ exports.snapshot = snapshot;
 exports.on = emitter.on.bind(emitter);
 exports.removeListener = emitter.removeListener.bind(emitter);
 exports.shutdown = stopProcess;
+exports.watchMachine = watchMachine;
+exports.noticeAnswer = noticeAnswer;
+exports._noticeReconnected = noticeReconnected;
 exports.designBuild = designBuild;
 exports.designProgram = designProgram;
 exports.appInstall = appInstall;

@@ -571,6 +571,84 @@ var TOOLS = [
         },
     },
     {
+        name: "get_diagnostics",
+        description:
+            "The evidence for working out what went wrong with the machine itself (a controller disconnect, a " +
+            "restart, a power problem): the Pi's power events (supply dips, restarts), the last traffic with the " +
+            "motion controller (the flight recorder), the log lines about disconnects, errors and warnings, and " +
+            "the status now. Read this before explaining a disconnect.",
+        inputSchema: { type: "object", properties: {} },
+        run: async function () {
+            var data = await call("GET", "/log/diagnostics");
+            var out = { status_now: await getStatus(false), power_events: data.power };
+            var flight = data.flight || {};
+            out.controller_traffic = {
+                note:
+                    "the last " +
+                    ((flight.records || []).length || 0) +
+                    " of " +
+                    (flight.total || 0) +
+                    " records; t is ms",
+                info: flight.info,
+                records: (flight.records || []).map(function (r) {
+                    return r.t + " " + r.ch + " " + r.dir + " " + String(r.data).slice(0, 160);
+                }),
+            };
+            out.saved_logs = data.saved_logs;
+            try {
+                var response = await fetch(BASE + "/log?nosave=1");
+                var lines = (await response.text()).split("\n");
+                out.log_lines_of_note = lines
+                    .filter(function (l) {
+                        return /disconnect|reconnect|not_ready|\berror:|\bwarn:|under-?voltage|usb|serial|uncaught|exception/i.test(
+                            l,
+                        );
+                    })
+                    .slice(-80)
+                    .map(function (l) {
+                        return l.slice(0, 260);
+                    });
+            } catch (e) {
+                out.log_lines_of_note = [];
+            }
+            return out;
+        },
+    },
+    {
+        name: "send_report_to_support",
+        description:
+            "Send this machine's diagnostic logs to ShopBot support (support@shopbottools.com), with a note. " +
+            "THIS SENDS DATA OFF THE MACHINE: logs and settings, with passwords removed. The person is always " +
+            "asked first. Write the note for a technician: what happened and when, what the person was doing, " +
+            "what you found and what you could not tell. Give their name and email if you know them, so support " +
+            "can answer.",
+        inputSchema: {
+            type: "object",
+            properties: {
+                note: { type: "string", description: "What happened and what you found, for the technician." },
+                name: { type: "string", description: "The person's name, if known." },
+                email: { type: "string", description: "Where support should reply, if known." },
+            },
+            required: ["note"],
+        },
+        run: async function (a) {
+            var data = await call("POST", "/log/bundle/send", {
+                note: String(a.note || "").slice(0, 4000),
+                name: a.name ? String(a.name).slice(0, 120) : undefined,
+                email: a.email ? String(a.email).slice(0, 200) : undefined,
+            });
+            if (data.sent) {
+                return "Sent to ShopBot support (" + data.filename + ").";
+            }
+            return (
+                "NOT SENT: the machine could not reach ShopBot (" +
+                (data.reason || "no reason given") +
+                "). Tell the person it was not sent. They can send it from a computer on the internet: " +
+                "Settings > General > Logging > Send Logs to ShopBot Support."
+            );
+        },
+    },
+    {
         name: "get_log",
         description: "The last lines of the engine's log, for working out what went wrong.",
         inputSchema: {
