@@ -303,3 +303,19 @@ input.compact {
     min-height: 1.3em;
     overflow-wrap: anywhere;
 }
+
+/* ---- a question with its obvious answers ---- */
+.ask.question { border-color: #2a6fb0; }
+.ask.question .ask-title { margin-top: 0; }
+.ask.question .ask-title + .choices { margin-bottom: 10px; }
+.choices .choice {
+    background: #fff;
+    color: #1d4f80;
+    border-color: #2a6fb0;
+    font-size: 15px;
+    padding: 8px 16px;
+    min-height: 40px;
+}
+.choices .choice:hover { background: #eef4fa; }
+.choices .choice.on { background: #2a6fb0; color: #fff; }
+.ask.question.done .choices { display: none; }

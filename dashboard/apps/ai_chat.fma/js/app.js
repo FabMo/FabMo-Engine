@@ -103,7 +103,10 @@
 
     function setBusy(now) {
         busy = now;
-        sendButton.hidden = busy;
+        if (!busy) {
+            openQuestion = null;
+        }
+        refreshComposer();
         stopButton.hidden = !busy;
         modeSelect.disabled = busy || !usable;
         $("dot").className = "dot " + (!usable ? "off" : busy ? "busy" : "ready");
@@ -112,6 +115,105 @@
 
     function divider(text, bad) {
         add(el("div", "divider" + (bad ? " bad" : ""), text));
+    }
+
+    // A question from the assistant with its obvious answers as buttons.
+    // One question with one answer goes on the press; anything more gets a
+    // Send button. Typing in the box below answers it in the person's words.
+    var openQuestion = null; // { id, questions } while one is waiting
+
+    function drawQuestion(ev) {
+        var card = el("div", "ask question");
+        var picked = {};
+        var simple = ev.questions.length === 1 && !ev.questions[0].multi;
+        var submit = function () {
+            var answers = {};
+            ev.questions.forEach(function (q) {
+                if (picked[q.question] && picked[q.question].length) {
+                    answers[q.question] = picked[q.question];
+                }
+            });
+            if (!Object.keys(answers).length) {
+                return;
+            }
+            card.querySelectorAll("button").forEach(function (x) {
+                x.disabled = true;
+            });
+            post("/ai/answer", { id: ev.id, answers: answers }).catch(function (e) {
+                showError(e.message);
+                card.querySelectorAll("button").forEach(function (x) {
+                    x.disabled = false;
+                });
+            });
+        };
+        ev.questions.forEach(function (q) {
+            card.appendChild(el("div", "ask-title", q.question));
+            var row = el("div", "ask-buttons choices");
+            q.options.forEach(function (o) {
+                var b = el("button", "choice", o.label);
+                b.type = "button";
+                if (o.description) {
+                    b.title = o.description;
+                }
+                b.addEventListener("click", function () {
+                    if (simple) {
+                        picked[q.question] = [o.label];
+                        submit();
+                        return;
+                    }
+                    var list = picked[q.question] || [];
+                    var at = list.indexOf(o.label);
+                    if (!q.multi) {
+                        list = at === -1 ? [o.label] : [];
+                        row.querySelectorAll("button").forEach(function (x) {
+                            x.classList.remove("on");
+                        });
+                    } else if (at === -1) {
+                        list.push(o.label);
+                    } else {
+                        list.splice(at, 1);
+                    }
+                    picked[q.question] = list;
+                    b.classList.toggle("on", list.indexOf(o.label) !== -1);
+                });
+                row.appendChild(b);
+            });
+            card.appendChild(row);
+        });
+        if (!simple) {
+            var sendRow = el("div", "ask-buttons");
+            var go = el("button", "", "Send");
+            go.type = "button";
+            go.addEventListener("click", submit);
+            sendRow.appendChild(go);
+            card.appendChild(sendRow);
+        }
+        card.appendChild(el("div", "ask-outcome"));
+        asks[ev.id] = card;
+        openQuestion = { id: ev.id, questions: ev.questions };
+        add(card);
+        setWorking("waiting for your answer");
+        refreshComposer();
+        scroll.scrollTop = scroll.scrollHeight;
+    }
+
+    function closeQuestion(card, ev) {
+        card.className += " done";
+        var said = Object.keys(ev.answers || {}).map(function (k) {
+            return ev.answers[k];
+        });
+        card.querySelector(".ask-outcome").textContent = "You said: " + said.join("; ");
+        if (openQuestion && openQuestion.id === ev.id) {
+            openQuestion = null;
+        }
+        refreshComposer();
+    }
+
+    // While a question is waiting the box below answers it, so Send is there
+    // even though the assistant is mid-turn.
+    function refreshComposer() {
+        sendButton.hidden = busy && !openQuestion;
+        input.placeholder = openQuestion ? "Or type your own answer" : "Tell the assistant what you want";
     }
 
     var MODE_SAID = {
@@ -224,10 +326,21 @@
                 return;
             }
 
+            case "question":
+                endLive();
+                drawQuestion(ev);
+                return;
+
             case "answered": {
                 var c = asks[ev.id];
-                if (c) {
+                if (c && ev.decision === "picked") {
+                    closeQuestion(c, ev);
+                } else if (c) {
                     c.className += " done";
+                    if (openQuestion && openQuestion.id === ev.id) {
+                        openQuestion = null; // stopped, or it ran out
+                        refreshComposer();
+                    }
                     c.querySelector(".ask-outcome").textContent = {
                         allow: "You said yes.",
                         always: "You said yes, always for this chat.",
@@ -259,6 +372,8 @@
                 return;
 
             case "cleared":
+                openQuestion = null;
+                refreshComposer();
                 messages.innerHTML = "";
                 steps = {};
                 asks = {};
@@ -519,7 +634,24 @@
 
     function send(text) {
         text = (text === undefined ? input.value : text).trim();
-        if (!text || busy || !usable) {
+        if (!text || !usable) {
+            return;
+        }
+        if (openQuestion) {
+            // typed instead of pressing a button: their words are the answer
+            var answers = {};
+            openQuestion.questions.forEach(function (q) {
+                answers[q.question] = text;
+            });
+            showError("");
+            input.value = "";
+            grow();
+            post("/ai/answer", { id: openQuestion.id, answers: answers }).catch(function (e) {
+                showError(e.message);
+            });
+            return;
+        }
+        if (busy) {
             return;
         }
         showError("");

@@ -51,10 +51,25 @@ var GUIDED_FREE = [
     "pause",
     "stop",
 ];
-var GUIDED_BUILTINS = ["Read", "Write", "Edit", "Skill", "WebSearch", "ToolSearch"];
+var GUIDED_BUILTINS = ["Read", "Write", "Edit", "Skill", "WebSearch", "ToolSearch", "AskUserQuestion"];
+var QUESTION_TOOL = "AskUserQuestion"; // drawn as buttons, not as a "may I?" card
+
+var MODE_NOTES = {
+    guided:
+        "[FabMo, not the person: you are in the ordinary mode. Every call that moves the machine or changes a " +
+        "setting shows the person an approval card with Yes / No buttons before it runs. That card IS the " +
+        "confirmation; do not also ask them in words for permission.]",
+    full:
+        "[FabMo, not the person: you are in full control, asking first. Every call that moves the machine, changes " +
+        "a setting, runs a command or changes a file shows the person an approval card before it runs. That card " +
+        "IS the confirmation; do not also ask them in words for permission.]",
+    full_noask:
+        "[FabMo, not the person: you are in full control without asking. NOTHING shows the person an approval " +
+        "card, so before anything that moves the machine, ask them with a question (buttons) and wait.]",
+};
 
 // Housekeeping of the program's own that says nothing to a person.
-var QUIET_TOOLS = ["ToolSearch"];
+var QUIET_TOOLS = ["ToolSearch", "AskUserQuestion"];
 var shown = {}; // tool call id -> drawn in the page, so its result is too
 
 var emitter = new EventEmitter();
@@ -112,6 +127,9 @@ function account() {
 }
 
 function workspaceDir() {
+    if (process.env.FABMO_AI_WORKSPACE) {
+        return process.env.FABMO_AI_WORKSPACE; // a trial copy, away from the real conversation
+    }
     var a = account();
     return a ? path.join(a.home, "fabmo-assistant") : null;
 }
@@ -366,9 +384,6 @@ function buildArgs(mode, sessionId, mcpFile) {
         "stdio",
         "--mcp-config",
         mcpFile,
-        // Questions as a form are not drawn by the page yet; it asks in words.
-        "--disallowedTools",
-        "AskUserQuestion",
     ];
     if (mode === "guided") {
         args.push("--permission-mode", "manual");
@@ -403,6 +418,7 @@ function start() {
     log.info("Starting the assistant (" + state.mode + (state.sessionId ? ", resuming" : "") + ")");
     var proc = spawnAsUser(program, args, { cwd: dir });
     state.proc = proc;
+    state.modeToTell = state.mode;
     state.lineBuffer = "";
     state.lastError = null;
     var errText = "";
@@ -721,6 +737,24 @@ function handle(m) {
         case "control_request": {
             var r = m.request || {};
             if (r.subtype !== "can_use_tool") {
+                return;
+            }
+            if (r.tool_name === QUESTION_TOOL) {
+                var questions = ((r.input && r.input.questions) || []).map(function (q) {
+                    return {
+                        question: String(q.question || ""),
+                        header: q.header ? String(q.header) : "",
+                        multi: !!q.multiSelect,
+                        options: (q.options || []).map(function (o) {
+                            return {
+                                label: String(o.label || ""),
+                                description: o.description ? String(o.description) : "",
+                            };
+                        }),
+                    };
+                });
+                state.pending[m.request_id] = { tool: r.tool_name, input: r.input, question: true };
+                record({ t: "question", id: m.request_id, questions: questions });
                 return;
             }
             if (allowedWithoutAsking(r.tool_name, r.input)) {
@@ -1062,12 +1096,19 @@ function say(text) {
     record({ t: "user", text: text });
     setBusy(true);
     touchIdle();
-    send({ type: "user", message: { role: "user", content: [{ type: "text", text: text }] } });
+    var content = [{ type: "text", text: text }];
+    if (state.modeToTell) {
+        // The assistant cannot see the mode switch; it is told once after each
+        // start (a mode change always restarts it). Not shown in the chat.
+        content.unshift({ type: "text", text: MODE_NOTES[state.modeToTell] });
+        state.modeToTell = null;
+    }
+    send({ type: "user", message: { role: "user", content: content } });
 }
 
 function answer(id, decision) {
     var waiting = state.pending[id];
-    if (!waiting) {
+    if (!waiting || waiting.question) {
         throw new Error("That question is no longer open.");
     }
     if (["allow", "always", "deny"].indexOf(decision) === -1) {
@@ -1080,6 +1121,31 @@ function answer(id, decision) {
     }
     answerProgram(id, decision !== "deny", waiting.input);
     record({ t: "answered", id: id, decision: decision });
+}
+
+// The person's answer to a question: for each question its text -> the label
+// they pressed (several joined with ", "), or whatever they typed instead.
+function answerQuestion(id, answers) {
+    var waiting = state.pending[id];
+    if (!waiting || !waiting.question) {
+        throw new Error("That question is no longer open.");
+    }
+    var given = {};
+    ((waiting.input && waiting.input.questions) || []).forEach(function (q) {
+        var a = answers && answers[q.question];
+        if (Array.isArray(a)) {
+            a = a.join(", ");
+        }
+        if (a !== undefined && a !== null && String(a).trim()) {
+            given[q.question] = String(a).trim().slice(0, 2000);
+        }
+    });
+    if (!Object.keys(given).length) {
+        throw new Error("Nothing was answered.");
+    }
+    delete state.pending[id];
+    answerProgram(id, true, Object.assign({}, waiting.input, { answers: given }));
+    record({ t: "answered", id: id, decision: "picked", answers: given });
 }
 
 function interrupt() {
@@ -1167,6 +1233,7 @@ exports.status = function (callback) {
 };
 exports.say = say;
 exports.answer = answer;
+exports.answerQuestion = answerQuestion;
 exports.interrupt = interrupt;
 exports.setMode = setMode;
 exports.newConversation = newConversation;

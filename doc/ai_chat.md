@@ -67,6 +67,18 @@ ever typed on Claude's own page.
 Reading, queueing a job, pause and stop never ask. "Always allow this" lasts for
 the conversation and the mode it was given in.
 
+## Buttons, not typing
+
+Two things in the chat are answered by pressing, never by typing "yes":
+
+- An approval card ("The machine will move - OK?") for a call that moves the
+  machine or changes a setting. The assistant is told (once per start, in a
+  note the chat does not show) that the card is the confirmation, so it does
+  not also ask in words.
+- A question from the assistant, through the program's `AskUserQuestion` tool:
+  the question with a button for each obvious answer. Typing in the box
+  answers it in the person's own words instead.
+
 ## Who may use it
 
 Tighter than the rest of the API: a signed-in dashboard user who is not an
@@ -83,7 +95,6 @@ is refused.
 ## Not done yet
 
 - A camera tool ("photograph the table at X,Y") for the sweep recipe.
-- Pictures in the chat, and the program's question forms (`AskUserQuestion` is
-  switched off; it asks in words).
+- Pictures in the chat.
 - Translations.
 - Other AI programs. The seam is `buildArgs` and `handle` in `ai_chat.js`.

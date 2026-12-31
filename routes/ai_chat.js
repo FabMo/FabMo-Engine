@@ -7,7 +7,8 @@
  *   GET  /ai/events?after=N      -> a stream (text/event-stream): what was said
  *                                   after event N, then everything as it happens
  *   POST /ai/say       {text}
- *   POST /ai/answer    {id, decision: "allow" | "always" | "deny"}
+ *   POST /ai/answer    {id, decision: "allow" | "always" | "deny"}     a "may I?" card
+ *                      {id, answers: {question: answer}}               a question's buttons
  *   POST /ai/interrupt
  *   POST /ai/mode      {mode: "guided" | "full" | "full_noask"}
  *   POST /ai/new                    forget the conversation
@@ -132,7 +133,11 @@ var say = function (req, res, next) {
 
 var answer = function (req, res, next) {
     act(req, res, next, function (body) {
-        aiChat.answer(String(body.id || ""), body.decision);
+        if (body.answers && typeof body.answers === "object") {
+            aiChat.answerQuestion(String(body.id || ""), body.answers);
+        } else {
+            aiChat.answer(String(body.id || ""), body.decision);
+        }
     });
 };
 

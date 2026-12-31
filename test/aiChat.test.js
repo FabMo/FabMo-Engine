@@ -104,6 +104,59 @@ describe("asking the person", function () {
     });
 });
 
+describe("a question with buttons", function () {
+    var ask = {
+        type: "control_request",
+        request_id: "q1",
+        request: {
+            subtype: "can_use_tool",
+            tool_name: "AskUserQuestion",
+            input: {
+                questions: [
+                    {
+                        question: "Plate under the bit and clip on?",
+                        header: "Z zero",
+                        multiSelect: false,
+                        options: [{ label: "Plate and clip are on" }, { label: "Skip Z zero" }],
+                    },
+                ],
+            },
+        },
+    };
+
+    test("is drawn as buttons, not as a may-I card", function () {
+        var seen = collect();
+        aiChat._handle(ask);
+        seen.stop();
+        expect(seen).toHaveLength(1);
+        expect(seen[0]).toMatchObject({ t: "question", id: "q1" });
+        expect(
+            seen[0].questions[0].options.map(function (o) {
+                return o.label;
+            }),
+        ).toEqual(["Plate and clip are on", "Skip Z zero"]);
+    });
+
+    test("cannot be answered like a may-I card, or with nothing", function () {
+        expect(function () {
+            aiChat.answer("q1", "allow");
+        }).toThrow(/no longer open/);
+        expect(function () {
+            aiChat.answerQuestion("q1", { "Some other question?": "Yes" });
+        }).toThrow(/Nothing was answered/);
+        expect(aiChat._state.pending.q1).toBeDefined();
+        delete aiChat._state.pending.q1;
+    });
+
+    test("is available in every mode", function () {
+        ["guided", "full", "full_noask"].forEach(function (mode) {
+            expect(aiChat._buildArgs(mode, null, "/x").join(" ")).not.toMatch(/disallowedTools/);
+        });
+        var guided = aiChat._buildArgs("guided", null, "/x");
+        expect(guided[guided.indexOf("--tools") + 1].split(",")).toContain("AskUserQuestion");
+    });
+});
+
 describe("what the program prints", function () {
     test("text, tool calls and their results become events", function () {
         var seen = collect();

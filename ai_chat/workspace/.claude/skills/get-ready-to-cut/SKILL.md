@@ -5,30 +5,26 @@ description: Get the machine ready to cut - home it, zero the Z to the material 
 
 # Get ready to cut
 
-The startup routine every job begins with. Do the steps in order, one motion at
-a time, and say what you are doing in a sentence each.
+The startup routine every job begins with. One motion at a time. Say almost
+nothing: one short line per step, and a one-line result at the end. If they
+asked for only part of it ("home it", "just zero the Z"), do only that part.
 
-1. **Look.** `get_status`. If it is not `idle`, say what it is doing or what
-   message it is showing, and stop here until that is sorted out.
-2. **Find the routines.** `list_macros`. Pick the homing macro and the Z-zero
-   macro by their names and descriptions on this machine. (Usually 3 and 2.)
-3. **Ask about the table.** One question: is the table clear for the tool to
-   travel to its home corner, and is the bit they want already in the spindle?
-   Wait for the answer.
-4. **Home.** `run_macro` for homing, then `wait_until_idle`. Some homing macros
-   also zero Z and will ask for the plate; if `message_on_screen` comes back,
-   tell the person what it says and that the answer goes on the dashboard.
-   Report the position when it is done.
-5. **Z zero - their part first.** Ask them to put the Z-zero plate flat under
-   the bit, on the surface they want to be zero (top of the material, or the
-   table), and snap the clip on the bit. Ask which surface they chose. **Do not
-   run the Z-zero macro until they say the plate and clip are in place.**
-6. **Zero Z.** `run_macro` for Z zero, `wait_until_idle`, report the Z.
-7. **Remind them: take the clip off and stow the plate before cutting.** Say
-   this every time. It is the step people forget.
-8. If they asked to be parked or moved somewhere, do that last.
+1. `get_status` and `list_macros` together, without comment. If the state is
+   not `idle`, say what it is doing or showing and stop there. Pick the homing
+   and Z-zero macros by their names on this machine (usually 3 and 2).
+2. **Home.** One line ("Homing - keep clear."), then `run_macro`. The approval
+   card that appears is the person's confirmation that the table is clear; do
+   not ask separately. Then `wait_until_idle`. If it comes back with
+   `message_on_screen`, the macro is asking them something on the dashboard:
+   tell them in one line to answer it there, and wait again.
+3. **Z zero** (when asked for, or when getting fully ready): this needs the
+   plate, which is their job. Ask with `AskUserQuestion`: "Plate under the bit
+   and clip on?" with buttons "Plate and clip are on" / "Skip Z zero". Only on
+   the first answer, `run_macro` for Z zero and `wait_until_idle`.
+4. After a Z zero, always: "**Take the clip off and stow the plate.**"
+5. Finish with one line: position, and that it is ready. If a step did not
+   finish cleanly, say which, and do not go on.
 
-Finish with one line: where the tool is, what zero is set to, and that it is
-ready. If any step did not finish cleanly, say which and do not go on.
-
-Skip a step only when they tell you to ("already homed, just zero the Z").
+If you were told there are no approval cards in this mode, ask before each
+motion with `AskUserQuestion` instead ("Table clear to home?" - "Clear, go" /
+"Wait").
