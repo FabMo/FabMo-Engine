@@ -328,34 +328,195 @@
             card.appendChild(el("div", "design-facts", facts.join("  -  ")));
         }
 
+        // the design's own controls: change a value, get the piece again
+        var message = el("div", "design-message");
+        if (ev.controls && ev.controls.length && handlers.update) {
+            card.appendChild(buildControls(ev, handlers, message));
+        }
+
         var buttons = el("div", "design-buttons");
-        var approve = el("button", "", "Looks good - queue it");
-        var change = el("button", "quiet", "Change something");
-        var drop = el("button", "quiet", "Drop it");
-        [approve, change, drop].forEach(function (b) {
+        var addButton = function (text, className, onClick) {
+            var b = el("button", className, text);
             b.type = "button";
+            b.addEventListener("click", function () {
+                onClick(b);
+            });
             buttons.appendChild(b);
-        });
-        approve.addEventListener("click", function () {
-            handlers.approve(ev, card);
-        });
-        change.addEventListener("click", function () {
-            handlers.change(ev, card);
-        });
-        drop.addEventListener("click", function () {
-            handlers.drop(ev, card);
-        });
+            return b;
+        };
+        if (handlers.approve) {
+            addButton("Looks good - queue it", "", function () {
+                handlers.approve(ev, card);
+            });
+        }
+        if (handlers.queue) {
+            addButton("Add to the job queue", "", function (b) {
+                b.disabled = true;
+                message.textContent = "";
+                handlers.queue(ev, function (err, text) {
+                    b.disabled = false;
+                    message.className = "design-message" + (err ? " bad" : " good");
+                    message.textContent = err ? err.message : text || "In the job queue.";
+                });
+            });
+        }
+        if (handlers.change) {
+            addButton(handlers.changeLabel || "Change something", "quiet", function () {
+                handlers.change(ev, card);
+            });
+        }
+        if (handlers.drop) {
+            addButton("Drop it", "quiet", function () {
+                handlers.drop(ev, card);
+            });
+        }
+        if (handlers.install && ev.service === "loom" && ev.design) {
+            var installButton = addButton(ev.installed ? "Update the installed app" : "Install as an app", "quiet", function (b) {
+                b.disabled = true;
+                message.className = "design-message";
+                message.textContent = "Installing...";
+                handlers.install(ev, function (err) {
+                    b.disabled = false;
+                    message.className = "design-message" + (err ? " bad" : " good");
+                    message.textContent = err
+                        ? err.message
+                        : "Installed. It is on the dashboard's home screen as \u201c" + (ev.name || "Loom design") + "\u201d.";
+                    if (!err) {
+                        b.textContent = "Update the installed app";
+                    }
+                });
+            });
+            installButton.title = "Puts this design on the dashboard as an app of its own, with these controls";
+        }
         var more = ev.app || ev.page;
         if (more) {
-            var link = el("a", "design-more", ev.app ? "Open in Loom (3D view, sliders)" : "Open its page");
+            var link = el("a", "design-more", ev.app ? "Open in Loom (3D view)" : "Open its page");
             link.href = more;
             link.target = "_blank";
             link.rel = "noopener noreferrer";
+            if (handlers.open) {
+                link.addEventListener("click", function (e) {
+                    if (handlers.open(more)) {
+                        e.preventDefault();
+                    }
+                });
+            }
             buttons.appendChild(link);
         }
         card.appendChild(buttons);
+        card.appendChild(message);
         card.appendChild(el("div", "design-outcome"));
         return card;
+    }
+
+    // One row per control: a slider and a box for a number, a list for a
+    // choice, a box for text. Nothing is rebuilt until Update is pressed, so
+    // dragging a slider does not start a build for every step.
+    function buildControls(ev, handlers, message) {
+        var panel = el("div", "design-controls");
+        var values = {};
+        var update = el("button", "", "Update");
+        update.type = "button";
+        update.disabled = true;
+        var changed = function () {
+            var any = ev.controls.some(function (c) {
+                return values[c.id] !== undefined && String(values[c.id]) !== String(c.value);
+            });
+            update.disabled = !any;
+        };
+        ev.controls.forEach(function (c) {
+            var row = el("label", "design-control");
+            row.appendChild(el("span", "design-control-label", c.label));
+            var set = function (v) {
+                values[c.id] = v;
+                changed();
+            };
+            if (c.type === "number") {
+                var box = document.createElement("input");
+                box.type = "number";
+                box.className = "compact";
+                box.value = c.value;
+                ["min", "max", "step"].forEach(function (k) {
+                    if (c[k] !== undefined) {
+                        box[k] = c[k];
+                    }
+                });
+                if (c.min !== undefined && c.max !== undefined) {
+                    var slider = document.createElement("input");
+                    slider.type = "range";
+                    slider.min = c.min;
+                    slider.max = c.max;
+                    slider.step = c.step !== undefined ? c.step : "any";
+                    slider.value = c.value;
+                    slider.addEventListener("input", function () {
+                        box.value = slider.value;
+                        set(parseFloat(slider.value));
+                    });
+                    box.addEventListener("input", function () {
+                        slider.value = box.value;
+                    });
+                    row.appendChild(slider);
+                }
+                box.addEventListener("input", function () {
+                    var v = parseFloat(box.value);
+                    if (isFinite(v)) {
+                        set(v);
+                    }
+                });
+                row.appendChild(box);
+            } else if (c.type === "choice") {
+                var select = document.createElement("select");
+                select.className = "compact";
+                (c.options || []).forEach(function (o) {
+                    var option = document.createElement("option");
+                    option.value = o.value;
+                    option.textContent = o.label;
+                    select.appendChild(option);
+                });
+                select.value = c.value;
+                select.addEventListener("change", function () {
+                    set(select.value);
+                });
+                row.appendChild(select);
+            } else {
+                var text = document.createElement("input");
+                text.type = "text";
+                text.className = "compact";
+                text.value = c.value;
+                text.addEventListener("input", function () {
+                    set(text.value);
+                });
+                row.appendChild(text);
+            }
+            panel.appendChild(row);
+        });
+        var foot = el("div", "design-controls-foot");
+        foot.appendChild(update);
+        panel.appendChild(foot);
+        update.addEventListener("click", function () {
+            var send = {};
+            ev.controls.forEach(function (c) {
+                if (values[c.id] !== undefined && String(values[c.id]) !== String(c.value)) {
+                    send[c.id] = values[c.id];
+                }
+            });
+            update.disabled = true;
+            update.textContent = "Rebuilding...";
+            panel.classList.add("busy");
+            message.className = "design-message";
+            message.textContent = "";
+            handlers.update(ev, send, function (err) {
+                // on success a new card takes this one's place
+                panel.classList.remove("busy");
+                update.textContent = "Update";
+                if (err) {
+                    update.disabled = false;
+                    message.className = "design-message bad";
+                    message.textContent = err.message;
+                }
+            });
+        });
+        return panel;
     }
 
     root.DesignCard = { build: build };

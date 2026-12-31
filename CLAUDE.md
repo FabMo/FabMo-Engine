@@ -159,7 +159,12 @@ sign-in. The tools only call ordinary engine routes over loopback, so every
 check applies; do not add one that goes round a check. `/ai/*` needs a
 signed-in user who is not an operator and is refused from the support tunnel.
 In the default mode a call that moves the machine or changes a setting is
-asked about in the chat; stop and pause never are.
+asked about in the chat; stop and pause never are. A verified Loom or
+Toolpaths design is shown as a card to approve before it is queued. A Loom
+design with controls can be installed as a dashboard app (`ai_chat/loom_app/`
+is the shared page; `routes/loom_app.js`, `/loomapp/*`, is what it calls -
+open to operators, so it only rebuilds an installed design with new control
+values and hands back its program).
 
 ## Status pipeline (G2 → browser) — the classic silent failure
 

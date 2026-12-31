@@ -371,3 +371,26 @@ input.compact {
 .design.done { border-color: #d6d9dc; }
 .design.done .design-buttons button { display: none; }
 .design.done .design-more { margin-left: 0; }
+
+/* ---- a design's own controls ---- */
+.design-controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 6px 18px;
+    margin: 4px 0 12px;
+    padding: 10px 12px;
+    background: #f6f7f8;
+    border: 1px solid #e3e6e8;
+    border-radius: 6px;
+}
+.design-controls.busy { opacity: 0.6; pointer-events: none; }
+.design-control { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.design-control-label { flex: 0 0 42%; min-width: 0; overflow-wrap: anywhere; }
+.design-control input[type="range"] { flex: 1 1 60px; min-width: 40px; }
+.design-control input[type="number"] { flex: 0 0 76px; width: 76px; }
+.design-control input[type="text"], .design-control select { flex: 1 1 80px; min-width: 0; }
+.design-controls-foot { grid-column: 1 / -1; display: flex; justify-content: flex-end; }
+.design-message { font-size: 13px; color: #5c636a; margin-top: 6px; min-height: 0; }
+.design-message.bad { color: #8c2a20; }
+.design-message.good { color: #1f6b41; }
+.design.done .design-controls { display: none; }

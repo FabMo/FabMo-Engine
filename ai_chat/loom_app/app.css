@@ -1,0 +1,7 @@
+/* An installed Loom app: the design's card on its own (card.css is the
+   Assistant's stylesheet, shared so the card looks the same in both). */
+body.loom-app { display: block; }
+body.loom-app main { padding: 18px 16px 24px; overflow: visible; }
+.loom-status { max-width: 820px; margin: 0 auto 10px; font-size: 14px; color: #5c636a; }
+.loom-status.bad { color: #8c2a20; }
+.loom-status button { margin-left: 8px; }

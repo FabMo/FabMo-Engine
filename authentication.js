@@ -59,12 +59,7 @@ function userTimeout() {
 
 exports.configure = function () {
     passport.use(
-        new LocalStrategy({ passReqToCallback: true }, function (
-            req,
-            username,
-            password,
-            done
-        ) {
+        new LocalStrategy({ passReqToCallback: true }, function (req, username, password, done) {
             config.user.findOne(username, function (err, data) {
                 if (err) {
                     return done(err);
@@ -91,10 +86,7 @@ exports.configure = function () {
                     req.logout(); // remove his session information.
                     userToKickout = undefined;
                     return done(null, false, {
-                        message:
-                            "you have been kicked by user " +
-                            currentUser.username +
-                            ".",
+                        message: "you have been kicked by user " + currentUser.username + ".",
                     });
                 }
 
@@ -103,10 +95,7 @@ exports.configure = function () {
                     if (req.params.kickout !== true) {
                         // there is no request to kick the current user out.
                         return done(null, false, {
-                            message:
-                                "The user " +
-                                currentUser.username +
-                                " is already controlling the tool",
+                            message: "The user " + currentUser.username + " is already controlling the tool",
                             userAlreadyLogedIn: true,
                         });
                     }
@@ -117,28 +106,19 @@ exports.configure = function () {
                         if (currentUser.isAdmin) {
                             //you can't kick out an admin if your a simple user
                             return done(null, false, {
-                                message:
-                                    "The user " +
-                                    currentUser.username +
-                                    " is an admin.",
+                                message: "The user " + currentUser.username + " is an admin.",
                             });
                         }
                         if (!isCurrentUserKickeable) {
                             //you can't kick out a user that is actively using the tool.
                             return done(null, false, {
-                                message:
-                                    "The user " +
-                                    currentUser.username +
-                                    " is still active.",
+                                message: "The user " + currentUser.username + " is still active.",
                             });
                         }
                         if (machine.machine.status.state === "running") {
                             //you can't kick a user that is running a file.
                             return done(null, false, {
-                                message:
-                                    "The user " +
-                                    currentUser.username +
-                                    " is running a file.",
+                                message: "The user " + currentUser.username + " is running a file.",
                             });
                         }
                     }
@@ -161,7 +141,7 @@ exports.configure = function () {
                 }
                 return done(null, user);
             });
-        })
+        }),
     );
 };
 
@@ -183,7 +163,7 @@ var addUser = function (username, password, callback, role) {
                 callback(null, user);
             }
         },
-        role
+        role,
     );
 };
 
@@ -233,15 +213,11 @@ var modifyUser = function (username, user_fields, callback) {
     // Refuse to demote the only admin — there'd be nobody left to manage users
     var demotes =
         user_fields &&
-        (("role" in user_fields && user_fields.role !== "admin") ||
-            ("isAdmin" in user_fields && !user_fields.isAdmin));
+        (("role" in user_fields && user_fields.role !== "admin") || ("isAdmin" in user_fields && !user_fields.isAdmin));
     if (demotes) {
         return isLastAdmin(username, function (last) {
             if (last) {
-                return callback(
-                    "Cannot change the role of the only admin account.",
-                    null
-                );
+                return callback("Cannot change the role of the only admin account.", null);
             }
             applyModifyUser(username, user_fields, callback);
         });
@@ -264,20 +240,14 @@ var applyModifyUser = function (username, user_fields, callback) {
                     case "_id":
                     case "created_at":
                     case "username":
-                        callback(
-                            "your object contains an unchangeable field ! : " +
-                                field,
-                            null
-                        );
+                        callback("your object contains an unchangeable field ! : " + field, null);
                         return;
                     case "password":
-                        var password = config.user.verifyAndEncryptPassword(
-                            user_fields["password"]
-                        );
+                        var password = config.user.verifyAndEncryptPassword(user_fields["password"]);
                         if (!password) {
                             callback(
                                 'Password not valid, it should contain between 5 and 15 characters. The only special characters authorized are "@ * #".',
-                                null
+                                null,
                             );
                             return;
                         }
@@ -302,11 +272,7 @@ var applyModifyUser = function (username, user_fields, callback) {
                 user.isAdmin = user.role === "admin";
             } else if ("isAdmin" in user_fields) {
                 user.isAdmin = !!user_fields.isAdmin;
-                user.role = user.isAdmin
-                    ? "admin"
-                    : user.role === "admin"
-                      ? "user"
-                      : user.role;
+                user.role = user.isAdmin ? "admin" : user.role === "admin" ? "user" : user.role;
             }
             var newData = {};
             newData[username] = {};
@@ -375,6 +341,7 @@ var OPERATOR_ALLOWED = [
     /^\/usb\/submit$/, // submit a job from a USB drive
     /^\/uix\/fr_override$/, // feed-rate override knob
     /^\/acc\/spindle_speed$/, // spindle RPM (configuring the VFD is blocked)
+    /^\/loomapp\//, // an installed Loom app: set its values, get its program (routes/loom_app.js)
 ];
 
 var operatorGate = function (req, res, next) {
@@ -394,8 +361,7 @@ var operatorGate = function (req, res, next) {
     }
     res.send(403, {
         status: "error",
-        message:
-            "This account is operator-only: running the machine is allowed, changing its setup is not.",
+        message: "This account is operator-only: running the machine is allowed, changing its setup is not.",
     });
 };
 

@@ -102,6 +102,40 @@ piece, not an assembly of parts); arcs in a program are counted as "not drawn"
 rather than guessed; a multi-sheet Toolpaths job gets one card per sheet (at
 most four) and that path has not been tried with a real job.
 
+## A design with controls is an app
+
+A Loom design can have controls (a number, a choice, a text). The engine reads
+them from the design's recipe and the card shows them: change a value, press
+Update, and the engine asks Loom to build the design with the new values
+(`ai_chat/loom_apps.js`, `POST /ai/design/build`). The AI is not involved and
+no tokens are spent; values are held to each control's range here, because
+Loom does not refuse a value outside it.
+
+**Install as an app** puts the design on the dashboard as an ordinary app
+(`POST /ai/apps/install`, through the app manager like any uploaded `.fma`).
+The package is the shared page in `ai_chat/loom_app/`, the card code and
+stylesheet copied from the Assistant app, a `design.json` naming the design,
+and the piece's picture as its icon. Its id is `loom-<design>`; installing a
+design again replaces its app.
+
+An installed app calls `routes/loom_app.js`, not `/ai/*`:
+
+| Route | What |
+|-------|------|
+| `POST /loomapp/build {design, values}` | the design built with these values; the card comes back |
+| `POST /loomapp/program {design, program}` | a built program's text; the app adds it to the queue with the dashboard's ordinary `submitJob` |
+
+These are open to operators (and need no sign-in, like the rest of the API),
+which is why they are narrow: only a design that is installed as an app here,
+only the values of the controls it already has, never from another site.
+
+The design itself stays with Loom; the app only names it. So an installed app
+needs the internet, and a change made to the design later - "Change this app
+with the assistant" opens the chat with the design named - shows up in the app
+the next time it opens. There is one design behind an app: a change is a change
+for everyone who uses it. Every open and every Update makes a new revision on
+Loom's side.
+
 ## Who may use it
 
 Tighter than the rest of the API: a signed-in dashboard user who is not an

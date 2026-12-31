@@ -32,6 +32,7 @@ var child_process = require("child_process");
 var EventEmitter = require("events").EventEmitter;
 var log = require("./log").logger("ai_chat");
 var designPreview = require("./ai_chat/design_preview");
+var loomApps = require("./ai_chat/loom_apps");
 
 var MODES = ["guided", "full", "full_noask"];
 var SHIPPED_DIR = path.join(__dirname, "ai_chat", "workspace");
@@ -767,12 +768,39 @@ var DESIGN_TOOLS = /^mcp__(loom|toolpaths|claude_ai_FabMo_Loom|claude_ai_ShopBot
 var MAX_PROGRAM_BYTES = 25 * 1024 * 1024;
 
 function showDesign(reportText, pictures, service) {
+    return designCards(reportText, pictures, service).then(function (cards) {
+        cards.forEach(record);
+        return cards.length;
+    });
+}
+
+// The cards for a build report: one per verified program, none when the
+// build did not verify.
+function designCards(reportText, pictures, service) {
     var report = designPreview.readReport(reportText, TRUSTED_HOSTS);
     if (!report) {
-        return; // not verified, or nothing to cut yet: the assistant is still working on it
+        return Promise.resolve([]); // not verified, or nothing to cut yet: the assistant is still working on it
     }
-    report.programs.forEach(function (link, index) {
-        fetch(link, { redirect: "error" })
+    // A Loom design's controls (its "app") come along, so the person can
+    // change a value in the chat. Without them the card is still shown.
+    var controls =
+        service === "loom" && loomApps.isDesignId(report.design)
+            ? loomApps
+                  .call(SERVICES.loom, "loom_file", { design: report.design, format: "recipe" })
+                  .then(function (answer) {
+                      return loomApps.readControls(answer.text);
+                  })
+                  .catch(function (err) {
+                      log.warn("Could not read the design's controls: " + (err && err.message));
+                      return [];
+                  })
+            : Promise.resolve([]);
+    var drawn = report.programs.map(function (link, index) {
+        return Promise.all([fetch(link, { redirect: "error" }), controls])
+            .then(function (both) {
+                report.controls = both[1];
+                return both[0];
+            })
             .then(function (response) {
                 if (!response.ok) {
                     throw new Error("the program's link answered " + response.status);
@@ -785,7 +813,7 @@ function showDesign(reportText, pictures, service) {
             .then(function (text) {
                 var program = designPreview.readProgram(text);
                 var many = report.programs.length > 1;
-                record({
+                return {
                     t: "design",
                     service: service,
                     name: program.name || designPreview.nameFromLink(link),
@@ -809,12 +837,171 @@ function showDesign(reportText, pictures, service) {
                     operations: program.operations,
                     not_drawn: program.skipped,
                     thinned: program.thinned,
-                });
+                    controls: !many && report.controls && report.controls.length ? report.controls : undefined,
+                    installed: service === "loom" && report.design ? isInstalled(report.design) : undefined,
+                };
             })
             .catch(function (err) {
                 log.warn("Could not draw the design to approve: " + (err && err.message));
+                return null;
             });
     });
+    return Promise.all(drawn).then(function (cards) {
+        return cards.filter(Boolean);
+    });
+}
+
+// ---------------------------------------------------------------------------
+// A design's controls, and a design as an installed app
+//
+// A Loom design with controls is a small app. The person changes a control -
+// on its card in the chat, or in the app once it is installed on the
+// dashboard - and the engine asks Loom to build the design with those values.
+// The AI is not involved (and costs nothing); it learns of a change made in
+// the chat when the person approves, because the approval names the program.
+// ---------------------------------------------------------------------------
+
+var designBusy = {}; // design id -> a build is under way
+var APP_TEMPLATE = path.join(__dirname, "ai_chat", "loom_app");
+var CHAT_APP = path.join(__dirname, "dashboard", "apps", "ai_chat.fma");
+
+function appManager() {
+    return require("./dashboard"); // not needed (or loadable) until an app is installed
+}
+
+function isInstalled(design) {
+    try {
+        return !!appManager().getAppIndex()[loomApps.appId(design)];
+    } catch (e) {
+        return false;
+    }
+}
+
+function loomPictures(pictures) {
+    return resultPictures(
+        (pictures || []).map(function (p) {
+            return { type: "image", source: { type: "base64", media_type: p.type, data: p.data } };
+        }),
+    );
+}
+
+// Build `design` with `values` for its controls ({} = as it stands).
+// options.show: the new card goes into the chat; otherwise it is only given
+// back (an installed app draws it itself).
+function designBuild(design, values, options, callback) {
+    if (!loomApps.isDesignId(design)) {
+        return callback(new Error("That is not a Loom design."));
+    }
+    if (designBusy[design]) {
+        return callback(new Error("That design is already being rebuilt."));
+    }
+    designBusy[design] = true;
+    var done = function (err, data) {
+        delete designBusy[design];
+        callback(err, data);
+    };
+    loomApps
+        .call(SERVICES.loom, "loom_file", { design: design, format: "recipe" })
+        .then(function (answer) {
+            var changes = loomApps.changedValues(loomApps.readControls(answer.text), values || {});
+            return loomApps.call(SERVICES.loom, "loom_build", loomApps.buildArguments(design, changes));
+        })
+        .then(function (answer) {
+            return designCards(answer.text, loomPictures(answer.pictures), "loom").then(function (cards) {
+                if (!cards.length) {
+                    // Loom built it but would not pass it: say why, in its words.
+                    var verdict = /^WEAVE:\s*(.+)$/m.exec(answer.text);
+                    throw new Error(
+                        "Loom could not make that: " +
+                            (verdict ? verdict[1].slice(0, 240) : "the design did not verify with those values."),
+                    );
+                }
+                if (options && options.show) {
+                    load();
+                    cards.forEach(record);
+                }
+                done(null, { card: cards[0] });
+            });
+        })
+        .catch(function (err) {
+            done(err instanceof Error ? err : new Error(String(err)));
+        });
+}
+
+// Install `design` as a dashboard app (replacing an earlier install of it).
+function appInstall(app, callback) {
+    var files;
+    var id;
+    try {
+        id = loomApps.appId(app.design);
+        files = loomApps.packageFiles(
+            app,
+            APP_TEMPLATE,
+            {
+                "design_card.js": path.join(CHAT_APP, "js", "design_card.js"),
+                "card.css": path.join(CHAT_APP, "css", "style.css"),
+            },
+            path.join(CHAT_APP, "icon.png"),
+        );
+    } catch (e) {
+        return callback(e);
+    }
+    var manager = appManager();
+    var AdmZip = require("adm-zip");
+    var zip = new AdmZip();
+    Object.keys(files).forEach(function (name) {
+        zip.addFile(name, files[name]);
+    });
+    var archive = path.join(require("os").tmpdir(), id + "-" + Date.now() + ".fma");
+    var install = function () {
+        try {
+            zip.writeZip(archive);
+        } catch (e) {
+            return callback(e);
+        }
+        manager.installAppArchive(archive, id + ".fma", function (err) {
+            if (err) {
+                return callback(err);
+            }
+            log.info("Installed the Loom design " + app.design + " as the app " + id);
+            manager.notifyChange();
+            callback(null, { id: id });
+        });
+    };
+    if (manager.getAppIndex()[id]) {
+        manager.deleteApp(id, function (err) {
+            if (err) {
+                return callback(err);
+            }
+            install();
+        });
+    } else {
+        install();
+    }
+}
+
+// The text of a design's program, for an installed app to add to the queue
+// through the dashboard's ordinary job route.
+function designProgram(design, link, callback) {
+    if (!loomApps.isDesignId(design) || !loomApps.programOfDesign(link, design, TRUSTED_HOSTS)) {
+        return callback(new Error("That is not a program of this design."));
+    }
+    fetch(link, { redirect: "error" })
+        .then(function (response) {
+            if (!response.ok) {
+                throw new Error("The program's link answered " + response.status + ".");
+            }
+            if (Number(response.headers.get("content-length") || 0) > MAX_PROGRAM_BYTES) {
+                throw new Error("The program is too big.");
+            }
+            return response.text();
+        })
+        .then(function (text) {
+            callback(null, { text: text, filename: designPreview.nameFromLink(link).replace(/\s+/g, "-") + ".sbp" });
+        })
+        .catch(function (err) {
+            callback(err instanceof Error ? err : new Error(String(err)));
+        });
 }
 
 // Pictures a tool sent back (Loom's picture of the cut), as addresses the
@@ -1432,6 +1619,10 @@ exports.snapshot = snapshot;
 exports.on = emitter.on.bind(emitter);
 exports.removeListener = emitter.removeListener.bind(emitter);
 exports.shutdown = stopProcess;
+exports.designBuild = designBuild;
+exports.designProgram = designProgram;
+exports.appInstall = appInstall;
+exports.isInstalledDesign = isInstalled;
 exports.installStart = installStart;
 exports.loginStart = loginStart;
 exports.loginCode = loginCode;

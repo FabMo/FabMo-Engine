@@ -155,7 +155,7 @@
         entry.card = window.DesignCard.build(ev, {
             approve: function () {
                 settleDesign(entry, "You approved it.");
-                send("Approved: queue " + label + ".");
+                send("Approved: queue " + label + "." + (ev.program ? " Its program: " + ev.program : ""));
             },
             change: function () {
                 input.placeholder = "What should change?";
@@ -165,6 +165,23 @@
                 settleDesign(entry, "You dropped it.");
                 send("Drop " + label + ". Do not queue it.");
             },
+            // A control changed: the engine asks Loom for the piece again and
+            // the new card arrives on the event stream, retiring this one.
+            update: function (card, values, done) {
+                post("/ai/design/build", { design: card.design, values: values })
+                    .then(function () {
+                        done();
+                    })
+                    .catch(done);
+            },
+            install: function (card, done) {
+                post("/ai/apps/install", { design: card.design, name: card.name, picture: card.picture })
+                    .then(function () {
+                        done();
+                    })
+                    .catch(done);
+            },
+            open: openOutside,
         });
         designCards.push(entry);
         add(entry.card);
@@ -834,6 +851,23 @@
     $("confirm-new-no").addEventListener("click", function () {
         $("confirm-new").hidden = true;
     });
+
+    // Opened from an installed Loom app ("Change this app with the
+    // assistant"): start the request for them, naming the design.
+    try {
+        if (window.FabMoDashboard) {
+            new window.FabMoDashboard().getAppArgs(function (err, args) {
+                if (!err && args && args.design && /^ld_[A-Za-z0-9_-]+$/.test(args.design)) {
+                    input.value =
+                        "Change the app \u201c" + String(args.name || "").slice(0, 60) + "\u201d (Loom design " + args.design + "): ";
+                    grow();
+                    input.focus();
+                }
+            });
+        }
+    } catch (e) {
+        // not inside the dashboard
+    }
 
     start();
 })();

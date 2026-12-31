@@ -12,6 +12,9 @@
  *   POST /ai/interrupt
  *   POST /ai/mode      {mode: "guided" | "full" | "full_noask"}
  *   POST /ai/new                    forget the conversation
+ *   POST /ai/design/build {design, values}   rebuild a Loom design with new control
+ *                                            values ({} = as it stands) -> a new card
+ *   POST /ai/apps/install {design, name, picture}   the design as a dashboard app
  *   POST /ai/install                install the program (progress: "install" events)
  *   POST /ai/login                  start the program's sign-in -> {url}
  *   POST /ai/login/code {code}      the code its sign-in page gave -> {signed_in}
@@ -175,6 +178,22 @@ function waited(req, res, next, work) {
     });
 }
 
+// A design's controls (ai_chat/loom_apps.js). This does not go through the
+// AI: the engine asks Loom itself and shows the new card.
+var designBuild = function (req, res, next) {
+    waited(req, res, next, function (body, done) {
+        aiChat.designBuild(String(body.design || ""), body.values, { show: true }, done);
+    });
+};
+
+// Put a design on the dashboard as an app of its own.
+var appInstall = function (req, res, next) {
+    waited(req, res, next, function (body, done) {
+        log.info("Loom design " + body.design + " installed as an app by " + (req.user && req.user.username));
+        aiChat.appInstall({ design: String(body.design || ""), name: body.name, picture: body.picture }, done);
+    });
+};
+
 // Installing the program: Anthropic's installer, run as the login user.
 var installStart = function (req, res, next) {
     act(req, res, next, function () {
@@ -210,6 +229,8 @@ module.exports = function (server) {
     server.post("/ai/interrupt", interrupt);
     server.post("/ai/mode", setMode);
     server.post("/ai/new", newConversation);
+    server.post("/ai/design/build", designBuild);
+    server.post("/ai/apps/install", appInstall);
     server.post("/ai/install", installStart);
     server.post("/ai/login", loginStart);
     server.post("/ai/login/code", loginCode);
