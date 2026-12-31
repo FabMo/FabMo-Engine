@@ -150,7 +150,7 @@ describe("a question with buttons", function () {
 
     test("is available in every mode", function () {
         ["guided", "full", "full_noask"].forEach(function (mode) {
-            expect(aiChat._buildArgs(mode, null, "/x").join(" ")).not.toMatch(/disallowedTools/);
+            expect(aiChat._buildArgs(mode, null, "/x").join(" ")).not.toMatch(/disallowedTools \S*AskUserQuestion/);
         });
         var guided = aiChat._buildArgs("guided", null, "/x");
         expect(guided[guided.indexOf("--tools") + 1].split(",")).toContain("AskUserQuestion");
@@ -224,9 +224,14 @@ describe("the machine tools", function () {
             return t.name;
         });
         var args = aiChat._buildArgs("guided", null, "/x");
-        args[args.indexOf("--allowedTools") + 1].split(",").forEach(function (t) {
-            expect(names).toContain(t.replace("mcp__fabmo__", ""));
-        });
+        args[args.indexOf("--allowedTools") + 1]
+            .split(",")
+            .filter(function (t) {
+                return t.indexOf("mcp__fabmo__") === 0; // the design services are not ours to list
+            })
+            .forEach(function (t) {
+                expect(names).toContain(t.replace("mcp__fabmo__", ""));
+            });
     });
 
     test("tools that move the machine say so", function () {
@@ -252,6 +257,60 @@ describe("the machine tools", function () {
         expect(b.message_on_screen).toBe("Plate?");
         expect(b.inputs_on).toEqual(["in1"]);
         expect(b.position).toMatchObject({ x: 1, y: 2, z: 3 });
+    });
+});
+
+describe("the design and toolpath services", function () {
+    test("are connected in every mode, and are the only outside tools in the default one", function () {
+        expect(aiChat.SERVICES.loom).toMatch(/^https:\/\/labs\.shopbottools\.com\//);
+        expect(aiChat.SERVICES.toolpaths).toMatch(/^https:\/\/labs\.shopbottools\.com\//);
+        expect(aiChat._buildArgs("guided", null, "/x")).toContain("--strict-mcp-config");
+        expect(aiChat._buildArgs("full", null, "/x")).not.toContain("--strict-mcp-config");
+    });
+
+    test("designing never asks; sending to a machine does", function () {
+        var guided = aiChat._buildArgs("guided", null, "/x");
+        var free = guided[guided.indexOf("--allowedTools") + 1].split(",");
+        expect(free).toContain("mcp__loom__loom_build");
+        expect(free).toContain("mcp__toolpaths__shopbot_cut_status");
+        expect(free).not.toContain("mcp__toolpaths__shopbot_cut_send");
+        expect(aiChat._allowedWithoutAsking("mcp__toolpaths__shopbot_cut_send", { sheets: [1] })).toBe(false);
+        expect(aiChat._describe("mcp__toolpaths__shopbot_cut_send", { sheets: [1], machine: "7KQ2-M9FX" }).title).toBe(
+            "Send sheet 1 to the job queue of machine 7KQ2-M9FX",
+        );
+    });
+
+    test("a program is queued from ShopBot's own site without asking, from anywhere else only after a yes", function () {
+        var tool = "mcp__fabmo__queue_from_link";
+        expect(aiChat._allowedWithoutAsking(tool, { url: "https://labs.shopbottools.com/loom/x/coaster.sbp" })).toBe(
+            true,
+        );
+        expect(aiChat._allowedWithoutAsking(tool, { url: "http://labs.shopbottools.com/loom/x/coaster.sbp" })).toBe(
+            false,
+        );
+        expect(aiChat._allowedWithoutAsking(tool, { url: "https://labs.shopbottools.com.evil.example/x.sbp" })).toBe(
+            false,
+        );
+        expect(aiChat._allowedWithoutAsking(tool, { url: "not a link" })).toBe(false);
+        expect(aiChat._describe(tool, { url: "https://example.com/a.sbp" }).title).toBe(
+            "Add a cut file to the queue from example.com",
+        );
+    });
+
+    test("a queued file is named from its link", function () {
+        expect(mcp.fileNameFrom('attachment; filename="coaster.sbp"', new URL("https://x/y"))).toBe("coaster.sbp");
+        expect(mcp.fileNameFrom(null, new URL("https://x/a/sign%20one.sbp?v=2"))).toBe("sign one.sbp");
+    });
+
+    test("a picture from a tool reaches the page; anything else does not", function () {
+        var png = { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } };
+        expect(aiChat._resultPictures([{ type: "text", text: "VERIFIED" }, png])).toEqual([
+            "data:image/png;base64,iVBORw0KGgo=",
+        ]);
+        var svg = { type: "image", source: { type: "base64", media_type: "image/svg+xml", data: "PHN2Zz4=" } };
+        var odd = { type: "image", source: { type: "base64", media_type: "image/png", data: '"><script>' } };
+        expect(aiChat._resultPictures([svg, odd])).toEqual([]);
+        expect(aiChat._resultPictures("plain text")).toEqual([]);
     });
 });
 

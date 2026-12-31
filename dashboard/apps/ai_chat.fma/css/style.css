@@ -319,3 +319,14 @@ input.compact {
 .choices .choice:hover { background: #eef4fa; }
 .choices .choice.on { background: #2a6fb0; color: #fff; }
 .ask.question.done .choices { display: none; }
+
+/* a picture a tool sent back */
+.step-picture {
+    display: block;
+    max-width: min(820px, 100%);
+    max-height: 420px;
+    margin: 4px auto 12px;
+    border: 1px solid #dfe2e5;
+    border-radius: 6px;
+    background: #fff;
+}

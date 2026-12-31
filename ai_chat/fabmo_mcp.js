@@ -210,6 +210,42 @@ function sleep(ms) {
     });
 }
 
+var MAX_FETCH_BYTES = 25 * 1024 * 1024;
+
+function fileNameFrom(disposition, link) {
+    var m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition || "");
+    var name = m ? decodeURIComponent(m[1]) : decodeURIComponent(link.pathname.split("/").pop() || "");
+    return name.replace(/[^A-Za-z0-9._ -]/g, "_") || "file";
+}
+
+// Put a cut file's text in the job queue. The engine's upload is two steps:
+// what is coming, then the file.
+async function submitText(content, filename, name, description) {
+    var first = await call("POST", "/job", {
+        files: [{ filename: filename, name: name || filename, description: description || "" }],
+        meta: {},
+    });
+    if (!first.key) {
+        throw new Error("The engine did not accept the upload.");
+    }
+    var form = new FormData();
+    form.append("key", first.key);
+    form.append("index", "0");
+    form.append("file", new Blob([content], { type: "text/plain" }), filename);
+    var response = await fetch(BASE + "/job", { method: "POST", body: form });
+    var json = await response.json();
+    if (json.status !== "success") {
+        throw new Error(json.message || "The engine refused the file.");
+    }
+    var jobs = (json.data && json.data.data && json.data.data.jobs) || [];
+    return {
+        queued: jobs.map(function (j) {
+            return { id: j._id, name: j.name };
+        }),
+        note: "In the queue. Its bounds check and planning report are worked out in the background.",
+    };
+}
+
 // ---------------------------------------------------------------------------
 // The tools
 // ---------------------------------------------------------------------------
@@ -357,30 +393,54 @@ var TOOLS = [
             if (!filename) {
                 throw new Error("filename is needed with content (for example slots.sbp).");
             }
-            // The engine's upload is two steps: what is coming, then the file.
-            var first = await call("POST", "/job", {
-                files: [{ filename: filename, name: a.name || filename, description: a.description || "" }],
-                meta: {},
-            });
-            if (!first.key) {
-                throw new Error("The engine did not accept the upload.");
+            return submitText(content, filename, a.name, a.description);
+        },
+    },
+    {
+        name: "queue_from_link",
+        description:
+            "Put a finished cut file into this machine's job queue straight from its download link - the way to " +
+            "get a VERIFIED Loom or ShopBot Toolpaths program onto this machine (use the .sbp link from the " +
+            "report). Nothing moves: it is only queued. https links only.",
+        inputSchema: {
+            type: "object",
+            properties: {
+                url: { type: "string", description: "The https download link of the .sbp (or .nc/.gcode) file." },
+                name: { type: "string", description: "What the job is called in the queue." },
+                description: { type: "string" },
+            },
+            required: ["url"],
+        },
+        run: async function (a) {
+            var link;
+            try {
+                link = new URL(String(a.url));
+            } catch (e) {
+                throw new Error("That is not a link.");
             }
-            var form = new FormData();
-            form.append("key", first.key);
-            form.append("index", "0");
-            form.append("file", new Blob([content], { type: "text/plain" }), filename);
-            var response = await fetch(BASE + "/job", { method: "POST", body: form });
-            var json = await response.json();
-            if (json.status !== "success") {
-                throw new Error(json.message || "The engine refused the file.");
+            if (link.protocol !== "https:") {
+                throw new Error("Only https links can be fetched.");
             }
-            var jobs = (json.data && json.data.data && json.data.data.jobs) || [];
-            return {
-                queued: jobs.map(function (j) {
-                    return { id: j._id, name: j.name };
-                }),
-                note: "In the queue. Its bounds check and planning report are worked out in the background.",
-            };
+            var response = await fetch(link, { redirect: "follow" });
+            if (!response.ok) {
+                throw new Error("The link answered " + response.status + ".");
+            }
+            var size = Number(response.headers.get("content-length") || 0);
+            if (size > MAX_FETCH_BYTES) {
+                throw new Error("That file is too big to queue from a link.");
+            }
+            var content = await response.text();
+            if (content.length > MAX_FETCH_BYTES) {
+                throw new Error("That file is too big to queue from a link.");
+            }
+            if (/^\s*<(!doctype|html)/i.test(content)) {
+                throw new Error("That link is a web page, not a cut file. Use the program's own download link.");
+            }
+            var filename = fileNameFrom(response.headers.get("content-disposition"), link);
+            if (!/\.(sbp|nc|gcode|g|tap|ngc|cnc)$/i.test(filename)) {
+                throw new Error("That link does not look like a cut file (" + filename + ").");
+            }
+            return submitText(content, filename, a.name, a.description);
         },
     },
     {
@@ -617,4 +677,11 @@ if (require.main === module) {
     main();
 }
 
-module.exports = { TOOLS: TOOLS, brief: brief, onMessage: onMessage, readEnding: readEnding, messageOf: messageOf };
+module.exports = {
+    TOOLS: TOOLS,
+    brief: brief,
+    onMessage: onMessage,
+    readEnding: readEnding,
+    fileNameFrom: fileNameFrom,
+    messageOf: messageOf,
+};

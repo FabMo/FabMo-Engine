@@ -35,11 +35,32 @@ var log = require("./log").logger("ai_chat");
 var MODES = ["guided", "full", "full_noask"];
 var SHIPPED_DIR = path.join(__dirname, "ai_chat", "workspace");
 var MCP_SERVER = path.join(__dirname, "ai_chat", "fabmo_mcp.js");
+var SERVICES = {
+    loom: "https://labs.shopbottools.com/loom-mcp/mcp", // FabMo Loom: design a piece, get verified toolpaths
+    toolpaths: "https://labs.shopbottools.com/cut-mcp/mcp", // ShopBot Toolpaths: a STEP file of flat parts -> nested sheets
+};
+// Where a finished program may be fetched from into the queue without asking.
+var TRUSTED_HOSTS = ["labs.shopbottools.com"];
+// The same two services as connectors on the person's own account would be
+// doubles of the ones above.
+var ACCOUNT_DOUBLES = ["mcp__claude_ai_FabMo_Loom", "mcp__claude_ai_ShopBot_Toolpaths"];
 var MAX_LOG = 3000; // events kept for a page that (re)joins
 var IDLE_STOP_MS = 30 * 60 * 1000; // the program is stopped when nobody has talked for this long
 var RESULT_CHARS = 4000; // of a tool's output, as shown in the page
 
 // Machine tools that never ask in guided mode: they read, queue or stop.
+// Design and toolpath calls that never ask: they work on a design held by the
+// service and touch nothing on the machine. Sending to the machine does ask.
+var SERVICE_FREE = [
+    "mcp__loom__loom_start",
+    "mcp__loom__loom_docs",
+    "mcp__loom__loom_build",
+    "mcp__loom__loom_file",
+    "mcp__toolpaths__shopbot_cut_start",
+    "mcp__toolpaths__shopbot_cut_status",
+    "mcp__toolpaths__shopbot_cut_rebuild",
+    "mcp__toolpaths__shopbot_cut_machine",
+];
 var GUIDED_FREE = [
     "get_status",
     "get_config",
@@ -263,6 +284,10 @@ function ensureWorkspace() {
     var mcp = {
         mcpServers: {
             fabmo: { command: process.execPath, args: [MCP_SERVER], env: { FABMO_URL: engineUrl() } },
+            // ShopBot's design and toolpath services. They need no account, so
+            // every machine gets them, whatever the person's own AI account has.
+            loom: { type: "http", url: SERVICES.loom },
+            toolpaths: { type: "http", url: SERVICES.toolpaths },
         },
     };
     var mcpFile = path.join(stateDir(), "mcp.json");
@@ -392,11 +417,19 @@ function buildArgs(mode, sessionId, mcpFile) {
             "--allowedTools",
             GUIDED_FREE.map(function (t) {
                 return "mcp__fabmo__" + t;
-            }).join(","),
+            })
+                .concat(SERVICE_FREE)
+                .join(","),
         );
+        // Only the machine and ShopBot's services; not whatever else the
+        // person's account is connected to (mail, calendars...).
+        args.push("--strict-mcp-config");
     } else if (mode === "full") {
         args.push("--permission-mode", "manual");
+        args.push("--allowedTools", SERVICE_FREE.join(","));
+        args.push("--disallowedTools", ACCOUNT_DOUBLES.join(","));
     } else {
+        args.push("--disallowedTools", ACCOUNT_DOUBLES.join(","));
         args.push("--permission-mode", "bypassPermissions", "--allow-dangerously-skip-permissions");
     }
     if (sessionId) {
@@ -579,6 +612,11 @@ function describe(tool, input) {
                 return { title: "Change settings", detail: JSON.stringify(input.values || input, null, 2) };
             case "submit_job":
                 return { title: "Add a job to the queue: " + (input.name || input.filename || "") };
+            case "queue_from_link":
+                return {
+                    title: "Add a cut file to the queue from " + hostOf(input.url),
+                    detail: String(input.url || ""),
+                };
             case "stop":
                 return { title: "Stop the machine" };
             case "pause":
@@ -597,6 +635,36 @@ function describe(tool, input) {
                 return { title: "Wait for the machine to finish" };
         }
         return { title: name.replace(/_/g, " "), detail: JSON.stringify(input, null, 2) };
+    }
+    var service = /^mcp__(loom|toolpaths)__(.+)$/.exec(String(tool || ""));
+    if (service) {
+        switch (service[2]) {
+            case "loom_start":
+                return { title: "Loom: start a design" };
+            case "loom_docs":
+                return { title: "Loom: read how to build it" };
+            case "loom_build":
+                return { title: "Loom: build and check the design", detail: input.summary || undefined };
+            case "loom_file":
+                return { title: "Loom: get the design as " + (input.format || "a file") };
+            case "shopbot_cut_start":
+                return { title: "Toolpaths: start a job" + (input.name ? " (" + input.name + ")" : "") };
+            case "shopbot_cut_status":
+                return { title: "Toolpaths: check the job" };
+            case "shopbot_cut_rebuild":
+                return { title: "Toolpaths: rebuild the sheets" };
+            case "shopbot_cut_machine":
+                return { title: "Toolpaths: read this machine's queue and bits" };
+            case "shopbot_cut_send":
+                return {
+                    title:
+                        "Send sheet " +
+                        (input.sheets || []).join(", ") +
+                        " to the job queue of machine " +
+                        (input.machine || "?"),
+                };
+        }
+        return { title: (service[1] === "loom" ? "Loom: " : "Toolpaths: ") + service[2].replace(/_/g, " ") };
     }
     switch (tool) {
         case "Bash":
@@ -618,6 +686,23 @@ function describe(tool, input) {
     return { title: String(tool), detail: detail === "{}" ? undefined : detail };
 }
 
+function hostOf(url) {
+    try {
+        return new URL(String(url)).hostname.toLowerCase();
+    } catch (e) {
+        return "an unreadable address";
+    }
+}
+
+function fromTrustedHost(url) {
+    try {
+        var u = new URL(String(url));
+        return u.protocol === "https:" && TRUSTED_HOSTS.indexOf(u.hostname.toLowerCase()) !== -1;
+    } catch (e) {
+        return false;
+    }
+}
+
 function insideWorkspace(file) {
     var dir = workspaceDir();
     if (!dir || !file) {
@@ -633,6 +718,11 @@ function allowedWithoutAsking(tool, input) {
     var name = shortName(tool);
     if (isMachineTool(tool) && (name === "stop" || name === "pause")) {
         return true;
+    }
+    // A program from ShopBot's own services goes into the queue (only the
+    // queue) without asking; from anywhere else the person is asked.
+    if (isMachineTool(tool) && name === "queue_from_link") {
+        return fromTrustedHost(input && input.url);
     }
     if (state.always[tool]) {
         return true;
@@ -661,6 +751,33 @@ function resultText(content) {
             return "";
         })
         .join("\n");
+}
+
+// Pictures a tool sent back (Loom's picture of the cut), as addresses the
+// page can show directly. Only ordinary image types, and not huge ones.
+var PICTURE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+var MAX_PICTURE_CHARS = 700000;
+
+function resultPictures(content) {
+    if (!Array.isArray(content)) {
+        return [];
+    }
+    var out = [];
+    content.forEach(function (part) {
+        var src = part && part.type === "image" && part.source;
+        if (
+            src &&
+            src.type === "base64" &&
+            PICTURE_TYPES.indexOf(src.media_type) !== -1 &&
+            typeof src.data === "string" &&
+            src.data.length <= MAX_PICTURE_CHARS &&
+            /^[A-Za-z0-9+/=\s]+$/.test(src.data) &&
+            out.length < 3
+        ) {
+            out.push("data:" + src.media_type + ";base64," + src.data.replace(/\s+/g, ""));
+        }
+    });
+    return out;
 }
 
 function handle(m) {
@@ -723,12 +840,17 @@ function handle(m) {
                 if (part.type === "tool_result" && shown[part.tool_use_id]) {
                     delete shown[part.tool_use_id];
                     var text = resultText(part.content);
-                    record({
+                    var result = {
                         t: "tool_result",
                         id: part.tool_use_id,
                         ok: !part.is_error,
                         text: text.length > RESULT_CHARS ? text.slice(0, RESULT_CHARS) + "\n..." : text,
-                    });
+                    };
+                    var pictures = resultPictures(part.content);
+                    if (pictures.length) {
+                        result.pictures = pictures;
+                    }
+                    record(result);
                 }
             });
             return;
@@ -1249,6 +1371,8 @@ exports.loginCancel = endLogin;
 
 // For tests
 exports._buildArgs = buildArgs;
+exports._resultPictures = resultPictures;
+exports.SERVICES = SERVICES;
 exports._runInstall = runInstall;
 exports._describe = describe;
 exports._handle = handle;

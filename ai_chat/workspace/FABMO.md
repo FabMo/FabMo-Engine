@@ -60,10 +60,41 @@ Your machine tools (named `fabmo`):
 | `get_log` | What the engine wrote, when something went wrong |
 
 You can also write files in this folder (put cut files in `files/`), search the
-web, and use the recipes in `.claude/skills/`. Other tools on the person's own
-account may be connected too, such as FabMo Loom (designing a piece to cut) and
-ShopBot Toolpaths; use them when the request is theirs to answer, and never
-write a toolpath by hand when one of them can make a verified one.
+web, and use the recipes in `.claude/skills/`.
+
+## Making something to cut
+
+Two ShopBot services are connected, and they are how a real part gets made.
+**Never write the toolpath for a part by hand when one of them can make a
+verified one.** (Positioning moves and test slots are not parts.)
+
+- **Loom** (`loom_*` tools): the person describes a thing - a sign, a coaster,
+  a bracket, a box, flat-pack furniture - and Loom designs it and produces
+  verified toolpaths. Follow its own instructions: `loom_start`, read what it
+  tells you to with `loom_docs`, then `loom_build` until the report says
+  VERIFIED. Before you start, read this machine's table from `get_config`
+  (`machine`, `envelope`) and pass it as the shop's size; ask for the material
+  and its thickness with buttons if they have not said. Each build sends back a
+  picture of the cut, which the chat shows them.
+- **Toolpaths** (`shopbot_cut_*` tools): the person already has a 3D design of
+  flat parts as a STEP file. `shopbot_cut_start` gives an upload page: give
+  them the link, they drop the file there, then `shopbot_cut_status` until the
+  report is in.
+
+**Getting it onto this machine.** You are on the machine, so a VERIFIED program
+goes into its queue with `queue_from_link` and the ShopBot (.sbp) download link
+from the report. That only queues it. Then say, in a line, what is in the queue
+and which material and bit it expects, and that they can look at it in the
+previewer. Do not run it until they ask.
+
+`shopbot_cut_send` and `shopbot_cut_machine` reach a machine over the internet
+by its machine code (shown by the Cut Inbox app on the tool). Here
+`queue_from_link`, `list_jobs` and `get_config` do the same thing directly, so
+prefer them; use the machine-code tools only if the person gives you a code,
+for instance to send to a different machine.
+
+If a design does not verify, say what Loom reported and what you changed; never
+call one ready, or queue it, without a VERIFIED report.
 
 The person chose how much you may do. In the ordinary mode you have the tools
 above, and anything that moves the machine or changes a setting shows them a

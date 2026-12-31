@@ -33,8 +33,14 @@ handles the sign-in.
   --permission-prompt-tool stdio`: one JSON message per line each way. A
   question arrives as a `control_request` (`can_use_tool`) and is answered with
   a `control_response`.
-- Other tools on the person's account (FabMo Loom, ShopBot Toolpaths) come with
-  their sign-in; nothing is configured here for them.
+- FabMo Loom and ShopBot Toolpaths (labs.shopbottools.com) are connected for
+  every machine: they need no account, so they are listed in the assistant's
+  own tool configuration rather than left to each person's connectors. Their
+  design and build calls never ask; `shopbot_cut_send` does. A verified
+  program reaches this machine's queue with the `queue_from_link` machine tool
+  (asked about unless the link is on labs.shopbottools.com).
+- In the default mode those and the machine are the only outside tools; the
+  full modes also bring whatever the person's own account is connected to.
 
 ## Installing
 
@@ -95,6 +101,6 @@ is refused.
 ## Not done yet
 
 - A camera tool ("photograph the table at X,Y") for the sweep recipe.
-- Pictures in the chat.
+- Pictures from the person (a photo of a cut); pictures from tools are shown.
 - Translations.
 - Other AI programs. The seam is `buildArgs` and `handle` in `ai_chat.js`.

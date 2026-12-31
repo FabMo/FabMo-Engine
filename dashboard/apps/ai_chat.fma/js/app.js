@@ -284,6 +284,23 @@
                     if (ev.text) {
                         s.appendChild(el("pre", "", ev.text));
                     }
+                    // A picture a tool sent back (Loom's picture of the cut)
+                    // is shown in the open, under its step.
+                    (ev.pictures || []).forEach(function (src) {
+                        if (/^data:image\/(png|jpeg|webp|gif);base64,/.test(src)) {
+                            var img = document.createElement("img");
+                            img.className = "step-picture";
+                            img.alt = "Picture from " + (s.querySelector(".step-title") || {}).textContent;
+                            img.src = src;
+                            var stick = nearBottom();
+                            s.parentNode.insertBefore(img, s.nextSibling);
+                            if (stick) {
+                                img.onload = function () {
+                                    scroll.scrollTop = scroll.scrollHeight;
+                                };
+                            }
+                        }
+                    });
                 }
                 setWorking("");
                 return;
@@ -670,6 +687,15 @@
         input.style.height = "auto";
         input.style.height = Math.min(input.scrollHeight + 2, 160) + "px";
     }
+
+    // Links in the conversation (a design page, a download) open in a real
+    // browser tab, from the dashboard's window - see openOutside.
+    messages.addEventListener("click", function (e) {
+        var link = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+        if (link && /^https?:/i.test(link.getAttribute("href")) && openOutside(link.href)) {
+            e.preventDefault();
+        }
+    });
 
     sendButton.addEventListener("click", function () {
         send();
