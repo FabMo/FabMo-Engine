@@ -330,3 +330,44 @@ input.compact {
     border-radius: 6px;
     background: #fff;
 }
+
+/* ---- a verified design to approve ---- */
+.design {
+    max-width: 820px;
+    margin: 6px auto 14px;
+    padding: 12px 14px;
+    background: #fff;
+    border: 1px solid #2e8b57;
+    border-left-width: 5px;
+    border-radius: 6px;
+}
+.design-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.design-name { font-weight: 600; font-size: 16px; }
+.design-badge {
+    font-size: 12px;
+    color: #1f6b41;
+    background: #e3f3ea;
+    border-radius: 10px;
+    padding: 1px 9px;
+}
+.design-views { display: flex; gap: 12px; flex-wrap: wrap; }
+.design-view { flex: 1 1 300px; margin: 0; min-width: 0; text-align: center; }
+.design-view canvas, .design-view img {
+    display: block;
+    width: 100%;
+    max-width: 400px;
+    margin: 0 auto;
+    border: 1px solid #e3e6e8;
+    border-radius: 5px;
+    background: #fff;
+}
+.design-view figcaption { font-size: 12px; color: #5c636a; margin-top: 3px; }
+.design-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0 4px; font-size: 13px; }
+.design-op i { display: inline-block; width: 14px; height: 3px; margin-right: 6px; vertical-align: middle; border-radius: 2px; }
+.design-facts { font-size: 13px; color: #5c636a; margin-bottom: 10px; }
+.design-buttons { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.design-more { font-size: 13px; color: #2a6fb0; margin-left: auto; }
+.design-outcome { font-size: 13px; color: #5c636a; }
+.design.done { border-color: #d6d9dc; }
+.design.done .design-buttons button { display: none; }
+.design.done .design-more { margin-left: 0; }

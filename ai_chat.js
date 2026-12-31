@@ -31,6 +31,7 @@ var path = require("path");
 var child_process = require("child_process");
 var EventEmitter = require("events").EventEmitter;
 var log = require("./log").logger("ai_chat");
+var designPreview = require("./ai_chat/design_preview");
 
 var MODES = ["guided", "full", "full_noask"];
 var SHIPPED_DIR = path.join(__dirname, "ai_chat", "workspace");
@@ -753,6 +754,69 @@ function resultText(content) {
         .join("\n");
 }
 
+// ---------------------------------------------------------------------------
+// A verified design: shown to the person to approve, change or drop
+//
+// When a design service reports a VERIFIED program, the chat shows the piece
+// and the cuts - read from the program that would run, fetched here because
+// the page cannot reach the service itself - with buttons under them. The
+// assistant is told to wait for the person's answer before queueing anything.
+// ---------------------------------------------------------------------------
+
+var DESIGN_TOOLS = /^mcp__(loom|toolpaths|claude_ai_FabMo_Loom|claude_ai_ShopBot_Toolpaths)__/;
+var MAX_PROGRAM_BYTES = 25 * 1024 * 1024;
+
+function showDesign(reportText, pictures, service) {
+    var report = designPreview.readReport(reportText, TRUSTED_HOSTS);
+    if (!report) {
+        return; // not verified, or nothing to cut yet: the assistant is still working on it
+    }
+    report.programs.forEach(function (link, index) {
+        fetch(link, { redirect: "error" })
+            .then(function (response) {
+                if (!response.ok) {
+                    throw new Error("the program's link answered " + response.status);
+                }
+                if (Number(response.headers.get("content-length") || 0) > MAX_PROGRAM_BYTES) {
+                    throw new Error("the program is too big to draw");
+                }
+                return response.text();
+            })
+            .then(function (text) {
+                var program = designPreview.readProgram(text);
+                var many = report.programs.length > 1;
+                record({
+                    t: "design",
+                    service: service,
+                    name: program.name || designPreview.nameFromLink(link),
+                    sheet: many ? index + 1 : undefined,
+                    sheets: many ? report.programs.length : undefined,
+                    design: report.design,
+                    revision: report.revision,
+                    minutes: many ? undefined : report.minutes,
+                    program: link,
+                    page: report.page,
+                    app:
+                        service === "loom" && report.design
+                            ? "https://labs.shopbottools.com/apps/loom/app/?design=" + encodeURIComponent(report.design)
+                            : undefined,
+                    // the service's own picture of the piece (depths as shades), when there is one design
+                    picture: !many && pictures && pictures.length ? pictures[0] : undefined,
+                    stock: program.stock,
+                    units: program.units,
+                    tools: program.tools,
+                    bounds: program.bounds,
+                    operations: program.operations,
+                    not_drawn: program.skipped,
+                    thinned: program.thinned,
+                });
+            })
+            .catch(function (err) {
+                log.warn("Could not draw the design to approve: " + (err && err.message));
+            });
+    });
+}
+
 // Pictures a tool sent back (Loom's picture of the cut), as addresses the
 // page can show directly. Only ordinary image types, and not huge ones.
 var PICTURE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
@@ -814,7 +878,7 @@ function handle(m) {
                     record({ t: "text", text: block.text });
                 } else if (block.type === "tool_use" && QUIET_TOOLS.indexOf(block.name) === -1) {
                     var d = describe(block.name, block.input);
-                    shown[block.id] = true;
+                    shown[block.id] = block.name;
                     record({
                         t: "tool",
                         id: block.id,
@@ -838,6 +902,7 @@ function handle(m) {
             }
             parts.forEach(function (part) {
                 if (part.type === "tool_result" && shown[part.tool_use_id]) {
+                    var toolName = shown[part.tool_use_id];
                     delete shown[part.tool_use_id];
                     var text = resultText(part.content);
                     var result = {
@@ -851,6 +916,9 @@ function handle(m) {
                         result.pictures = pictures;
                     }
                     record(result);
+                    if (!part.is_error && DESIGN_TOOLS.test(String(toolName))) {
+                        showDesign(text, pictures, /loom/i.test(toolName) ? "loom" : "toolpaths");
+                    }
                 }
             });
             return;
@@ -1371,6 +1439,7 @@ exports.loginCancel = endLogin;
 
 // For tests
 exports._buildArgs = buildArgs;
+exports._showDesign = showDesign;
 exports._resultPictures = resultPictures;
 exports.SERVICES = SERVICES;
 exports._runInstall = runInstall;

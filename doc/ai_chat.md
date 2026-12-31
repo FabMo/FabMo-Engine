@@ -85,6 +85,23 @@ Two things in the chat are answered by pressing, never by typing "yes":
   the question with a button for each obvious answer. Typing in the box
   answers it in the person's own words instead.
 
+## A design is approved before it is queued
+
+When Loom or Toolpaths reports a VERIFIED program, the engine fetches that
+program (only from labs.shopbottools.com), reads its stock, bits and cut paths
+(`ai_chat/design_preview.js`) and sends the page a `design` event. The page
+draws a card (`js/design_card.js`): a rendering of the piece, made from the
+service's depth picture; an overhead layout of the cuts on the stock, one
+colour per operation, drawn from the program that would run; the facts; and
+three buttons - queue it, change something, drop it. The buttons send the
+assistant an ordinary message, and its guidance is to queue nothing until that
+approval arrives. A newer revision retires the older card.
+
+Limits: the rendering exists only when the service sends a depth picture (one
+piece, not an assembly of parts); arcs in a program are counted as "not drawn"
+rather than guessed; a multi-sheet Toolpaths job gets one card per sheet (at
+most four) and that path has not been tried with a real job.
+
 ## Who may use it
 
 Tighter than the rest of the API: a signed-in dashboard user who is not an

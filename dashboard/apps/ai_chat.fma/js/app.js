@@ -107,6 +107,7 @@
             openQuestion = null;
         }
         refreshComposer();
+        refreshDesigns();
         stopButton.hidden = !busy;
         modeSelect.disabled = busy || !usable;
         $("dot").className = "dot " + (!usable ? "off" : busy ? "busy" : "ready");
@@ -115,6 +116,60 @@
 
     function divider(text, bad) {
         add(el("div", "divider" + (bad ? " bad" : ""), text));
+    }
+
+    // A verified design to approve, change or drop. Only the newest card of a
+    // design can be acted on; an older revision's buttons are retired when a
+    // newer one arrives, and all of them wait while the assistant is working.
+    var designCards = []; // { ev, card, settled }
+
+    function sameDesign(a, b) {
+        return a.design ? a.design === b.design && (a.sheet || 0) === (b.sheet || 0) : a.program === b.program;
+    }
+
+    function settleDesign(entry, text) {
+        entry.settled = true;
+        entry.card.classList.add("done");
+        entry.card.querySelector(".design-outcome").textContent = text;
+    }
+
+    function refreshDesigns() {
+        designCards.forEach(function (entry) {
+            entry.card.querySelectorAll(".design-buttons button").forEach(function (b) {
+                b.disabled = busy || entry.settled;
+            });
+        });
+    }
+
+    function drawDesign(ev) {
+        designCards.forEach(function (entry) {
+            if (!entry.settled && sameDesign(entry.ev, ev)) {
+                settleDesign(entry, "Replaced by the newer version below.");
+            }
+        });
+        var label = "\u201c" + (ev.name || "the design") + "\u201d" + (ev.revision ? ", revision " + ev.revision : "");
+        if (ev.sheets) {
+            label += ", sheet " + ev.sheet;
+        }
+        var entry = { ev: ev, card: null, settled: false };
+        entry.card = window.DesignCard.build(ev, {
+            approve: function () {
+                settleDesign(entry, "You approved it.");
+                send("Approved: queue " + label + ".");
+            },
+            change: function () {
+                input.placeholder = "What should change?";
+                input.focus();
+            },
+            drop: function () {
+                settleDesign(entry, "You dropped it.");
+                send("Drop " + label + ". Do not queue it.");
+            },
+        });
+        designCards.push(entry);
+        add(entry.card);
+        refreshDesigns();
+        scroll.scrollTop = scroll.scrollHeight;
     }
 
     // A question from the assistant with its obvious answers as buttons.
@@ -348,6 +403,11 @@
                 drawQuestion(ev);
                 return;
 
+            case "design":
+                endLive();
+                drawDesign(ev);
+                return;
+
             case "answered": {
                 var c = asks[ev.id];
                 if (c && ev.decision === "picked") {
@@ -389,6 +449,7 @@
                 return;
 
             case "cleared":
+                designCards = [];
                 openQuestion = null;
                 refreshComposer();
                 messages.innerHTML = "";
