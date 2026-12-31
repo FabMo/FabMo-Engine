@@ -1007,7 +1007,16 @@ function appInstall(app, callback) {
                 return callback(err);
             }
             log.info("Installed the Loom design " + app.design + " as the app " + id);
-            manager.notifyChange();
+            // The app is in. Telling open dashboards about it is a courtesy
+            // and must never be what takes the engine down.
+            try {
+                var inner = manager.appManager;
+                if (inner && typeof inner.notifyChange === "function") {
+                    inner.notifyChange();
+                }
+            } catch (e) {
+                log.warn("Could not announce the new app: " + e.message);
+            }
             callback(null, { id: id });
         });
     };
