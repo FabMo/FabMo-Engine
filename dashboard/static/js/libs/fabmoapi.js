@@ -650,8 +650,15 @@
         this.executeRuntimeCode("manual", { cmd: "maint" });
     };
 
-    FabMoAPI.prototype.manualStop = function (callback) {
-        this.executeRuntimeCode("manual", { cmd: "stop" });
+    // reason/source are optional diagnostic tags (how the gesture ended and
+    // which input surface it came from); the engine records them in its
+    // manual-gesture log. Non-string arguments (legacy callers pass a
+    // callback here) are ignored.
+    FabMoAPI.prototype.manualStop = function (reason, source) {
+        var code = { cmd: "stop" };
+        if (typeof reason === "string") code.reason = reason;
+        if (typeof source === "string") code.source = source;
+        this.executeRuntimeCode("manual", code);
     };
 
     FabMoAPI.prototype.manualQuit = function () {
@@ -675,7 +682,7 @@
         this.executeRuntimeCode("manual", { cmd: "softLimitOverride", axis: axis });
     };
 
-    FabMoAPI.prototype.manualMoveFixed = function (axis, speed, distance, second_axis, second_distance) {
+    FabMoAPI.prototype.manualMoveFixed = function (axis, speed, distance, second_axis, second_distance, options) {
         this.executeRuntimeCode("manual", {
             cmd: "fixed",
             axis: axis,
@@ -683,6 +690,9 @@
             dist: distance,
             second_axis: second_axis,
             second_dist: second_distance,
+            // Typematic repeats coalesce in the server queue instead of
+            // stacking; deliberate taps (no flag) all execute.
+            typematic: !!(options && options.typematic),
         });
     };
 

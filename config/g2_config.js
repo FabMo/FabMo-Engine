@@ -29,6 +29,43 @@ util.inherits(G2Config, Config);
 G2Config.prototype.init = function (driver, callback) {
     this.driver = driver;
 
+    // init() is called again on this same instance every time the controller
+    // reconnects (machine._restoreAfterReconnect -> config.configureDriver),
+    // and nothing stops two reconnects from overlapping (USB flapping).
+    //
+    // An init already running: wait for it instead of starting a second one.
+    // Two interleaved inits defeat the not-loaded guard below - the first
+    // one's default-profile load finishes and marks the config loaded while
+    // the second is still pushing defaults, which then get saved.
+    if (this._initWaiters) {
+        this._initWaiters.push(callback);
+        return;
+    }
+    // Already initialized: the cache holds the user's settings, and it is
+    // more current than the file. Push it to the controller and stop there.
+    // Re-running the full init would send the whole default profile to the
+    // controller first (reversed motors until the user pass catches up, and
+    // for good if the link drops in between), and would have to switch
+    // saving off meanwhile, silently discarding any setting changed during
+    // those seconds.
+    if (this._initialized) {
+        log.info("G2 config already initialized - sending the current settings to the controller");
+        return this.restore(function (restoreErr) {
+            callback(restoreErr || null);
+        });
+    }
+    this._initWaiters = [callback];
+    callback = function (err) {
+        var waiters = this._initWaiters;
+        this._initWaiters = null;
+        if (!err) {
+            this._initialized = true;
+        }
+        waiters.forEach(function (waiter) {
+            waiter(err);
+        });
+    }.bind(this);
+
     // Add debug logging for G2 config loading
     var profileDef = require("./profile_definition");
     var definition = profileDef.read();
@@ -44,9 +81,22 @@ G2Config.prototype.init = function (driver, callback) {
     //log.info("Current profile from Config.getCurrentProfile(): " + Config.getCurrentProfile());
     //log.info("G2 config file path: " + this.getConfigFile());
 
+    // The parent init loads the DEFAULT profile's g2.json first, and update()
+    // saves whenever the config is marked loaded. On a first init it is not,
+    // so that pass only fills the cache. If it is (a retry after an init that
+    // failed part-way), the defaults would be written over the user's
+    // g2.json, read back as the "user" file and pushed to the controller
+    // (reversed motors, wrong steps per unit) - which is what a reconnect did
+    // before it stopped coming through here (see above).
+    // Start every full init as not-loaded so the default pass is never saved.
+    var wasLoaded = this._loaded;
+    this._loaded = false;
+
     // Call parent init which should use our enhanced load method
     Config.prototype.init.call(this, function(initErr) {
         if (initErr) {
+            // Do not leave saving switched off if the re-init failed.
+            this._loaded = this._loaded || wasLoaded;
             return callback(initErr);
         }
         
@@ -107,6 +157,25 @@ G2Config.prototype.changeUnits = function (newUnits, callback) {
     );
 };
 
+// A g2.json with no settings in it is damaged, not empty by choice. It is what
+// was left behind when a controller in alarm rejected every value at startup
+// (each key saved as undefined, so the file became "{}") - and because that is
+// valid JSON it loaded "successfully", the machine came up on the default
+// profile's motor settings, and the backup mirror was overwritten with the
+// same empty file. Refuse it, so the recovery chain (backup mirror, default
+// snapshot, profile) supplies the settings and the event is recorded.
+//   data - the parsed contents of a config file
+// Returns a reason if the data is unusable, or null.
+G2Config.prototype.validateLoadedData = function (data) {
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+        return "G2 configuration is not an object";
+    }
+    var hasValue = Object.keys(data).some(function (key) {
+        return data[key] !== null && data[key] !== undefined;
+    });
+    return hasValue ? null : "G2 configuration contains no settings";
+};
+
 // Retrieve all of the configuration parameters from G2.
 // Keys to retrieve are taken from the cache
 //   callback - Called with an object containing all values retrieved
@@ -162,9 +231,55 @@ G2Config.prototype.update = function (data, callback) {
         // Call driver.set() for each item in the collection of data that was passed in
         function iterator(key, cb) {
             if (this.driver) {
-                this.driver.set(key, data[key], function (err, data) {
-                    cb(null, data);
-                });
+                var requested = data[key];
+                this.driver.set(
+                    key,
+                    requested,
+                    function (err, result) {
+                        if (!err) {
+                            return cb(null, result);
+                        }
+                        // The controller did not confirm this value. Storing what
+                        // came back (null on a timeout, undefined on a rejection)
+                        // wiped the setting from g2.json: null is later sent as a
+                        // query instead of a value, and undefined drops the key
+                        // from the file altogether.
+                        //
+                        // What to keep instead depends on where the value came from
+                        // and on whether the command can still reach the controller:
+                        //  - Loading a config file (startup, recovery): the file is
+                        //    the setting. The cache holds the DEFAULT profile's value
+                        //    at that point, so "keep what we had" would save the
+                        //    defaults over the user's g2.json whenever the controller
+                        //    refuses writes at startup (it does while in alarm:
+                        //    status 204). Keep the file's value.
+                        //  - Timeout while the driver is paused: the command is
+                        //    still waiting in its queue (the driver sends nothing
+                        //    during a hold), so the controller will get the
+                        //    requested value. Keep it.
+                        //  - Timeout otherwise (controller gone or not answering):
+                        //    the command is not coming back - a reset throws the
+                        //    queue away. Rejection: the controller kept what it
+                        //    had. Either way keep the previous value, so the file
+                        //    and the answer to the caller match the controller.
+                        var previous = this._cache[key];
+                        var isTimeout = err.message === "Timeout";
+                        var stillQueued = isTimeout && !!this.driver.pause_flag;
+                        var havePrevious = previous !== undefined && previous !== null;
+                        var kept = this._loadingFile || stillQueued || !havePrevious ? requested : previous;
+                        log.warn(
+                            "G2 did not confirm " +
+                                key +
+                                "=" +
+                                JSON.stringify(requested) +
+                                " (" +
+                                err.message +
+                                "); keeping " +
+                                JSON.stringify(kept)
+                        );
+                        cb(null, kept);
+                    }.bind(this)
+                );
             } else {
                 cb(null);
             }
@@ -193,6 +308,21 @@ G2Config.prototype.update = function (data, callback) {
                     }
                 }.bind(this)
             );
+        }.bind(this)
+    );
+};
+
+// Loading a config file runs every value in it through update(). Mark that, so
+// update() can tell "this is what the file says" from "someone changed a
+// setting" when the controller does not confirm a value (see update()).
+G2Config.prototype.load = function (filename, callback) {
+    this._loadingFile = (this._loadingFile || 0) + 1;
+    Config.prototype.load.call(
+        this,
+        filename,
+        function () {
+            this._loadingFile -= 1;
+            callback.apply(null, arguments);
         }.bind(this)
     );
 };

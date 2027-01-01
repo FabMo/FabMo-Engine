@@ -140,16 +140,17 @@ $(document).ready(function () {
                             $("#menu_values").append('<li class="menuDD" id="' + key + '"><a >' + key + ' - ' + (data[key]["name"] || window.t("sb4.cmd.unnamed_command")) + '</a></li>');
                             cmds[key] = data[key]; // only getting descriptive details for fill-ins for C, S, V, T, F
                             break;
-
+                        case "P":
+                            $("#menu_probe").append('<li class="menuDD" id="' + key + '"><a >' + key + ' - ' + (data[key]["name"] || window.t("sb4.cmd.unnamed_command")) + '</a></li>');
+                            cmds[key] = data[key]; // only getting descriptive details for fill-ins for C, S, V, T, F
+                            break;
                         case "T":
                             $("#menu_tools").append('<li class="menuDD" id="' + key + '"><a >' + key + ' - ' + (data[key]["name"] || window.t("sb4.cmd.unnamed_command")) + '</a></li>');
                             cmds[key] = data[key]; // only getting descriptive details for fill-ins for C, S, V, T
                             break;
-
                         case "D":
                             $("#menu_design").append('<li class="menuDD" id="' + key + '"><a >' + key + ' - ' + (data[key]["name"] || window.t("sb4.cmd.unnamed_command")) + '</a></li>');
                             break;
-
                         case "H":
                             $("#menu_help").append('<li class="menuDD" id="' + key + '"><a >' + key + ' - ' + (data[key]["name"] || window.t("sb4.cmd.unnamed_command")) + '</a></li>');
                             break;
@@ -174,6 +175,7 @@ $(document).ready(function () {
 
 
     function handleResize() {                                           // FabMo Resize Event Handler
+        if (!document.getElementById('cmd-panel').clientWidth) { return; }  // command card hidden: nothing to fit to
         const maxWidth = document.getElementById('cmd-panel').clientWidth * 0.95;
         if (sbpContainer.clientWidth !== maxWidth) {
             sbpContainer.style.width = `${maxWidth}px`;
@@ -190,6 +192,7 @@ $(document).ready(function () {
     const sbpContainer = document.getElementById('sbp-container');      // Sb4 File Text Area Resize Observer
     const resizeObserver = new ResizeObserver(entries => {
         for (let entry of entries) {
+            if (!document.getElementById('cmd-panel').clientWidth) { continue; }  // command card hidden
             const maxWidth = document.getElementById('cmd-panel').clientWidth * 0.95;
             if (sbpContainer.clientWidth !== maxWidth) {
                 sbpContainer.style.width = `${maxWidth}px`;
@@ -225,7 +228,7 @@ $(document).ready(function () {
     window.addEventListener('keydown', function(event) {
         var commandInputText = $("#cmd-input").val();
         console.log("FIRST EVENT in Sb4: " + event.key);
-        if (commandInputText.length < 1) {  // ... only if we have not started a line
+        if (commandInputText.length < 1 && !sb4TypingElsewhere()) {  // ... only if we have not started a line (and are not typing in a card field)
             // If the key is either the + or the - , then send the key code to the parent window
             if (event.key === "+" || event.key === "_") {  // increment or decrement spindle speed
                 if (!event.repeat) {  // Check if the key is not repeating
@@ -237,15 +240,32 @@ $(document).ready(function () {
         }
     });
     
+    // "U" opens the Calculator only as the first key of a line. Noted here, on
+    // the way down and ahead of the command line's own handlers, because by
+    // keyup the line may already have been cleared again (an unknown command).
+    var lineEmptyAtKeydown = true;
+    window.addEventListener('keydown', function (event) {
+        lineEmptyAtKeydown = $("#cmd-input").val().length < 1;
+    }, true);
+
     window.addEventListener('keyup', function(event) {
         var commandInputText = $("#cmd-input").val();
         console.log("FIRST EVENT in Sb4: " + event.key);
-        if (commandInputText.length < 1) {  // ... only if we have not started a line
+        // Universal single keys (Sb3 convention): K = Keypad, U = Calculator.
+        // They work wherever focus is, except while typing in a card field.
+        if (commandInputText.length < 1 && !sb4TypingElsewhere()) {  // ... only if we have not started a line
             if (event.key === "k" || event.key === "K") {  // toggle keypad AND get focus on it for data entry
                 event.stopPropagation();
                 event.preventDefault();
                 window.parent.postMessage({ key: event.key }, '*');
                 window.parent.focus();
+            } else if (event.key === "u" || event.key === "U") {  // Sb3's calculator key; the dashboard opens it (events.js)
+                if (lineEmptyAtKeydown && !event.ctrlKey && !event.altKey && !event.metaKey &&
+                    !(document.activeElement && document.activeElement.id === "insert-input")) {
+                    event.stopPropagation();
+                    event.preventDefault();
+                    window.parent.postMessage({ key: event.key }, '*');
+                }
             } else {
                 // pass any other key events to the command input
                 console.log("GOT SOME EVENT in Sb4: " + event.key);
@@ -255,43 +275,32 @@ $(document).ready(function () {
         
     $('.opensbp_input_formattedspeeds').change(function (event) {  // Handle and Bind updates from formatted SPEED textboxes
         event.preventDefault();  // Prevent the default action
-        event.stopPropagation(); // Stop the event from propagating       VS,xy,z,a,b,c ,xy,z,a,b,c
-        switch (this.id) {                                                  //  moves  //  jogs 
-            case 'formatted_movexy_speed':
-                var thisSpeedCmd = 'VS,' + this.value; 
-                break;
-            case 'formatted_movez_speed':
-                var thisSpeedCmd = 'VS,,' + this.value;
-                break;
-            case 'formatted_movea_speed':
-                var thisSpeedCmd = 'VS,,,' + this.value;
-                break;
-            case 'formatted_moveb_speed':
-                var thisSpeedCmd = 'VS,,,,' + this.value;
-                break;
-            case 'formatted_movec_speed':
-                var thisSpeedCmd = 'VS,,,,,' + this.value;
-                break;
-            case 'formatted_jogxy_speed':
-                var thisSpeedCmd = 'VS,,,,,,' + this.value;
-                break;    
-            case 'formatted_jogz_speed':
-                var thisSpeedCmd = 'VS,,,,,,,' + this.value;
-                break;    
-            case 'formatted_joga_speed':
-                var thisSpeedCmd = 'VS,,,,,,,,' + this.value;
-                break;
-            case 'formatted_jogb_speed':
-                var thisSpeedCmd = 'VS,,,,,,,,,' + this.value;
-                break;
-            case 'formatted_jogc_speed':
-                var thisSpeedCmd = 'VS,,,,,,,,,,' + this.value;
-                break;
+        event.stopPropagation(); // Stop the event from propagating
+        // VS has twelve places: move XY, Y, Z, A, B, C then jog XY, Y, Z, A, B, C.
+        // The two Y places are place holders (XY sets Y); nothing is sent to them here.
+        var vsPlace = {
+            formatted_movexy_speed: 1,
+            formatted_movez_speed: 3,
+            formatted_movea_speed: 4,
+            formatted_moveb_speed: 5,
+            formatted_movec_speed: 6,
+            formatted_jogxy_speed: 7,
+            formatted_jogz_speed: 9,
+            formatted_joga_speed: 10,
+            formatted_jogb_speed: 11,
+            formatted_jogc_speed: 12
+        };
+        var place = vsPlace[this.id];
+        if (!place) {
+            return;
         }
+        var thisSpeedCmd = 'VS' + new Array(place + 1).join(',') + this.value;
         var mult_cmds = [thisSpeedCmd, 'SV'].join("\n");
         fabmo.runSBP(mult_cmds);
         console.log("changed speeds ...");
-        updateSpeedsFromEngineConfig();
+        // No refresh of the boxes here: the command has not run yet, so the saved values are still
+        // the old ones and the box just changed would show its old value again for a moment. The
+        // status report that follows the run brings the new values (status handler below).
     });
 
     // #cmd-input is readonly so the browser never treats keystrokes here as text entry;
@@ -304,6 +313,15 @@ $(document).ready(function () {
     $("#cmd-input").on("pointerdown", function (event) {
         var pointerType = event.pointerType || (event.originalEvent && event.originalEvent.pointerType);
         if (pointerType === "touch" || pointerType === "pen") {
+            // The line may already hold focus as a readonly field (focus is now handed to it when the
+            // app is shown and when the frame regains the keyboard). Let it go first, so that this
+            // touch focuses it afresh as an editable field: that is how it always reached the
+            // on-screen keyboard before. (Its Enter key is a separate matter: enterkeyhint="go" on the
+            // field in index.html. Without it Android makes Enter a "Next" key whenever another input
+            // is showing, e.g. the Default Speeds, and jumps there instead of running the command.)
+            if (this.readOnly && document.activeElement === this) {
+                this.blur();
+            }
             $(this).removeAttr("readonly");
         } else {
             $(this).attr("readonly", true);
@@ -315,41 +333,53 @@ $(document).ready(function () {
         $(this).attr("readonly", true);
     });
 
-    // A readonly field shows no text caret, so draw our own (#cmd-caret, blink is in style.css).
-    // It sits at the field's (invisible but real) selection position, so clicking in the line,
-    // arrow keys, etc. still say where the next character goes.
+    // The command line's text caret is our own (#cmd-caret, looks are in style.css); the native one
+    // is hidden while the field is readonly. #cmd-caret is a transparent box laid exactly over the
+    // field with the same font/padding/border, holding an invisible copy of the text ahead of the
+    // field's (real) selection position followed by the caret bar -- so the browser's own text
+    // layout puts the bar where the next character goes, with nothing to measure or get wrong.
     var cmdInputEl = document.getElementById("cmd-input");
-    var cmdCaretEl = document.createElement("span");
-    var cmdMeasureCtx = document.createElement("canvas").getContext("2d");
+    var cmdCaretEl = document.createElement("div");
+    var cmdCaretLead = document.createElement("span");
+    var cmdCaretBar = document.createElement("span");
     cmdCaretEl.id = "cmd-caret";
+    cmdCaretEl.setAttribute("aria-hidden", "true");
+    cmdCaretLead.className = "cmd-caret-lead";
+    cmdCaretBar.className = "cmd-caret-bar";
+    cmdCaretEl.appendChild(cmdCaretLead);
+    cmdCaretEl.appendChild(cmdCaretBar);
     cmdInputEl.parentNode.insertBefore(cmdCaretEl, cmdInputEl.nextSibling);
 
-    function updateCmdCaret() {
+    function updateCmdCaret(event) {
         var el = cmdInputEl;
-        if (document.activeElement !== el || !el.readOnly || el.selectionStart !== el.selectionEnd) {
+        // Show only while the line really has the keyboard. activeElement alone is not enough: it
+        // still names the field after focus moves out of this app's frame (to the dashboard, another
+        // window ...), so also go by the blur event itself and by document.hasFocus().
+        if ((event && event.type === "blur") || document.activeElement !== el || !document.hasFocus() ||
+            !el.readOnly || el.selectionStart !== el.selectionEnd) {
             cmdCaretEl.style.display = "none";       // not in the line, native caret (touch), or a selection showing
             return;
         }
         var cs = window.getComputedStyle(el);
-        var text = el.value.slice(0, el.selectionStart);
-        if (cs.textTransform === "uppercase") { text = text.toUpperCase(); }
-        cmdMeasureCtx.font = cs.fontStyle + " " + cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
-        var x = parseFloat(cs.paddingLeft) + cmdMeasureCtx.measureText(text).width - el.scrollLeft;
-        var h = Math.round(parseFloat(cs.fontSize) * 1.25);
-        if (x < 0 || x > el.clientWidth) {           // scrolled out of view on a long line
-            cmdCaretEl.style.display = "none";
-            return;
-        }
-        cmdCaretEl.style.left = (el.offsetLeft + el.clientLeft + x) + "px";
-        cmdCaretEl.style.top = (el.offsetTop + (el.offsetHeight - h) / 2) + "px";
-        cmdCaretEl.style.height = h + "px";
-        cmdCaretEl.style.display = "block";
-        cmdCaretEl.style.animation = "none";         // restart the blink so the caret is solid while typing
-        void cmdCaretEl.offsetWidth;
-        cmdCaretEl.style.animation = "";
+        var st = cmdCaretEl.style;
+        ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontStretch", "fontVariant", "fontKerning",
+            "fontFeatureSettings", "letterSpacing", "wordSpacing", "textTransform", "textIndent", "textRendering",
+            "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+            "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth"
+        ].forEach(function (prop) { st[prop] = cs[prop]; });
+        st.left = el.offsetLeft + "px";
+        st.top = el.offsetTop + "px";
+        st.width = el.offsetWidth + "px";
+        st.height = el.offsetHeight + "px";
+        cmdCaretLead.textContent = el.value.slice(0, el.selectionStart);
+        cmdCaretLead.style.marginLeft = (-el.scrollLeft) + "px";    // follow a long line's scroll; overflow clips it
+        st.display = "flex";
+        cmdCaretBar.style.animation = "none";        // restart the blink so the caret is solid while typing
+        void cmdCaretBar.offsetWidth;
+        cmdCaretBar.style.animation = "";
     }
     $("#cmd-input").on("focus blur mouseup keyup select scroll", updateCmdCaret);
-    $(window).on("resize", updateCmdCaret);
+    $(window).on("resize blur focus", updateCmdCaret);
     // The line is filled in from many places with $("#cmd-input").val(...); catch those too
     $.valHooks.text = {
         set: function (elem) {
@@ -671,7 +701,14 @@ $(document).ready(function () {
         globals.TOol_a = status.posa;
         globals.TOol_b = status.posb;
         globals.TOol_c = status.posc;
+        var leftManual = globals.FAbMo_state === "manual" && status.state !== "manual";
         globals.FAbMo_state = status.state;
+        if (leftManual) {
+            // Keypad just closed: put the cursor back in the command line. The dashboard hands keyboard
+            // focus back to this frame at the same moment (refocusAppFrame in main.js), but the line is
+            // not necessarily the frame's active element any more, so claim it here.
+            setTimeout(function () { setSafeCmdFocus(9); }, 0);
+        }
         globals.G2_stat = status.stat;                                           // 5 means "in motion"
         globals.usbDrive = status.usbDrive;                                      // ... get the USB drive state
 
@@ -802,11 +839,30 @@ $(document).ready(function () {
 });
 
     //** Try to restore CMD focus when there is a shift back to app
+    //   (card layout: not from a click into another field or into a card modal — see setSafeCmdFocus)
+    // Which side of the Shop Tool line the press is on is noted on the way down, before the press
+    // moves focus (see sb4ShopToolEngaged in sb_app.js)
+    document.addEventListener("pointerdown", function (e) {
+        sb4ShopToolEngaged = sb4InShopTool(e.target);
+    }, true);
+
+    // The file window is display only: a press there must not put focus (and a text cursor) in it.
+    // The click still goes on to #sbp-container (next camera view) and to the handler below.
+    $("#file_txt_area").attr("tabindex", "-1").on("mousedown", function (e) {
+        e.preventDefault();
+    });
+
     $(document).click(function (e) {
-        // Check if click was triggered on or within #menu_content
-        if ($(e.target).closest("#speed-panel").length > 0) {
-            return false;
-        } else if ($(e.target).closest("#insert-input").length > 0) {    //experimental to keep cursor in insert box
+        if (sb4IsTypingTarget(e.target)) {
+            return;
+        }
+        if (sb4ShopToolBusy()) {            // still at work in a Shop Tool
+            return;
+        }
+        if ($(e.target).closest(".ts-modal-backdrop, .ts-modal").length > 0) {
+            return;
+        }
+        if ($(e.target).closest("#insert-input").length > 0) {    //experimental to keep cursor in insert box
             return false;
         }
         setSafeCmdFocus(5);
@@ -814,12 +870,6 @@ $(document).ready(function () {
 
     //... this only helps a little with focus
     $(document).mouseenter(function (e) {
-        // Check if click was triggered on or within #menu_content
-        if ($(e.target).closest("#speed-panel").length > 0) {
-            return false;
-        } else if ($(e.target).closest("#speed-panel").length > 0) {
-            return false;
-        }
         setSafeCmdFocus(6);
     });
 
@@ -831,6 +881,13 @@ $(document).ready(function () {
         }
     });
 
+    //... and when the keyboard comes to this app's frame by itself: on arriving from another app (the
+    //    dashboard hands focus to the app it has just shown) or after a dashboard dialog. The wait lets
+    //    a press that brought the focus land first, so a field that was clicked keeps it.
+    $(window).on("focus", function () {
+        setTimeout(function () { setSafeCmdFocus(10); }, 0);
+    });
+
     //** Try to restore CMD focus when there is a shift back to app
     $(document).keydown(function (e) {
         switch (event.which) {
@@ -839,65 +896,26 @@ $(document).ready(function () {
                 $('#cmd-input').val("");
                 $("#cmd-help").css("visibility","hidden");
                 //event.preventDefault();
+                // ESC always comes back to the command line, out of a Shop Tool too. From inside a
+                // field it only cancels that entry (the field's own handler); a second ESC comes here.
+                if (!sb4IsTypingTarget(e.target)) {
+                    sb4ShopToolEngaged = false;
+                    setTimeout(function () { setSafeCmdFocus(11); }, 0);
+                }
                 break;
             default:
                 break;
         }
     });
 
-    // ** Process Macro Box Keys
-    $("#cut_part_call").click(function () {
-        window.getaFile("FP");
-        // curFile = "";                           // ... clear out after running
-        // curFilename = "";
-        // $("#fi_cur_info").text("");
-        // $('#file').val('');
-        // $('#file').trigger('click');
-    });
-
-    $("#to_job_manager").click(function () {
-        // launch the fabmo job manager app
-        fabmo.launchApp('job-manager', {});
-    });
-
-    $("#cmd_button1").click(function () {
-        console.log('got first cmd');
-        sendCmd("JH");
-    });
-
-    $("#cmd_button2").click(function () {
-        console.log('got second cmd');
-        sendCmd("ZZ");
-    });
-
-    $("#cmd_button3").click(function () {
-        console.log('got second cmd');
-        sendCmd("C79");
-    });
-
-    $("#first_macro_button").click(function () {
-        console.log('got firstMacro');
-        sendCmd("C3");
-    });
-
-    $("#second_macro_button").click(function () {
-        console.log('got secondMacro');
-        sendCmd("C2");
-    });
-
-    $("#third_macro_button").click(function () {
-        console.log('got thirdMacro');
-        sendCmd("C5");
-    });
-
-    $("#fourth_macro_button").click(function () {
-        console.log('got fourthMacro');
-        sendCmd("C10");
-    });
-
-    $("#fifth_macro_button").click(function () {
-        console.log('got fifthMacro');
-        sendCmd("C211");
+    // ** Homed indicators on the Machine card's Home XY / Home Z buttons
+    //    (the old left-panel workflow buttons are gone; the Machine card's buttons replace them).
+    //    Bound directly on the glyphs so the click never reaches the button's own
+    //    delegated handler in cards.js (which would run C3 / C2).
+    $(".sb4-homed-ind").on("click", function (event) {
+        event.stopPropagation();
+        event.preventDefault();
+        cycleHomedIndicator($(this).attr("data-axis"));
     });
 
     document.onmousewheel = function () { stopWheel(); } /* IE7, IE8 */  // BLOCK regular mouse wheel
@@ -943,28 +961,7 @@ $(document).ready(function () {
     //     }
     // });
 
-    // ** Allow editing of Fill-In parameters and paste usably into Command Line ready to run
-    $('#fi_container').on('change', '.fi_val', function () { // re-enter on each change in fill-in box
-        let thisCurCmd = ($("#cmd-input").val()).substring(0,2);
-        let thisFullCmd = "";
-
-        for (let index = 1; index < cmds[thisCurCmd].params.length; index++) {   //try to fix extra cmd
-            let thisValue = "";
-            let theFieldName = ("fi_" + index) ;  // can also get from id
-            if ($("#" + theFieldName).val()) {thisValue = $("#" + theFieldName).val()};     
-            thisFullCmd += thisValue + ", ";
-        };
-
-        //console.log(thisCurCmd + ", " + thisFullCmd);
-        $("#cmd-input").val(thisCurCmd + ", " + thisFullCmd);  // updated command line
-        ////## per above, this is not working as expected
-        // Check if the change was triggered by the Enter key
-        if (enterKeyPressed) {
-            $("#cmd-input").focus();  // Set focus to #cmd-input
-            enterKeyPressed = false;  // Reset the flag
-        }
-
-    });
+    // ** Editing of Fill-In parameters (and pasting them usably into the Command Line, ready to run) is in fill_in.js
 
     // Just for testing stuff ... 
     $("#other").click(function () {
@@ -1026,7 +1023,7 @@ $(document).ready(function () {
 
     $(document).on('opened.fndtn.reveal', '[data-reveal]', function () {   // NOW "OPENED"
         if ($(this).context.id === "fi-modal") {
-            $("#fi_1").focus();
+            $("#fi-modal .fi-field").first().focus();   // first parameter shown (not always #fi_1)
         }
       });
 

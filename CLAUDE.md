@@ -29,9 +29,10 @@ for the platform picture, team conventions, and safety rules. Read those first.
 | `runtime/gcode/`, `runtime/manual/`, `runtime/idle.js`, `runtime/passthrough/` | other runtimes |
 | `runtime/output_policy.js`, `output_triggers.js`, `bounds.js` | output masking, triggers, table limits |
 | `routes/` | HTTP + websocket (`websocket.js` broadcasts `status` and `change` events) |
+| `ai_chat.js`, `ai_chat/` | the Assistant app's engine side — see "AI chat" below |
 | `snapshots.js` | named settings restore points — see "Snapshots" below |
 | `dashboard/static/js/main.js`, `libs/fabmoui.js`, `libs/fabmoapi.js`, `libs/fabmo.js` | dashboard shell, DRO/status rendering, client API |
-| `dashboard/apps/*.fma/` | system apps (unzipped): editor, job_manager, previewer, configuration, sb4, tool_status, macro_manager, profile_designer, network_manager, video, selftest… |
+| `dashboard/apps/*.fma/` | system apps (unzipped): editor, job_manager, previewer, configuration, sb4, macro_manager, profile_designer, network_manager, video, selftest… |
 | `profiles/fabmo-profile-*/` | per-machine profiles: `config/*.json`, `macros/macro_N.sbp` |
 | `firmware/` | G2core `.bin` files shipped with the engine; `BOSSA/` flashes them |
 | `pendant/`, `spindles/`, `network/` | pendant drivers, VFD/spindle drivers (Modbus), networking. `spindle1.js` + `spindles/vfd_probe.js`: the installed VFD profile is `/fabmo-def/spindle1_settings.json` (never in `/fabmo/spindles/`); templates in `spindles/spindle-VFD-data/`. Auto-detect runs on first/clean start and first start after an update; see `machine.startAccessories` |
@@ -91,6 +92,85 @@ export/import) remain server-side but have no UI. After editing the app's
 `index.html`, copy it to `/opt/fabmo/approot/approot/configuration.fma/` —
 the approot only rebuilds on engine version change or debug mode.
 
+## Remote support
+
+A customer can let a ShopBot technician connect for two hours over Tailscale.
+The session itself (tunnel, firewall, expiry, the code from the broker) is the
+updater's — see FabMo-Updater `support/README.md`. The engine adds what the
+customer sees: `support.js`, `routes/support.js` (relay to the updater over
+loopback), the controls in the configuration app (General tab, Software;
+`js/remote_support.js`), the dashboard marker (`support_banner.js`), the same
+controls on the startup page (`boot_splash.html`), and an audit log in
+`/opt/fabmo-support/audit.log`.
+
+Rules that must stay true:
+- "Is this the technician?" is decided from the socket's real peer address
+  (`support.isTunnelAddress`), never `X-Forwarded-For` or
+  `util.getClientAddress`.
+- Opening a session, Grant Full Access and allowing motion are refused from
+  the tunnel and from pages on other sites (`refusedAsNotLocal`). The relay
+  to the updater comes from loopback, so the updater cannot make that check
+  for the engine.
+- A technician cannot move the machine until the customer allows it
+  (`support.isMotionRequest` / `isMotionCode`); stop, pause and quit are
+  never blocked. A new route or socket message that can cause motion must be
+  added to those lists.
+- State reaches the dashboard by `machine.emit("change", "support")`. No
+  client polling.
+
+## Tool finder
+
+`find_my_tool.js` posts the tool's name and private IPv4 addresses to the
+finder service on labs (`https://labs.shopbottools.com/find`, repo
+`fabmo-tool-finder`) every five minutes and when its addresses change, so the
+"find my tool" page can list it for people behind the same public address.
+Engine config `find_my_tool` ("on"/"off"; General tab, "Tool Finder") turns it
+off; `find_my_tool_url` points it at a test copy. Only private addresses may be
+sent, never 192.168.44.1 / 192.168.42.1 or a tunnel address. The page probes
+`GET /network/identity`, which must stay reachable without sign-in.
+
+## Sending diagnostic logs
+
+General tab → Logging → "Send Logs to ShopBot Support"
+(`configuration.fma/js/send_diagnostics.js`). `POST /log/bundle/send` builds
+the same zip as `GET /log/bundle` and uploads it (`support_inbox.js`) to the
+inbox service on labs (`https://labs.shopbottools.com/support-inbox`, repo
+`fabmo-support-inbox`), which emails it to support@shopbottools.com. If the
+tool cannot reach labs the route answers `sent: false` with a `relay_url` and
+the browser uploads the zip itself; if that fails too the zip is downloaded.
+Engine config `support_inbox_url` points it at a test copy.
+
+The bundle's `network-snapshot.txt` comes from `network_diagnostics.js`:
+Ethernet link-change count, wifi channel/signal/power saving, DHCP mode and
+leases, NetworkManager/wifi/kernel logs with times, and when browsers
+connected and dropped with socket.io's reason (`noteClient`, called from
+`routes/websocket.js`). It must not include wifi passwords, the list of
+visible or remembered networks, or full hardware addresses.
+
+## AI chat (Assistant app)
+
+The person talks to their own AI command-line program (Claude Code) in a chat
+page and it runs the machine through the engine's API. `ai_chat.js` starts the
+program and relays it, `routes/ai_chat.js` is `/ai/*`, `ai_chat/fabmo_mcp.js`
+is the machine tools, `ai_chat/workspace/` the shipped guidance and recipes,
+`dashboard/apps/ai_chat.fma` the page; `doc/ai_chat.md` has the rest. The
+program runs as the login user, never root, and FabMo never touches its
+sign-in. The tools only call ordinary engine routes over loopback, so every
+check applies; do not add one that goes round a check. `/ai/*` needs a
+signed-in user who is not an operator and is refused from the support tunnel.
+In the default mode a call that moves the machine or changes a setting is
+asked about in the chat; stop and pause never are. A verified Loom or
+Toolpaths design is shown as a card to approve before it is queued. A Loom
+design with controls can be installed as a dashboard app (`ai_chat/loom_app/`
+is the shared page; `routes/loom_app.js`, `/loomapp/*`, is what it calls -
+open to operators, so it only rebuilds an installed design with new control
+values and hands back its program). On a machine with the scanner head the
+assistant can send the head camera to look at a spot and get a picture with
+coordinates (`look_at`, `picture_with_coordinates`, `find_camera_sight`; the
+geometry is `scanner/sight.py`, served by the scan daemon's `/camera/*`).
+Those tools move X and Y only through `POST /code`, never Z, and never switch
+the burning laser on.
+
 ## Status pipeline (G2 → browser) — the classic silent failure
 
 ```
@@ -119,7 +199,7 @@ The pattern for a push is `machine.emit("change", "<topic>")` as in
   runtime special-cases it (opensbp.js ~L745, ~L2397, ~L3396). It is being
   cleaned up; avoid touching that path incidentally.
 - Tool-number variables: canonical `$SB_TOOLCURRENT`; legacy `$ATC.TOOLIN`
-  (ATC macros, tool_status app), `$TOOL_IN`, `&CURRENT_TOOL` (diagnostics).
+  (ATC macros, Console app cards), `$TOOL_IN`, `&CURRENT_TOOL` (diagnostics).
   Reconciliation is a tracked issue; don't rename in passing.
 - Macro 201 runs before the first file and initializes persistent variables.
 - Tool-change macros: 9 (manual), 71/72/75 (ATC, dtatc profile).
@@ -131,8 +211,11 @@ package zipped. `sb4.fma` here is the single source of truth (decided Oct
 2026); the old standalone repo `fabmo-sb-sb4-desktop-app` is retired — do not
 sync to or from it. Bump the version in its `package.json` when changing it.
 To test Sb4-only edits without a webpack rebuild, copy the changed files to
-`/opt/fabmo/approot/approot/sb4.fma/` and hard-reload. Newer beta apps
-(tool_status, probe_logger, profile_designer, segment_optimizer, hello-i18n)
+`/opt/fabmo/approot/approot/sb4.fma/` and hard-reload. The old tool_status
+app ("FabMo Dashboard") is retired (Dec 2026): its cards live on in
+`sb4.fma/js/cards.js`, and its `tool_status.*` translation keys are still
+used there — do not rename or delete that namespace. Newer beta apps
+(probe_logger, profile_designer, segment_optimizer, hello-i18n)
 also have their source of truth here.
 
 ## Do not, without an explicit ask

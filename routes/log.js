@@ -171,6 +171,65 @@ var clearLog = function (req, res, next) {
     next();
 };
 
+// Settings files that go into the diagnostic bundle under config/. Support
+// needs these to read a log: which inputs are Limit/Stop, whether limits are
+// on, the stored $variables, what G2 was last told. Deliberately a fixed
+// list: user.json (password hashes) and auth_secret never leave the tool.
+var BUNDLE_CONFIG_FILES = [
+    "machine.json",
+    "g2.json",
+    "opensbp.json",
+    "instance.json",
+    "macros_meta.json",
+    "engine.json",
+    "updater.json",
+];
+// Only these can hold credentials (engine password, saved wifi networks);
+// they go in only after redaction, never as raw text.
+var BUNDLE_CONFIG_REDACTED = { "engine.json": true, "updater.json": true };
+var SENSITIVE_KEY = /pass|secret|token|psk|credential|wifi_networks|^key$|_key$/i;
+
+// Copy of a settings object with anything that could be a credential replaced.
+function redactConfig(value) {
+    if (Array.isArray(value)) {
+        return value.map(redactConfig);
+    }
+    if (value && typeof value === "object") {
+        var out = {};
+        Object.keys(value).forEach(function (k) {
+            out[k] = SENSITIVE_KEY.test(k) ? "[removed]" : redactConfig(value[k]);
+        });
+        return out;
+    }
+    return value;
+}
+
+// Add the settings files to the zip. A file that is not valid JSON goes in
+// as-is (that damage is itself the finding) unless it is one that can hold
+// credentials, which is then left out and noted.
+function addConfigToBundle(zip, configDir, skipped) {
+    BUNDLE_CONFIG_FILES.forEach(function (name) {
+        var text;
+        try {
+            text = fs.readFileSync(path.join(configDir, name), "utf8");
+        } catch (e) {
+            if (e.code !== "ENOENT") {
+                skipped.push("config/" + name + " (" + e.message + ")");
+            }
+            return;
+        }
+        if (BUNDLE_CONFIG_REDACTED[name]) {
+            try {
+                text = JSON.stringify(redactConfig(JSON.parse(text)), null, 2);
+            } catch (e) {
+                skipped.push("config/" + name + " (not valid JSON; left out because it can hold passwords)");
+                return;
+            }
+        }
+        zip.addFile("config/" + name, Buffer.from(text));
+    });
+}
+
 /**
  * @apiGroup Log
  * @api {get} /log/bundle Download diagnostic bundle
@@ -178,14 +237,15 @@ var clearLog = function (req, res, next) {
  *   problem (notably G2 disconnects): every file in the log directory —
  *   including the fabmo-g2-disconnect-* log/flight/system captures — plus
  *   the CURRENT in-memory log buffer and a fresh system snapshot taken at
- *   download time. The customer clicks one button in the config app and
+ *   download time, and the settings files under config/ (passwords,
+ *   saved wifi networks and the user list are left out). The customer clicks one button in the config app and
  *   emails the resulting file.
  */
-var getLogBundle = function (req, res, next) {
+// Build the diagnostic zip. callback(err, {filename, buffer})
+function buildLogBundle(callback) {
     var AdmZip = require("adm-zip");
     var diagnostics = require("../diagnostics");
     var config = require("../config");
-    var routeLog = log.logger("routes");
 
     diagnostics.captureSystemSnapshot(function (snapErr, snapshotText) {
         try {
@@ -204,6 +264,38 @@ var getLogBundle = function (req, res, next) {
             });
             zip.addFile("current-log.txt", Buffer.from(log.getLogBuffer() || ""));
             zip.addFile("system-snapshot-now.txt", Buffer.from(snapshotText || "snapshot failed"));
+            // How manual jog gestures have been ending (lost-release
+            // backstops firing); the per-event history is the
+            // manual-gesture-anomalies.log picked up from the log dir above.
+            try {
+                zip.addFile(
+                    "manual-gestures.txt",
+                    Buffer.from(require("../runtime/manual/gesture_log").summary())
+                );
+            } catch (e) {
+                skipped.push("manual-gestures.txt (" + e.message + ")");
+            }
+            // Pi supply dips and engine/Pi restarts; the history across
+            // reboots is power-events.log, picked up from the log dir above.
+            try {
+                zip.addFile("power-events.txt", Buffer.from(require("../power_log").summary()));
+            } catch (e) {
+                skipped.push("power-events.txt (" + e.message + ")");
+            }
+            // The settings the log was produced under (credentials removed).
+            try {
+                addConfigToBundle(zip, config.getDataDir("config"), skipped);
+            } catch (e) {
+                skipped.push("config/ (" + e.message + ")");
+            }
+            // Which machine profile this tool was assigned.
+            try {
+                zip.addFile("config/fabmo-def.json", fs.readFileSync("/fabmo-def/fabmo-def.json"));
+            } catch (e) {
+                if (e.code !== "ENOENT") {
+                    skipped.push("config/fabmo-def.json (" + e.message + ")");
+                }
+            }
             if (skipped.length) {
                 zip.addFile("bundle-warnings.txt", Buffer.from("Files skipped:\n" + skipped.join("\n")));
             }
@@ -217,28 +309,138 @@ var getLogBundle = function (req, res, next) {
             }
             var stamp = new Date().toISOString().replace(/[:T]/g, "-").slice(0, 16);
             var filename = "fabmo-diagnostics-" + machineName + "-" + stamp + ".zip";
-            var buffer = zip.toBuffer();
-            routeLog.info("Serving diagnostic bundle " + filename + " (" + buffer.length + " bytes)");
-            res.writeHead(200, {
-                "Content-Type": "application/zip",
-                "Content-Disposition": 'attachment; filename="' + filename + '"',
-                "Content-Length": buffer.length,
+            // Network state and history: link drops, wifi, DHCP mode, and when
+            // browsers connected and dropped (network_diagnostics.js).
+            require("../network_diagnostics").captureNetworkSnapshot(function (netErr, networkText) {
+                try {
+                    zip.addFile("network-snapshot.txt", Buffer.from(networkText || "network snapshot failed"));
+                    callback(null, { filename: filename, buffer: zip.toBuffer() });
+                } catch (e) {
+                    callback(e);
+                }
             });
-            res.write(buffer);
-            res.end();
-            next();
         } catch (e) {
-            routeLog.error("Could not build diagnostic bundle: " + e.message);
-            res.json({ status: "error", message: "Could not build diagnostic bundle: " + e.message });
-            next();
+            callback(e);
         }
+    });
+}
+
+var getLogBundle = function (req, res, next) {
+    var routeLog = log.logger("routes");
+    buildLogBundle(function (err, bundle) {
+        if (err) {
+            routeLog.error("Could not build diagnostic bundle: " + err.message);
+            res.json({ status: "error", message: "Could not build diagnostic bundle: " + err.message });
+            return next();
+        }
+        routeLog.info("Serving diagnostic bundle " + bundle.filename + " (" + bundle.buffer.length + " bytes)");
+        res.writeHead(200, {
+            "Content-Type": "application/zip",
+            "Content-Disposition": 'attachment; filename="' + bundle.filename + '"',
+            "Content-Length": bundle.buffer.length,
+        });
+        res.write(bundle.buffer);
+        res.end();
+        next();
     });
 };
 
+/**
+ * @apiGroup Log
+ * @api {post} /log/bundle/send Send the diagnostic bundle to ShopBot support
+ * @apiDescription Builds the same zip as GET /log/bundle and uploads it to the
+ *   support inbox on labs, which emails it to support. Body: {name, email,
+ *   note}, all optional. Always answers "success"; `data.sent` says whether
+ *   the tool got it there. When it did not (`sent: false`, typically no
+ *   internet on the tool's side), `data.relay_url` is where the browser can
+ *   upload the zip itself.
+ */
+var sendLogBundle = function (req, res, next) {
+    var config = require("../config");
+    var inbox = require("../support_inbox");
+    var routeLog = log.logger("routes");
+    var body = req.body && typeof req.body === "object" ? req.body : req.params || {};
+
+    buildLogBundle(function (err, bundle) {
+        if (err) {
+            routeLog.error("Could not build diagnostic bundle: " + err.message);
+            res.json({ status: "error", message: "Could not build diagnostic bundle: " + err.message });
+            return next();
+        }
+        var version = "";
+        try {
+            version = (require("../engine").version || {}).number || "";
+        } catch (e) {
+            // a nicety
+        }
+        var target;
+        try {
+            target = inbox.uploadUrl(config.engine.get("support_inbox_url"), {
+                machine: config.engine.get("machine_name"),
+                engine_id: config.engine.get("engine_id"),
+                version: version,
+                name: body.name,
+                email: body.email,
+                note: body.note,
+                filename: bundle.filename,
+            });
+        } catch (e) {
+            res.json({ status: "error", message: "Could not address the support inbox: " + e.message });
+            return next();
+        }
+        inbox.upload(target, bundle.buffer, function (sendErr) {
+            if (sendErr) {
+                routeLog.info("Diagnostic bundle not sent by the tool (" + sendErr.message + "); the browser may try");
+                res.json({
+                    status: "success",
+                    data: { sent: false, reason: sendErr.message, relay_url: target, filename: bundle.filename },
+                });
+            } else {
+                routeLog.info("Diagnostic bundle " + bundle.filename + " sent to ShopBot support");
+                res.json({ status: "success", data: { sent: true, filename: bundle.filename } });
+            }
+            next();
+        });
+    });
+};
+
+// What a diagnosis starts from, in one read: the Pi's power events, the last
+// of the flight recorder (the traffic with the motion controller), and which
+// saved logs there are. Read-only; used by the Assistant's machine tools.
+var getDiagnostics = function (req, res, next) {
+    var out = {};
+    try {
+        out.power = require("../power_log").summary();
+    } catch (e) {
+        out.power = "not available (" + e.message + ")";
+    }
+    try {
+        var flight = log.getFlightLog() || {};
+        var records = flight.records || [];
+        out.flight = { info: flight.info, records: records.slice(-150), total: records.length };
+    } catch (e) {
+        out.flight = { error: e.message };
+    }
+    try {
+        var dir = require("../config").getDataDir("log");
+        out.saved_logs = fs.readdirSync(dir).sort().slice(-20);
+    } catch (e) {
+        out.saved_logs = [];
+    }
+    res.json({ status: "success", data: out });
+    next();
+};
+
 module.exports = function (server) {
+    server.get("/log/diagnostics", getDiagnostics);
     server.get("/log", getLog);
     server.post("/log/save", saveLog);
     server.del("/log", clearLog);
     server.get("/flight", getFlightLog);
     server.get("/log/bundle", getLogBundle);
+    server.post("/log/bundle/send", sendLogBundle);
 };
+
+// For tests.
+module.exports.redactConfig = redactConfig;
+module.exports.addConfigToBundle = addConfigToBundle;

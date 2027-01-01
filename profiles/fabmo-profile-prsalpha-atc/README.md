@@ -9,4 +9,4 @@ Macros are the universal Desktop set plus the ATC add-ons (see
 fabmo-macros-dt-main base/ and max-atc-ADD/); per-machine values are
 carried in the profile's standard variables.
 
-Bundled apps: ShopBot-Sb4, Tool Status, SmoothSketch.
+Bundled apps: SmoothSketch. (The Console app ships with the engine as a system app, so profiles do not carry a copy.)

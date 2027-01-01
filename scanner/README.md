@@ -198,6 +198,26 @@ Checked only against simulated frames (dot centres within 0.2 px after lens
 correction; identical to the app's finder on the same picture). Not yet run
 on the real camera.
 
+### Pictures that know where they are (Jan 2027)
+
+`sight.py` holds where the camera looks relative to a head (the bit, or the
+burning laser): `point = head position + offset + A.(pixel from centre)`,
+kept per head in `sight.json`. It is solved from several views of one mark
+that head made, so it needs neither `mount.json` nor the puck; `camera.json`
+lets the scale follow a change of head height. Routes (no motion, no laser):
+
+| Route | Returns |
+|---|---|
+| `GET /camera/sight` | What is kept, and whether the lens is calibrated. |
+| `GET /camera/placed` | A fresh picture as `jpeg_base64` with its `placement` (centre, 2x2 matrix, scale, what it covers, in machine units), the machine's grid drawn in (`grid=0` leaves it out), and with `dots=1` the round dark marks as table coordinates. `head=`, `surface_z=`, `max=`, `dia=`. **412** when that head's sight has not been found. |
+| `GET /camera/aim?x=&y=` | Where the head goes for the picture's centre to be on x, y. |
+| `POST /camera/sight` | `{head, mark:{x,y}, views:[{x,y,u,v}], unit, z_above, size}`: solve and keep. |
+
+The Assistant's `find_camera_sight`, `look_at` and
+`picture_with_coordinates` (`ai_chat/fabmo_mcp.js`) are the users; the moving
+is theirs, through the engine. `python3 test_sight.py` checks the arithmetic
+and the grid on made-up pictures. Not yet run on the real camera.
+
 ## Checking a cut against its toolpath (Dec 2026, measuring half only)
 
 `cutcheck.py` measures the groove along a toolpath centreline in a processed

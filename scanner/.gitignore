@@ -17,3 +17,4 @@ mount_side.json
 *.so
 puck.json
 mount_history.json
+sight.json

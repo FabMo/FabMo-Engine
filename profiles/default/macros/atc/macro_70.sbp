@@ -15,6 +15,22 @@
 $sb_standard_variables_PRESENT := 0								  ' Define presence-test variable if it does not exist
 IF $sb_standard_variables_PRESENT == 0 THEN GOSUB no_variables    ' Every macros should check
 
+&PRESENT_UNITS = %(25)                  ' Save the UNIT TYPE that this macro is DEFINED IN
+IF $sb_varTableUNITS == "MM" THEN GOTO SetMETRIC  ' We need to define the UNIT type that this table data is provided in
+    SetINCH:
+        SU, "in"                        ' FORCE CURRENT UNIT to INCH to read values below
+        GOTO SetUniversalUnits
+    SetMETRIC:
+        SU, "mm"                        ' FORCE CURRENT UNIT to MM to read values below
+        GOTO SetUniversalUnits
+SetUniversalUnits:
+
+IF $ATC.Type = 6 THEN GOSUB PRS5_ATC
+IF $ATC.Type = 7 THEN GOSUB DT_ATC
+IF $ATC.Type = 8 THEN GOSUB PRS_CATC
+END
+
+DT_ATC:
 $ATC.ToolIn := 0                                    ' ATC system persistent tool loaded
 $ATC.numClips := 7
 $ATC.Status := 0
@@ -34,16 +50,8 @@ $DrawbarDelay = 0.75
 
 
 ' UNIVERSAL UNIT VARIABLES =========================================================================================================
-&PRESENT_UNITS = %(25)                  ' Save the UNIT TYPE that this macro is DEFINED IN
-IF $sb_varTableUNITS == "MM" THEN GOTO SetMETRIC  ' We need to define the UNIT type that this table data is provided in
-    SetINCH:
-        SU, "in"                        ' FORCE CURRENT UNIT to INCH to read values below
-        GOTO SetUniversalUnits
-    SetMETRIC:
-        SU, "mm"                        ' FORCE CURRENT UNIT to MM to read values below
-        GOTO SetUniversalUnits
 
-SetUniversalUnits:
+
     $atcUU[].MaxDepth := -0.02
     $atcUU[].PlateOffset := -2
     $atcUU[].zZero_X := 1
@@ -91,10 +99,217 @@ SetUniversalUnits:
 
 SU, &PRESENT_UNITS                      ' Restore original unit type after defining Universal Units    
 
-END
+RETURN
+
+PRS5_ATC:
+&Debug = 0
+&Error = 0
+$ATC.ToolIn := 0
+$ATC.numClips := 11
+$ATC.Status := 0
+$ATC.Dropped := 0
+$ATC.Type = 6
+
+$unitMultiplier = 1
+IF %(25)== 0 THEN GOTO SETUPVALUES
+$unitMultiplier = 25.4
+SETUPVALUES:
+'Initial Values
+$ATCUU[].MaxDepth := -0.02
+$ATCUU[].PlateOffset := -2
+$toolsUU[0][].X = 0
+$toolsUU[0][].Y = 0
+$toolsUU[0][].Z = 0
+$toolsUU[0][].H = -5
+$toolsUU[1][].X := 100.8565
+$toolsUU[1][].Y := 5.4255
+$toolsUU[1][].Z := -7.104
+$toolsUU[1][].H := -5
+$toolsUU[2][].X := 100.858
+$toolsUU[2][].Y := 10.0825
+$toolsUU[2][].Z := -7.081
+$toolsUU[2][].H := -5
+$toolsUU[3][].X := 100.783
+$toolsUU[3][].Y := 14.7665
+$toolsUU[3][].Z := -7.117
+$toolsUU[3][].H := -5
+$toolsUU[4][].X := 100.8065
+$toolsUU[4][].Y := 19.4365
+$toolsUU[4][].Z := -7.129
+$toolsUU[4][].H := -5
+$toolsUU[5][].X := 100.819
+$toolsUU[5][].Y := 24.111
+$toolsUU[5][].Z := -7.135
+$toolsUU[5][].H := -5
+$toolsUU[6][].X := 100.823
+$toolsUU[6][].Y := 28.7835
+$toolsUU[6][].Z := -7.107
+$toolsUU[6][].H := -5
+$toolsUU[7][].X := 100.8335
+$toolsUU[7][].Y := 33.4125
+$toolsUU[7][].Z := -7.09
+$toolsUU[7][].H := -5
+$toolsUU[8][].X := 100.845
+$toolsUU[8][].Y := 38.1025
+$toolsUU[8][].Z := -7.091
+$toolsUU[8][].H := -5
+$toolsUU[9][].X := 100.843
+$toolsUU[9][].Y := 42.7835
+$toolsUU[9][].Z := -7.096
+$toolsUU[9][].H := -5
+$toolsUU[10][].X := 100.857
+$toolsUU[10][].Y := 47.4435
+$toolsUU[10][].Z := -7.111
+$toolsUU[10][].H := -5
+$toolsUU[11][].X := 100.861
+$toolsUU[11][].Y := 52.129
+$toolsUU[11][].Z := -7.09
+$toolsUU[11][].H := -5
+'Motion values
+$zSlowUU[] = 0.4
+$zFastUU[] = 0.75
+$zJogUU[] = 4.0
+
+$xySlowUU[] = 0.4
+$xyFastUU[] = 2.0
+$xyJogUU[] = 6.0
+
+$smallBackOffUU[] = 0.15
+$bigBackOffUU[] = 2.0
+
+'Inputs
+' ($ToolBar_Sensor is the tool bar input, normally 9 on the PRS5 ATC; $ToolBar_Status is the
+'  system variable that reads it, 50 + the input number. Macro 671 waits on it for the bar to lift.)
+$ZZero_Sensor = 1    'EXPOSE
+$X_Prox = 2			 'EXPOSE
+$Y_Prox = 3			 'EXPOSE
+$Z_Prox = 5			 'EXPOSE
+$ToolBar_Sensor = 9  'EXPOSE
+$Tool_Sensor = 7     'EXPOSE 
+$DrawBar_Sensor = 8  'EXPOSE
+
+$ZZero_Status = 51   'EXPOSE
+$X_Prox_Status = 53  'EXPOSE
+$Y_Prox_Status = 53  'EXPOSE
+$Z_Prox_Status = 53  'EXPOSE
+$ToolBar_Status = 59  'EXPOSE
+$Tool_Sensor_Status = 57  'EXPOSE
+$Drawbar_Sensor_Status = 58  'EXPOSE
+
+$X_State = 1  'EXPOSE
+$Y_State = 1  'EXPOSE
+$Z_State = 1  'EXPOSE
+
+'Outputs
+$DrawBar = 8 'EXPOSE
+$ToolBar = 3 'EXPOSE
+
+'Positions
+$manual_changeUU[].x = 0 'X location for manual tool changes  'EXPOSE
+$manual_changeUU[].y = 0 'Y location for manual tool changes  'EXPOSE
+
+
+'Toolbar parameters
+$ATC_X_Prox_ClearUU[] = -2.0 
+$TOOLBAR_LENGTHUU[] = 15
+$TOOL_OFFSETUU[] = 5
+$Transit_HeightUU[] = -1
+$clipPulloutUU[] = 0.75
+$atcUU[].clipSafe = 1.375
+$thClearanceUU[] = 0.5
+$DrawbarDelay = 0.75
+$DrawBar_Out = 8
+
+'Calibration parameters
+$ATC_holderHeightUU[] = 2.037
+$ATC_holderAlignmentHeightUU[] = 0.69
+$holder_radiusUU[] = .75
+$holder_wall_thicknessUU[] = .25
+$stylus_diaUU[] = .25
+$ToolBar_Probe_OffsetUU[] = 2
+$firstClipXUU[] = 100.5 'Location of first clip in X for calibration
+$firstClipYUU[] = 4.6 'Location of first clip in Y for calibration
+$firstClipZUU[] = 0.093 'Location of first clip in Z for calibration
+$safe_liftUU[] = 2
+$nextYUU[] = 6
+
+RETURN
+
+PRS_CATC:
+
+&error = 0
+&tool := 0                                          ' current local tool number request/in; typically read from file
+
+$sb_standard_variables_PRESENT := 0								  ' Define presence-test variable if it does not exist
+IF $sb_standard_variables_PRESENT == 0 THEN GOSUB no_variables    ' Every macros should check
+
+$ATC.ToolIn := 0                                    ' ATC system persistent tool loaded
+$ATC.numClips := 7
+$ATC.Status := 0
+$ATC.Dropped := 0
+$ATC.Type = 8
+
+'Inputs
+$ToolBar_Sensor = 6                                 ' Input number of ToolBar Sensor (e.g. #6 on DT-MAX)
+$Tool_Sensor = 7                                    ' Input number of Tool Presence Sensor (e.g. #7 on DT-MAX)
+$DrawBar_Sensor = 8                                 ' Input number of Drawbar Sensor (e.g. #8 on DT-MAX)
+$ToolBar_Status = $ToolBar_Sensor + 50              ' SysVar# to read ToolBar Sensor Status (r.g. 50 + #6 on DT-MAX)
+$Tool_Sensor_Status = $Tool_Sensor + 50             ' SysVar# to read Tool Presence Sensor Status (e.g. 50 + #7 on DT-MAX)
+$Drawbar_Sensor_Status = $DrawBar_Sensor + 50       ' SysVar# to read Drawbar Sensor Status (e.g. 50 + #8 on DT-MAX)
+'Outputs
+$DrawBar_OUT = 8                                    ' Output number to control Drawbar (e.g. #8 on DT-MAX)
+$DrawbarDelay = 0.75
+
+
+    $atcUU[].MaxDepth := -0.02
+    $atcUU[].PlateOffset := -2
+    $atcUU[].zZero_X := 1
+    $atcUU[].zZero_Y := 1
+    $atcUU[].zZero_YCorrection := -4.125
+    $atcUU[].clipSafe = 2          ' Spot in front of toolbar for pre ATC activity; moved from -1.75 to avoid prox
+
+    $ATC_X_Prox_ClearUU[] := -2.0 
+    $ATC_holderHeightUU[] := 1.575
+    $ATC_holderAlignmentHeightUU[] := 0.69
+    $holder_radiusUU[] := 0.56
+    $stylus_diaUU[] := .25
+    $toolsUU[0][].x := 0                ' Clip locations for tools;  0 (no tool) -- not really used but good to have defined
+    $toolsUU[0][].y := 0
+    $toolsUU[0][].z := 0
+    $toolsUU[0][].h := -5                ' We use h(H) for the measured length of the tool (offset distance to measurement plate); 
+    $toolsUU[1][].x := 0
+    $toolsUU[1][].y := 0
+    $toolsUU[1][].z := 0
+    $toolsUU[1][].h := -5
+  'Positions
+    $manual_changeUU[].x := 15          ' Location for manual tool change
+    $manual_changeUU[].y := 0
+  'Motion values
+    $zSlowUU[] = 0.4                   ' Speeds for approaching targets
+    $zFastUU[] = 0.75
+    $zJogUU[] = 3.0
+    $xySlowUU[] = 0.4
+    $xyFastUU[] = 2.0
+    $XYJOGUU[] = 8.0
+    $smallBackOffUU[] = 0.5
+    $bigBackOffUU[] = 2.0
+  'Toolbar parameters
+    $ToolBar_Probe_OffsetUU[] := 1.5
+    $TOOLBAR_LENGTHUU[] := 15
+    $TOOL_OFFSETUU[] := 3
+    $Transit_HeightUU[] := -1
+  'Calibration parameters
+    $firstClipUU[].x := 39.25           ' Location of first clip for calibration
+    $firstClipUU[].y := 4.875
+    $firstClipUU[].z := 3
+    $safe_liftUU[] := 1
+    $clipPulloutUU[] := 0.75            ' (Used?)
+    $thClearanceUU[] := 0.375
+
+SU, &PRESENT_UNITS                      ' Restore original unit type after defining Universal Units
+RETURN
 
 no_variables:
     CN,201
     RETURN
 END
-

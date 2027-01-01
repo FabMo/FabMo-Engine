@@ -8,6 +8,10 @@ var moment = require('../../../static/js/libs/moment.js');
 var Fabmo = require('../../../static/js/libs/fabmo.js');
 require('../../../static/js/libs/i18n.js');   // installs window.t / window.i18nReady / window.i18nApply
 var fabmo = new Fabmo;
+require('./remote_support.js')(fabmo);   // remote-support controls (General tab, Software)
+require('./send_diagnostics.js')(fabmo);  // send / download diagnostic logs (General tab, Logging)
+var Accessories = require('./accessories.js');   // Machine tab > Accessories
+var FieldGuard = require('./field_guard.js');    // fields in use are not refreshed
 
 // Having ABC operate differently than XYZ and G2 makes this axis overloaded with special cases
 // ... and using ips rather than G2's mps makes it even more complicated; lots of fussing here
@@ -53,7 +57,14 @@ var flattenObject = function(ob) {
   return toReturn;
 };
 
+var accessoriesUI = null;   // set once the page is ready
+
+// Fields the user is working on are not written by a refresh (field_guard.js)
+var fieldGuard = FieldGuard.create(document);
+
 function update() {
+  // settings changed elsewhere (an Axis Mode, say) can change what the Accessories cards say
+  if (accessoriesUI) accessoriesUI.reload();
   fabmo.getVersion(function(err, version) {
     switch(version.type) {
       case 'dev':
@@ -67,6 +78,16 @@ function update() {
         break;
     }
   });
+  var asked = fieldGuard.mark();
+  // Write a saved value into a field, unless the user is working on it
+  function setField($field, value) {
+    if (!$field.length || fieldGuard.held($field[0], asked)) { return; }
+    if ($field.is(':checkbox')) {
+      $field.prop('checked', !!value);
+    } else if ($field.val() !== String(value)) {   // writing moves the cursor, so only if it differs
+      $field.val(value);
+    }
+  }
   fabmo.getConfig(function(err, data) {
     if(err) {
       console.error(err);
@@ -86,36 +107,45 @@ function update() {
             input = $('#' + branchname + '-' + key);
             if(input.length) {
                 if (input.is(':checkbox')){
-                  if (v){
-                      input.prop( "checked", true );
-                  } else {
-                      input.prop( "checked", false );
-                  }
+                  setField(input, v);
                 } else {
                   if ( key != 'jogy_speed' &&  key != 'y_maxjerk' ) {    // ...ugly way to handle, per below
-                    input.val(String(v));                                // Most values updated here    
-                      
-                      if (key.substring(1,3) === 'fr') {                // Handle special case of feedrate values
-                          input.val((Math.round(String(v) * 100) / (60 * 100)));
-                      }  
-                    }
+                      var shown = String(v);                             // Most values updated here
+                      if (key.substring(1,3) === 'fr') {                 // Handle special case of feedrate values
+                          shown = Math.round(v * 100) / (60 * 100);
+                      } else if (key.substring(0,3) === 'jog') {         // ... and of jogs, displayed in units/sec
+                          shown = Math.round(v * decimals) / decimals;
+                      }
+                      setField(input, shown);
+                  }
                 }  
             }
-            // Handle special case of representing jogs in config manager display in units/sec
-            if ( key.substring(0,3) === 'jog' && key != 'jogy_speed') {
-                input.val((Math.round(String(v) * decimals) / decimals));
-            }    
             // Handle special case that some Y axis values are linked to X axis in FabMo
             // ... for Jog speed
             if ( key === 'jogxy_speed' ) {
-                $('#' + branchname + '-' + 'jogy_speed').val((Math.round(String(v) * decimals) / decimals));
+                setField($('#' + branchname + '-' + 'jogy_speed'), (Math.round(String(v) * decimals) / decimals));
             }
 
             if ( key === 'xy_maxjerk' ) {
-                $('#' + branchname + '-' + 'y_maxjerk').val(String(v));
+                setField($('#' + branchname + '-' + 'y_maxjerk'), String(v));
             }
           }
         });
+      // A/B keypad speeds and jerk default to 0, meaning "use the axis
+      // jog/move speed and Maximum Jerk" — show those instead of the 0.
+      var manualCfg = (data.machine && data.machine.manual) || {};
+      var sbpCfg = data.opensbp || {};
+      ['a', 'b'].forEach(function(ax) {
+          var fallbacks = {};
+          fallbacks[ax + '_fast_speed'] = sbpCfg['jog' + ax + '_speed'];
+          fallbacks[ax + '_slow_speed'] = sbpCfg['move' + ax + '_speed'];
+          fallbacks[ax + '_jerk'] = sbpCfg[ax + '_maxjerk'];
+          for (var k in fallbacks) {
+              if (!manualCfg[k] && fallbacks[k] !== undefined) {
+                  setField($('#machine-manual-' + k), String(fallbacks[k]));
+              }
+          }
+      });
       // Update all the labels based on the current unit setting
       var unit = data.machine.units;
       $.each(unit_label_index, function(key, value) {  // handles units for XYZ
@@ -141,12 +171,17 @@ function update() {
       }
       var profiles = data['profiles'] || {}
       var profilesList = $('#profile-listbox');
-      profilesList.empty();
       if(profiles) {
-        for(var name in profiles) {
-          profilesList.append(
-              $('<option></option>').val(name).html(name)
-          );
+        // Rebuilt only when the names change: emptying it closes a list the user has open
+        var names = Object.keys(profiles);
+        var listed = profilesList.find('option').map(function() { return this.value; }).get();
+        if (names.join('\n') !== listed.join('\n')) {
+          profilesList.empty();
+          names.forEach(function(name) {
+            profilesList.append(
+                $('<option></option>').val(name).html(name)
+            );
+          });
         }
       } else {
         console.error("No profiles!")
@@ -155,7 +190,7 @@ function update() {
       if(data.engine.profile === 'default') {
         data.engine.profile = 'Default';
       }
-      profilesList.val(data.engine.profile);
+      setField(profilesList, data.engine.profile);
 
       // Outputs tab: sync seconds-input visibility against the just-populated
       // mode dropdowns. Done here (not on a timer) so initial render and any
@@ -189,7 +224,10 @@ function setConfig(id, value) {
 	  }
 	} while(i++ < parts.length-1 );
 	co[parts[parts.length-1]] = value;
+	var field = document.getElementById(id);
+	fieldGuard.saveStarted(field);
 	fabmo.setConfig(o, function(err, data) {
+    fieldGuard.saveDone(field);
     notifyChange(err,id);
     update();
 	});
@@ -217,13 +255,9 @@ var configData = null;
 // button, #btn-open-updater). #btn-update is wired in the "Update
 // notification" module at the bottom of this file.
 
-// Download the support diagnostic bundle (logs + G2 flight recordings +
-// system snapshots, zipped server-side by GET /log/bundle). Opened via the
-// parent window because the sandboxed app iframe can't trigger downloads.
-$('#btn-download-diagnostics').click(function(evt) {
-    evt.preventDefault();
-    fabmo.navigate('/log/bundle', { target: '_blank' });
-});
+// The support diagnostic bundle (logs + G2 flight recordings + system
+// snapshots, zipped server-side): send it to ShopBot support, or download
+// it. See js/send_diagnostics.js.
 
 $('#update-input').change(function(evt) {
     var files = [];
@@ -301,6 +335,15 @@ function buildOutputFieldset(n) {
             '<option value="once">' + window.t("config.outputs_tab.notify_once") + '</option>',
             '<option value="always">' + window.t("config.outputs_tab.notify_always") + '</option>'
         ].join('');
+        // Notify timing: "before" pauses and then changes the output on
+        // resume; "after" changes the output first and then pauses (a
+        // spindle that also needs its start button pressed: the operator
+        // sees it start while the message is up). Shown only while notify
+        // is not Never.
+        var notifyTimingOpts = [
+            '<option value="before">' + window.t("config.outputs_tab.notify_timing_before_" + side) + '</option>',
+            '<option value="after">' + window.t("config.outputs_tab.notify_timing_after_" + side) + '</option>'
+        ].join('');
         // Position-trigger condition: [above/below] [axis] [value], shown only
         // while the mode dropdown is set to Position. Value is in working
         // coordinates (what the DRO reads), current units.
@@ -366,6 +409,11 @@ function buildOutputFieldset(n) {
                     notifyOpts,
                   '</select>',
                 '</label>',
+                '<select id="machine-outputs-' + n + '-notify_' + side + '_timing" class="machine-output"',
+                  ' title="' + window.t("config.outputs_tab.notify_timing_title") + '"',
+                  ' style="display:none; margin-top:4px;">',
+                  notifyTimingOpts,
+                '</select>',
                 '<input type="text" id="machine-outputs-' + n + '-notify_' + side + '_message" class="machine-output"',
                   ' placeholder="' + window.t("config.outputs_tab.notify_message_placeholder") + '"' +
                   ' title="' + window.t("config.outputs_tab.notify_message_title_" + side) + '"',
@@ -438,7 +486,9 @@ function refreshInputOptionLabels(machineData) {
 // update()'s getConfig callback) and on every dropdown change.
 function syncNotifyVisibility(n, side) {
     var mode = $('#machine-outputs-' + n + '-notify_' + side).val();
-    $('#machine-outputs-' + n + '-notify_' + side + '_message').css('display', mode && mode !== 'never' ? '' : 'none');
+    var shown = mode && mode !== 'never' ? '' : 'none';
+    $('#machine-outputs-' + n + '-notify_' + side + '_message').css('display', shown);
+    $('#machine-outputs-' + n + '-notify_' + side + '_timing').css('display', shown);
 }
 
 function setupOutputsTab() {
@@ -514,6 +564,7 @@ function updateOutputStates(status) {
 }
 
 $(document).ready(function() {
+    accessoriesUI = Accessories.init(fabmo, function (err) { notifyChange(err, 'accessories'); });
     $(document).foundation();
 
     // Setup Unit Labels
@@ -527,6 +578,8 @@ $(document).ready(function() {
     setupOutputsTab();
 
     fabmo.on('status', function(status) {
+      // Reports also come with the tool at rest (an input changing, a USB
+      // drive plugged in); update() leaves alone any field being worked on.
       update();
       updateOutputStates(status);
     });
@@ -729,6 +782,9 @@ $(document).ready(function() {
 
     $('#profile-listbox').on('change', function(evt) {
         evt.preventDefault();
+        // Taken now, not when OK is pressed: a refresh while the dialog is up
+        // puts the list back to the current profile
+        var selectedProfile = $("#profile-listbox option:checked").val();
         fabmo.showModal({
             title : window.t('config.modal.change_profiles_title'),
             message : window.t('config.modal.change_profiles_message'),
@@ -736,8 +792,6 @@ $(document).ready(function() {
             cancelText : window.t('config.modal.no'),
             ok : function() {
                 // NEW: Use the special manual profile change route
-                var selectedProfile = $("#profile-listbox option:checked").val();
-                
                 $.ajax({
                     url: '/profile/manual-change',
                     method: 'POST',
@@ -1275,17 +1329,21 @@ $('#spindle-setup-configure').on('click', runSpindleConfigure);
 
 // ----- Variables tab -------------------------------------------------------
 // Lists persistent OpenSBP variables ($-prefixed) with type-aware editors and
-// auto-save on blur. Layout mirrors the rest of the configuration app:
+// auto-save on blur, and above them the temporary variables (&-prefixed) as
+// a read-only list: those are session state that a running file may be
+// changing, so the tab shows them but does not write them. Layout mirrors the rest of the configuration app:
 // prefix-group fieldsets; scalar leaves use the Foundation
 // "large-4 columns > row collapse > label + input" pattern; object variables
 // nest a child fieldset whose leaves are flattened into the same columns.
 (function () {
-    var $list, $statusEl, $search;
+    var $list, $tempList, $statusEl, $search;
     var currentVariables = null;
+    var currentTempVariables = null;
     var loaded = false;
 
     function init() {
         $list = $('#variables-list');
+        $tempList = $('#temp-variables-list');
         $statusEl = $('#variables-status');
         $search = $('#variables-search');
         if (!$list.length) return;
@@ -1304,6 +1362,7 @@ $('#spindle-setup-configure').on('click', runSpindleConfigure);
                 return;
             }
             currentVariables = (data && data.opensbp && data.opensbp.variables) || {};
+            currentTempVariables = (data && data.opensbp && data.opensbp.tempVariables) || {};
             loaded = true;
             $statusEl.text(Object.keys(currentVariables).length + window.t('config.variables.count_suffix')).css('color', '#555');
             renderFiltered();
@@ -1322,18 +1381,36 @@ $('#spindle-setup-configure').on('click', runSpindleConfigure);
         }
         var html = '';
         names.forEach(function (n) {
-            html += renderVariable(n, currentVariables[n]);
+            html += renderVariable(n, currentVariables[n], '$');
         });
         $list.html(html || '<p style="color:#888;">' + window.t('config.variables.no_match') + '</p>');
         attachInputHandlers();
+        renderTemp(filter);
+    }
+
+    // Temporary (&) variables: same frames as the persistent list, but the
+    // inputs are disabled and get no save handlers.
+    function renderTemp(filter) {
+        if (!$tempList.length) return;
+        var all = Object.keys(currentTempVariables || {}).sort();
+        var names = filter
+            ? all.filter(function (n) { return n.toLowerCase().indexOf(filter) >= 0; })
+            : all;
+        var html = '';
+        names.forEach(function (n) {
+            html += renderVariable(n, currentTempVariables[n], '&');
+        });
+        var emptyKey = all.length ? 'config.variables.no_match' : 'config.variables.temp_none';
+        $tempList.html(html || '<p style="color:#888;">' + window.t(emptyKey) + '</p>');
+        $tempList.find('.var-input').prop('disabled', true);
     }
 
     // Each root variable becomes a labeled frame; the value inside is
     // rendered structurally — objects as nested frames, scalars as
     // label+input pairs. Mirrors prettified JSON visually.
-    function renderVariable(name, value) {
+    function renderVariable(name, value, sigil) {
         return '<div class="var-frame var-root">'
-             +   '<div class="var-frame-label">$' + escapeHtml(name) + '</div>'
+             +   '<div class="var-frame-label">' + sigil + escapeHtml(name) + '</div>'
              +   renderBody(name, value, [])
              + '</div>';
     }
@@ -1797,53 +1874,134 @@ $('#spindle-setup-configure').on('click', runSpindleConfigure);
             if (online) {
                 serverSideInstall();
             } else {
-                $('#update-offline-flow').show();
+                showBrowserFlow('offline');
             }
         });
     }
 
+    // Show the "download it with this browser, then drop it here" steps.
+    // why: 'offline' (the tool has no connection) or 'failed' (the tool has
+    // one, but its own download did not get through).
+    function showBrowserFlow(why) {
+        $('#update-offline-explain').text(window.t(why === 'failed'
+            ? 'config.software.update_tool_download_failed_explain'
+            : 'config.software.update_offline_explain'));
+        $('#update-offline-flow').show();
+    }
+
+    function applyDownloaded() {
+        progress(window.t('config.software.update_installing_restart'));
+        // The engine is about to stop and restart.
+        fabmo.notifyUpdateStarted({ version: latestPkg.version, stage: 'installing' });
+        $.post('/updater/update/apply').done(function(applyResp) {
+            // The engine gates apply on machine-idle (a job may have
+            // started from a pendant during the download) — a
+            // rejection comes back as 200 + {status:"error"}.
+            if (applyResp && applyResp.status === 'error') {
+                progress(window.t('config.software.update_failed', { message: applyResp.message }), true);
+                fabmo.notifyUpdateStarted({ stage: 'failed', message: applyResp.message });
+                $('#btn-update').removeClass('disabled');
+            }
+        }).fail(function() {
+            // The engine often restarts before this response lands —
+            // that is the success case, not an error.
+        });
+    }
+
+    // The tool's own download did not get through. Nothing has changed on
+    // the tool, so the button comes back for another try, and the browser
+    // route is offered alongside it.
+    function downloadFailed(msg) {
+        progress(window.t('config.software.update_failed', { message: msg }), true);
+        fabmo.notifyUpdateStarted({ stage: 'failed', message: msg });
+        $('#btn-update').removeClass('disabled');
+        showBrowserFlow('failed');
+    }
+
+    // Follow a download the updater is running on its own (it answered the
+    // request at once). The updater gives up on a dead connection itself;
+    // the limits here only cover an updater that stops answering or never
+    // gets as far as the download.
+    var DOWNLOAD_POLL_MS = 2000;
+    var DOWNLOAD_POLL_MAX_ERRORS = 10;
+    var DOWNLOAD_QUIET_MS = 3 * 60 * 1000;
+    function followDownload(version) {
+        var errors = 0;
+        var lastReceived = -1;
+        var lastPct = -1;
+        var lastChange = Date.now();
+
+        function again() { setTimeout(poll, DOWNLOAD_POLL_MS); }
+
+        function poll() {
+            $.ajax({ url: '/updater/update/download', dataType: 'json', timeout: 8000 }).done(function(resp) {
+                var d = resp && resp.status === 'success' && resp.data;
+                if (!d) {
+                    if (++errors >= DOWNLOAD_POLL_MAX_ERRORS) {
+                        return downloadFailed((resp && resp.message) || 'no answer from the updater');
+                    }
+                    return again();
+                }
+                errors = 0;
+                if (d.state === 'ready' && d.version === version) { return applyDownloaded(); }
+                if (d.state === 'error') { return downloadFailed(d.message || 'download failed'); }
+                if (d.state !== 'downloading' || d.version !== version) {
+                    // The updater restarted, or was asked for something else.
+                    return downloadFailed('the download was interrupted');
+                }
+                if (d.received !== lastReceived) {
+                    lastReceived = d.received;
+                    lastChange = Date.now();
+                } else if (Date.now() - lastChange > DOWNLOAD_QUIET_MS) {
+                    return downloadFailed('the download stopped');
+                }
+                if (d.total && d.received !== null) {
+                    var pct = Math.floor((d.received / d.total) * 100);
+                    if (pct !== lastPct) {
+                        lastPct = pct;
+                        fabmo.notifyUpdateStarted({ version: version, stage: 'downloading', progress: pct });
+                    }
+                }
+                again();
+            }).fail(function() {
+                if (++errors >= DOWNLOAD_POLL_MAX_ERRORS) { return downloadFailed('no answer from the tool'); }
+                again();
+            });
+        }
+        poll();
+    }
+
     function serverSideInstall() {
+        var version = latestPkg.version;
+        $('#update-offline-flow').hide();
         progress(window.t('config.software.update_downloading_tool'));
         // Take the screen over for the download too — it can run for
         // minutes on shop networks, and the user must not wander off and
-        // be ambushed by the restart when it finishes. The updater doesn't
-        // report download bytes, so the screen shows its indeterminate bar.
-        fabmo.notifyUpdateStarted({ version: latestPkg.version, stage: 'downloading' });
+        // be ambushed by the restart when it finishes. The bar is
+        // indeterminate until the updater reports bytes.
+        fabmo.notifyUpdateStarted({ version: version, stage: 'downloading' });
         $.ajax({
             url: '/updater/update/download',
             method: 'POST',
             contentType: 'application/json',
-            data: JSON.stringify({ version: latestPkg.version }),
+            // wait:false — don't hold this request open for the download.
+            // An older updater ignores it and answers when the package is
+            // down, so the long timeout stays for that case.
+            data: JSON.stringify({ version: version, wait: false }),
             dataType: 'json',
             timeout: 10 * 60 * 1000
         }).done(function(resp) {
-            if (resp && resp.status === 'success') {
-                progress(window.t('config.software.update_installing_restart'));
-                // The engine is about to stop and restart.
-                fabmo.notifyUpdateStarted({ version: latestPkg.version, stage: 'installing' });
-                $.post('/updater/update/apply').done(function(applyResp) {
-                    // The engine gates apply on machine-idle (a job may have
-                    // started from a pendant during the download) — a
-                    // rejection comes back as 200 + {status:"error"}.
-                    if (applyResp && applyResp.status === 'error') {
-                        progress(window.t('config.software.update_failed', { message: applyResp.message }), true);
-                        fabmo.notifyUpdateStarted({ stage: 'failed', message: applyResp.message });
-                        $('#btn-update').removeClass('disabled');
-                    }
-                }).fail(function() {
-                    // The engine often restarts before this response lands —
-                    // that is the success case, not an error.
-                });
+            if (!resp || resp.status !== 'success') {
+                return downloadFailed((resp && resp.message) || 'unknown');
+            }
+            var d = resp.data || {};
+            if (typeof d.state === 'string' && 'received' in d) {
+                followDownload(version);
             } else {
-                var msg = (resp && resp.message) || 'unknown';
-                progress(window.t('config.software.update_failed', { message: msg }), true);
-                fabmo.notifyUpdateStarted({ stage: 'failed', message: msg });
-                $('#btn-update').removeClass('disabled');
+                applyDownloaded();
             }
         }).fail(function(xhr, stat) {
-            progress(window.t('config.software.update_failed', { message: stat }), true);
-            fabmo.notifyUpdateStarted({ stage: 'failed', message: stat });
-            $('#btn-update').removeClass('disabled');
+            downloadFailed(stat);
         });
     }
 

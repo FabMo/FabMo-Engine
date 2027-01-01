@@ -4,6 +4,8 @@ var log = require("../log").logger("websocket");
 var authentication = require("../authentication");
 var sessions = require("client-sessions");
 var parseCookie = require("./util").parseCookie;
+var gestureLog = require("../runtime/manual/gesture_log");
+var support = require("../support");
 var server = null;
 
 // eslint-disable-next-line no-unused-vars
@@ -56,6 +58,11 @@ function setupAuthentication(svr) {
 
                     return next(err);
                 }
+            } else {
+                // Logged-out session cookie (passport: {}). Refuse the
+                // handshake; without this the middleware never called next()
+                // and the connection attempt hung until it timed out.
+                return next(new Error("Not logged in."));
             }
         } else {
             //log.error("Session content is undefined or passport is missing.");
@@ -111,14 +118,38 @@ function setupStatusBroadcasts(server) {
     // REMOVE the data_request broadcast here
 }
 
+var networkDiagnostics = require("../network_diagnostics");
+
 var onPublicConnect = function (socket) {
     var client_address = util.getClientAddress(socket.client.request);
     log.info("Anonymous client at " + client_address + " connected.");
+    // Times and reasons of browser connects and drops, for the diagnostic bundle.
+    networkDiagnostics.noteClient("connect", client_address);
     //    socket.emit("status", machine.status.clientDisconnected);
-    global.CLIENT_DISCONNECTED = false;
+    // Deliberately NOT clearing CLIENT_DISCONNECTED here: a connect proves
+    // nothing about the client that was driving. Clearing on connect opened
+    // a runaway race — jogging client dies, any other socket reconnects
+    // within the 300ms renew window, flag flips back and (keep_moving never
+    // decays) the motion renewal runs forever. The flag now clears only when
+    // a live client issues a motion command (manual runtime executeCode).
 
-    socket.on("disconnect", function () {
-        log.debug("Client disconnected");
+    var connected_at = Date.now();
+    socket.on("disconnect", function (reason) {
+        // Logged at info, with the reason socket.io gives ("transport close",
+        // "ping timeout", "client namespace disconnect"...) and how long the
+        // connection lasted. A dashboard that drops and comes back used to
+        // leave only "connected" lines, so a network drop could not be told
+        // from a page reload, or timed.
+        log.info(
+            "Anonymous client at " +
+                client_address +
+                " disconnected (" +
+                reason +
+                ") after " +
+                Math.round((Date.now() - connected_at) / 1000) +
+                "s."
+        );
+        networkDiagnostics.noteClient("disconnect", client_address, reason);
         //driver.status.clientDisconnected = true;  // Used only here for case of disconnect during Manual motion
         global.CLIENT_DISCONNECTED = true;
     });
@@ -146,8 +177,20 @@ var onPrivateConnect = function (socket) {
         socket.emit("user_change", data);
     };
     authentication.eventEmitter.on("user_change", user_change_listener);
-    socket.on("disconnect", function () {
+    var connected_at = Date.now();
+    socket.on("disconnect", function (reason) {
         authentication.eventEmitter.removeListener("user_change", user_change_listener);
+        log.info(
+            "Client #" +
+                userId +
+                " at " +
+                util.getClientAddress(socket.client.request) +
+                " disconnected (" +
+                reason +
+                ") after " +
+                Math.round((Date.now() - connected_at) / 1000) +
+                "s."
+        );
     });
 
     authentication.eventEmitter.on("user_kickout", function user_kickout_listener(user) {
@@ -161,6 +204,14 @@ var onPrivateConnect = function (socket) {
 
     var client_address = util.getClientAddress(socket.client.request);
     log.info("Client #" + userId + " at " + client_address + " connected.");
+
+    // Remote support: is this socket a tech on the support tunnel? Decided
+    // from the socket's real peer address, never a forwarded-for header.
+    var peer_address = (socket.conn && socket.conn.remoteAddress) || socket.handshake.address || "";
+    var via_support = support.isTunnelAddress(peer_address);
+    if (via_support) {
+        support.noteTunnelClient(peer_address);
+    }
 
     socket.on("code", function (data) {
         var handshakeData = socket.request;
@@ -180,8 +231,21 @@ var onPrivateConnect = function (socket) {
             log.info("disconnect: authentication_failed, code");
             return socket.disconnect();
         } // make sure that if the user logout, he can't talk through the socket anymore.
+        if (via_support && support.isMotionCode(data) && !support.motionAllowed()) {
+            // a support tech may not move the machine until the customer allows it
+            support.requestMotion(peer_address);
+            return;
+        }
         if ("rt" in data) {
             try {
+                if (data.rt === "manual") {
+                    // Who is driving — lets an abnormal gesture ending in
+                    // the manual-gesture log name the browser it came from.
+                    gestureLog.noteClient(handshakeData.headers["user-agent"], client_address);
+                    if (via_support) {
+                        support.noteTunnelMotion(peer_address);
+                    }
+                }
                 machine.executeRuntimeCode(data.rt, data.data);
             } catch (e) {
                 log.error(e);
@@ -198,6 +262,19 @@ var onPrivateConnect = function (socket) {
             return socket.disconnect();
         } // make sure that if the user logouts, he can't talk through the socket anymore.
         log.debug("This Command = " + data.name);
+        if (via_support && data && data.name === "resume" && !support.motionAllowed()) {
+            support.requestMotion(peer_address);
+            if (typeof callback === "function") {
+                callback(new Error(support.MOTION_REFUSAL));
+            }
+            return;
+        }
+        if (via_support && data && (data.name === "pause" || data.name === "quit" || data.name === "resume")) {
+            support.audit(
+                { pause: "Paused the machine", quit: "Quit the running job", resume: "Resumed the machine" }[data.name],
+                peer_address
+            );
+        }
         try {
             switch (data.name) {
                 case "pause":

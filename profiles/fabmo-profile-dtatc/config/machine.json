@@ -1,22 +1,23 @@
 {
-	"units" : "in",
-    "softlimits_on" : false,
-	"default_app" : "fabmo-sb4",
-	"envelope" : {
-		"xmin" : 0,
-		"xmax" : 36,
-		"ymin" : 0,
-		"ymax" : 24,
-		"zmin" : -2,
-		"zmax" : 6,
-		"xsize" : 36,
-		"ysize" : 24,
-		"zsize" : 8
-	},
-	"manual" : {
-        "xy_speed": 3
-	},
-	"features" : {
-		"atc" : true
-	}
+  "di3type": "xyz_limit",
+  "homing": {
+    "first_axis": "y",
+    "center_first_axis": 1
+  },
+  "features": {
+    "atc": true
+  },
+  "default_app": "fabmo-sb4",
+  "envelope": {
+    "xmax": 36,
+    "ymax": 24,
+    "xsize": 36,
+    "ysize": 24
+  },
+  "outputs": {
+    "1": {
+      "notify_on": "once",
+      "notify_on_message": "Spindle will start when you click \"Resume\""
+    }
+  }
 }

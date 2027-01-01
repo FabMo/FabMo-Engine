@@ -19,6 +19,7 @@ var parser = require("./parser");
 var fs = require("fs");
 var log = require("../../log").logger("sbp");
 var sb3_commands = require("./sb3_commands");
+var sysvars = require("./sysvars");
 var events = require("events");
 var tform = require("./transformation");
 var macros = require("../../macros");
@@ -38,6 +39,10 @@ var ManualDriver = require("../manual").ManualDriver;
 // keeps whatever gcode was produced, and surfaces `info.partial = true`
 // to the simulateString callback so the bounds/previewer paths can warn
 // rather than refuse.
+//
+// This is the allowance for looping, on top of the length of the program
+// itself: a long file with no loops at all (a 3D or rotary finishing pass
+// runs to hundreds of thousands of lines) must never be cut short.
 var MAX_SIM_LINES = 200000;
 
 // Constructor for the OpenSBP runtime
@@ -97,6 +102,7 @@ function SBPRuntime() {
     // whose notify-pause has already been shown, so re-execution after
     // resume drives the output instead of pausing again.
     this._notifiedPC = null;
+    this._notifyAfter = null;
     // "Once per cut" bookkeeping: keys ("<n>:on" / "<n>:off") that have
     // already notified during the current top-level run.
     this._notifiedOnce = {};
@@ -112,6 +118,13 @@ function SBPRuntime() {
     this._skExitNotifyShown = false;
     // Timer handle for the pending-gcodes deadlock guard (_armPendingGcodeNudge)
     this._pendingNudgeTimer = null;
+    // Stop confirmation (_confirmStop): _emitSeq counts emit_gcode calls; _stopQuery is the in-flight
+    // {stat:null} query (or null); _stopAwaitingAcks is set while a stop is on hold for G2 acknowledgements.
+    this._emitSeq = 0;
+    this._stopQuery = null;
+    this._stopQueryTimer = null;
+    this._stopAwaitingAcks = false;
+    this._stopAwaitingSince = 0;
     this.vs_change = 0;
     this.absoluteMode = true;
 
@@ -159,6 +172,8 @@ SBPRuntime.prototype.connect = function (machine) {
     this.driver = machine.driver;
     this.status_handler = this._onG2Status.bind(this);
     this.driver.on("status", this.status_handler);
+    this.response_handler = this._onG2Response.bind(this);
+    this.driver.on("response", this.response_handler);
     this.status_report = {};
     this.machine.status.line = null;
     this.machine.status.nb_lines = null;
@@ -193,6 +208,7 @@ SBPRuntime.prototype.disconnect = function () {
 
     if (this.ok_to_disconnect) {
         this.driver.removeListener("status", this.status_handler);
+        this.driver.removeListener("response", this.response_handler);
         this.machine = null;
         this.driver = null;
         this.connected = false;
@@ -354,6 +370,7 @@ SBPRuntime.prototype.runString = function (s) {
     // _end() calls init() as part of cleanup, which would otherwise clear
     // sim_budget_exceeded before simulateString's "end" callback reads it.
     this.sim_lines_executed = 0;
+    this.sim_line_budget = MAX_SIM_LINES;
     this.sim_budget_exceeded = false;
     //log.info("####=.runString");
     try {
@@ -564,6 +581,7 @@ SBPRuntime.prototype._loadConfig = function () {
         "safeZpullUp",
     ]);
     this.movespeed_xy = settings.movexy_speed;
+    this.movespeed_y = settings.movexy_speed; // Y is a place holder that follows XY (as for jog speed and jerk)
     this.movespeed_z = settings.movez_speed;
     this.movespeed_a = settings.movea_speed;
     this.movespeed_b = settings.moveb_speed;
@@ -582,6 +600,13 @@ SBPRuntime.prototype._loadConfig = function () {
     this.maxjerk_c = settings.c_maxjerk;
     this.safeZpullUp = settings.safeZpullUp;
     this.limits_on = config.machine.get("limits_on");  // ← add this line
+    // Software (file) limit checking: stays undefined unless SF changes it in this run
+    // (then SV stores it, see _saveDriverSettings).
+    this.softlimits_on = undefined;
+    // Junction time and chordal tolerance live in the driver config. These stay undefined
+    // unless VR changes them in this run (then SV stores them, see _saveDriverSettings).
+    this.jt = undefined;
+    this.chordalTol = undefined;
 
     // need these to control conversion or not of ABC axis for case of rotary mode
     var axis_types = config.driver.getMany(["aam", "bam", "cam"]);
@@ -629,17 +654,42 @@ SBPRuntime.prototype._saveDriverSettings = async function (callback) {
     if (this.limits_on !== undefined) {
         g2_values.lim = this.limits_on ? 1 : 0;
     }
+    // jt / ct changed by VR in this run: store them, or restoreDriverState puts the old ones back
+    if (this.jt !== undefined) {
+        g2_values.jt = this.jt;
+    }
+    if (this.chordalTol !== undefined) {
+        g2_values.ct = this.chordalTol;
+    }
 
     try {
         await config.driver.setManyWrapper(g2_values);
 
-        // Also persist limits_on to machine config (machine.json) — the machine-level owner
+        // Also persist limits_on to machine config (machine.json) — the machine-level owner.
+        // machine.update() re-sends the limit inputs' G2 actions from the persisted value,
+        // so the VN override is now redundant: clear it so file end does not revert it.
         if (this.limits_on !== undefined) {
             await new Promise(function (resolve, reject) {
                 config.machine.update({ limits_on: this.limits_on }, function (err) {
                     if (err) { reject(err); } else { resolve(); }
                 });
             }.bind(this));
+            if (this.machine) {
+                this.machine.limitsOverride = null;
+            }
+        }
+
+        // softlimits_on changed by SF in this run: store it in machine config. Once stored, the
+        // override has nothing left to do: clear it so file end does not put the old value back.
+        if (this.softlimits_on !== undefined) {
+            await new Promise(function (resolve, reject) {
+                config.machine.update({ softlimits_on: this.softlimits_on }, function (err) {
+                    if (err) { reject(err); } else { resolve(); }
+                });
+            }.bind(this));
+            if (this.machine) {
+                this.machine.softLimitsOverride = null;
+            }
         }
 
         callback();
@@ -702,6 +752,7 @@ SBPRuntime.prototype._resetForTopLevelRun = function () {
     this.end_message = undefined;
     this.quit_pending = false;
     this._notifiedPC = null;
+    this._notifyAfter = null;
     this._notifiedOnce = {};
     this._spindleOnWhileRunning = false;
     this._resumeNotifyShown = false;
@@ -904,7 +955,7 @@ SBPRuntime.prototype._update = function () {
 //      args - A list of the arguments that were provided with the command by the user (as strings)
 // Parameter types in sb3_commands.json whose values must evaluate to a number.
 // Option lists (opt), check boxes (ck), strings and the odd legacy types are not checked here.
-var NUMERIC_PARAM_TYPES = /^(dist|distm|distma|distmb|dista|distb|distr|distra|sng|int)$/;
+var NUMERIC_PARAM_TYPES = /^(dist|distm|distmz|distma|distmb|distmc|dista|distb|distr|distra|sng|int)$/;
 
 SBPRuntime.prototype._evaluateArguments = function (command, args) {
     // Scrub the argument list:  extend to the correct length, mark undefined values as undefined
@@ -916,6 +967,15 @@ SBPRuntime.prototype._evaluateArguments = function (command, args) {
     //      slots ("MX, " or "M2, , ,") are fine: an omitted parameter means "not given", as in SB3.
     //   2. Type - a value given for a numeric parameter must evaluate to a number.
     // Both throw; _executeCommand turns the throw into a line-numbered error that ends the file.
+    //
+    // The parser rewrites '#' in a mnemonic to '_POUND' so command handlers
+    // can be plain identifiers (C# -> C_POUND, see sbp_parser.pegjs), but
+    // the command table keeps the SB3 spelling. Translate back for table
+    // lookups - otherwise C#,90 found no table entry, its argument list
+    // was scrubbed to [], and the macro call failed with "Macro not found".
+    if (typeof command === "string" && !(command in sb3_commands) && command.indexOf("_POUND") !== -1) {
+        command = command.replace("_POUND", "#");
+    }
     var scrubbed_args = [];
     if (command in sb3_commands) {
         var params = sb3_commands[command].params || [];
@@ -1009,11 +1069,27 @@ SBPRuntime.prototype._breaksStack = function (cmd) {
                     return true;
                 }
             }
+            // VS does not break the stack when it changes move speeds only (its handler
+            // takes no callback, for exactly that reason). A VS that gives a jog speed
+            // (places 7-12) must: jog speeds are G2 settings, and G2 acts on a setting
+            // ahead of moves still queued, so the machine has to finish them first.
+            if (name === "VS") {
+                for (var vs_i = 6; vs_i < cmd.args.length; vs_i++) {
+                    if (cmd.args[vs_i] !== "" && cmd.args[vs_i] !== undefined) {
+                        return true;
+                    }
+                }
+            }
             // An SO command targeting an output configured with "Notify for
             // ON/OFF" breaks the stack: the machine must come to a stop before
             // we pause and show the notification modal (see case "cmd" in
             // _execute).
-            if (name === "SO" && this._soNotifyPolicy(cmd.args)) {
+            // While a "notify after" SO is between driving its output and
+            // showing the modal (_notifyAfter), it must still break the
+            // stack even though a "once" policy no longer matches: the
+            // revisit has to wait for G2 to finish executing the output
+            // change.
+            if (name === "SO" && (this._notifyAfter || this._soNotifyPolicy(cmd.args))) {
                 return true;
             }
             // Check if the command itself contains any expressions that break the stack
@@ -1114,7 +1190,7 @@ function soNotifyMode(v) {
 }
 
 // Output-change notification (machine.outputs.<n>.notify_on / notify_off,
-// modes "never" | "once" | "always"): returns { message, once, key } if this
+// modes "never" | "once" | "always"): returns { message, once, key, after } if this
 // SO command's target output should notify for the state it's being set to,
 // else null. "once" means once per cut — suppressed if this output+direction
 // already notified during the current top-level run (see _notifiedOnce; the
@@ -1146,11 +1222,32 @@ SBPRuntime.prototype._soNotifyPolicy = function (args) {
     if (mode === "once" && this._notifiedOnce && this._notifiedOnce[key]) return null;
 
     var label = p.label || "Output " + n;
+    // Timing (notify_on_timing / notify_off_timing): "before" pauses and then
+    // changes the output on resume; "after" changes the output first and then
+    // pauses. "after" is for spindles that also need a manual start button:
+    // the operator sees the spindle start while the message is still up.
+    var after = (side === "on" ? p.notify_on_timing : p.notify_off_timing) === "after";
     var msg = ((side === "on" ? p.notify_on_message : p.notify_off_message) || "").trim();
     if (!msg) {
-        msg = label + " will turn " + side.toUpperCase() + " when you resume.";
+        msg = after
+            ? label + " is now " + side.toUpperCase() + ". Resume to continue."
+            : label + " will turn " + side.toUpperCase() + " when you resume.";
     }
-    return { message: msg, once: mode === "once", key: key };
+    return { message: msg, once: mode === "once", key: key, after: after };
+};
+
+// Pause the program with the output-change notification modal (standard
+// PAUSE modal: Resume / Quit).
+SBPRuntime.prototype._pauseForOutputNotify = function (message) {
+    var notifyModal = u.packageModalParams({
+        message: message,
+        input: { name: null, type: null },
+        okText: null,
+        cancelText: null,
+    });
+    this.paused = true;
+    this.machine.driver.pause_hold = true;
+    this.machine.setState(this, "paused", notifyModal);
 };
 
 // The counterpart of _soNotifyPolicy for firmware-driven output changes:
@@ -1314,9 +1411,8 @@ SBPRuntime.prototype._run = function () {
                     break;
                 }
                 if (this.gcodesPending) {
-                    this.gcodesPending = false;
-                    log.info("COMPLETED PENDING GCODES =(cleared)============####");
-                    this._executeNext();
+                    // A stat:3 alone does not prove that what we emitted has run (see _confirmStop)
+                    this._confirmStop();
                     break;
                 }
                 break;
@@ -1486,8 +1582,12 @@ SBPRuntime.prototype._executeNext = function () {
     // counting so we don't re-log on the EOF-handling tail recursions.
     if (!this.driver && !this.sim_budget_exceeded) {
         this.sim_lines_executed++;
-        if (this.sim_lines_executed > MAX_SIM_LINES) {
-            log.warn("Simulation budget exhausted at " + MAX_SIM_LINES + " lines — likely infinite loop in source. Truncating.");
+        // Budget = the longest program seen this run (the file, not a macro
+        // it calls) plus the looping allowance.
+        var budget = MAX_SIM_LINES + this.program.length;
+        if (budget > this.sim_line_budget) this.sim_line_budget = budget;
+        if (this.sim_lines_executed > this.sim_line_budget) {
+            log.warn("Simulation budget exhausted at " + this.sim_line_budget + " lines — likely infinite loop in source. Truncating.");
             this.sim_budget_exceeded = true;
             // Jump past end-of-program so the existing EOF handling in
             // _executeNext flushes output and calls _end() cleanly. Avoids
@@ -1580,7 +1680,12 @@ SBPRuntime.prototype._executeNext = function () {
             this._armPendingGcodeNudge();
             return; // We can return knowing that we'll be called again when the system enters STAT_STOP
         } else {
-            // G2 is stopped, execute stack breaking command now
+            // G2 is stopped. If this line is about to act on an input, get a full status report first
+            // (see _refreshStatusBeforeInputLine); we come back here when it has arrived.
+            if (this._refreshStatusBeforeInputLine(line)) {
+                return;
+            }
+            // Execute stack breaking command now
             try {
                 this._execute(line, this._executeNext.bind(this));
                 return;
@@ -1604,6 +1709,151 @@ SBPRuntime.prototype._executeNext = function () {
             return this._abort(e);
         }
     }
+};
+
+// The probe commands (commands/probe.js). Each starts a move that ends on an input.
+var PROBE_COMMANDS = /^P[XYZABC2345]$/;
+
+// True if this expression might read an input: %(51)..%(70), or a system variable whose number is
+// itself computed (e.g. %($sb_proxCk.z)) and so cannot be ruled out here.
+function exprMayReadInput(expr) {
+    if (expr === null || expr === undefined) {
+        return false;
+    }
+    if (typeof expr === "string") {
+        return expr[0] === "%";
+    }
+    if (typeof expr !== "object") {
+        return false;
+    }
+    if (expr.type === "system_variable") {
+        if (expr.configPath) {
+            return false; // %machine.envelope.zmax and the like: config, not an input
+        }
+        if (typeof expr.expr === "number") {
+            return expr.expr >= 51 && expr.expr <= 70;
+        }
+        return true;
+    }
+    if (expr.op !== undefined) {
+        return exprMayReadInput(expr.left) || exprMayReadInput(expr.right);
+    }
+    return false;
+}
+
+// True if running this program line depends on the current state of an input: a probe, an ON INPUT,
+// or any line that reads an input in an expression (including the statement after an IF ... THEN).
+SBPRuntime.prototype._lineReadsInputs = function (line) {
+    if (!line) {
+        return false;
+    }
+    var i;
+    switch (line.type) {
+        case "event":
+            return true;
+        case "cmd":
+            if (PROBE_COMMANDS.test(line.cmd)) {
+                return true;
+            }
+            break;
+        case "cond":
+            if (exprMayReadInput(line.cmp) || this._lineReadsInputs(line.stmt)) {
+                return true;
+            }
+            break;
+        case "assign":
+        case "weak_assign":
+            if (exprMayReadInput(line.expr)) {
+                return true;
+            }
+            break;
+    }
+    if (line.args) {
+        for (i = 0; i < line.args.length; i++) {
+            if (exprMayReadInput(line.args[i])) {
+                return true;
+            }
+        }
+    }
+    return false;
+};
+
+// Before a line that acts on an input runs, make sure our copy of G2's status is complete.
+//
+// THE PROBLEM: G2 reports an input change once, in a report that carries only what changed. If that
+// report does not reach driver.status, the input reads wrong here until it changes again. A probe
+// then starts (or refuses to start), or an IF takes the wrong branch, on a state the controller is
+// not in. (Suspected on a tool, Dec 2026: Z prox read as still ON after the pull-back from it.)
+//
+// THE RULE: such a line runs only after G2 has answered a {sr:null} sent AFTER the machine stopped
+// for it. That reply lists every field, so driver.status is whole when the line reads it.
+//
+// Returns true if the line must wait: the caller returns, and _executeNext() is called again when
+// the reply is in. Returns false if the line can run now.
+//
+// WHAT FIRES IN WHAT ORDER:
+//   line reads an input -> ask G2, return true. The reply updates driver.status (and emits a stat:3,
+//     which the STAT_STOP handler ignores: nothing is pending) and then calls _executeNext().
+//   _executeNext() reaches this line again -> _statusFreshForLine is set -> return false, line runs.
+// IF THE ORDER FLIPS:
+//   - _executeNext() is called by something else while we wait (a resume): returns true again without
+//     asking twice; the reply in flight continues the program.
+//   - the program is paused or held when the reply arrives: _executeNext() returns early and the
+//     flag is dropped; the line asks again when the program gets back to it.
+//   - no reply within the driver's timeout: log a warning and run the line on what we have, rather
+//     than hang the file.
+//   - the run ends or is quit meanwhile: _cancelStatusRefresh() drops the request; a late reply does
+//     nothing.
+//   - the line is the first thing in a run (G2 still at stat:4): not refreshed at all; see below.
+SBPRuntime.prototype._refreshStatusBeforeInputLine = function (line) {
+    if (!this.driver || typeof this.driver.refreshStatus !== "function" || this.simulation_mode) {
+        return false;
+    }
+    // Only ask while G2 is at program stop (stat:3) inside this run. At the very start of a run G2
+    // is still at stat:4 (END) from the run before: the start-up g-codes that take it to stat:3
+    // have been written but not yet run. A full report requested then comes back saying stat:4,
+    // and the driver takes a stat:4 as the end of the cycle -- it ended the run that had just
+    // started, while the line itself (a probe typed in the Console, say) was still sent to G2 and
+    // ran with no program watching it. So a line that is the first thing in a run is not refreshed.
+    if (!this.driver.status || this.driver.status.stat !== this.driver.STAT_STOP) {
+        return false;
+    }
+    if (this._statusFreshForLine) {
+        this._statusFreshForLine = false;
+        return false;
+    }
+    if (!this._lineReadsInputs(line)) {
+        return false;
+    }
+    if (this._statusRefreshRequest) {
+        return true; // Already asked; the reply continues the program
+    }
+    var request = {};
+    this._statusRefreshRequest = request;
+    this.driver.refreshStatus(
+        function (err) {
+            if (this._statusRefreshRequest !== request) {
+                return; // Cancelled
+            }
+            this._statusRefreshRequest = null;
+            if (err) {
+                log.warn("Could not refresh status before an input-dependent line (" + err.message + ") - continuing");
+            }
+            this._statusFreshForLine = true;
+            try {
+                this._executeNext();
+            } finally {
+                this._statusFreshForLine = false;
+            }
+        }.bind(this)
+    );
+    return true;
+};
+
+// Drop a status refresh that is in flight (the run is ending). A late reply is then ignored.
+SBPRuntime.prototype._cancelStatusRefresh = function () {
+    this._statusRefreshRequest = null;
+    this._statusFreshForLine = false;
 };
 
 // Prime the driver associated with this runtime, if it exists.
@@ -1639,6 +1889,131 @@ SBPRuntime.prototype._armPendingGcodeNudge = function () {
         }.bind(this),
         500
     );
+};
+
+// Decide whether a stat:3 (stop) from G2 really means "everything this runtime has emitted has run", and
+// only then clear gcodesPending and continue the program. Called from the STAT_STOP handler.
+//
+// THE PROBLEM: gcodesPending is one flag, and a stat:3 does not say which line it belongs to. G2 reports
+// stat:3 for an M0 (the zero commands send one), at the end of a probe cycle, and after any JSON command.
+// So a stop belonging to an EARLIER line can arrive just after a LATER move has been emitted, and before
+// G2 has started it. Accepting that stop runs the next stack-breaking command before the move has happened.
+// (Seen on a tool, Nov 2026: in homing, the stop for ZY's M0 released the second PY before the pull-back
+// jog had started, so PY found the prox still on and errored.)
+//
+// THE RULE: a stop only counts when
+//   1. everything emitted has been written to G2 and acknowledged by it, and
+//   2. G2, asked AFTER that point, says it is stopped ({stat:null} -> 3), and
+//   3. nothing more was emitted while we were asking.
+//
+// WHAT FIRES IN WHAT ORDER:
+//   stat:3 arrives -> not everything acknowledged yet -> set _stopAwaitingAcks and return. Each G2 response
+//     ("r") re-runs this via _onG2Response until the acknowledgements are all in.
+//   all acknowledged -> send {stat:null}. G2 has by now planned any move we sent, so it answers 5 (running)
+//     if there is motion still to do, 3 if there is not.
+//   reply 3 -> clear gcodesPending, _executeNext().
+//   reply not 3 -> do nothing; the stat:3 at the real end of that motion brings us back here.
+// IF THE ORDER FLIPS:
+//   - another stat:3 arrives while a query is in flight: ignored; the reply in flight decides. A stop that
+//     G2 reports AFTER sending that reply arrives after it on the wire, so it is not lost.
+//   - the reply is lost: _stopQueryTimer clears the query after 1s; the _armPendingGcodeNudge timer then
+//     produces a fresh stat:3 and we start over.
+//   - acknowledgements never arrive (accounting drifted): after 3s with G2 reporting stopped and no
+//     feedhold, we log a warning and ask anyway rather than hang the file.
+//   - the run ends or is quit meanwhile: _cancelStopConfirm() drops the query and a late reply is ignored.
+SBPRuntime.prototype._confirmStop = function () {
+    if (!this.gcodesPending || !this.driver) {
+        return;
+    }
+    if (this._stopQuery) {
+        return; // A query is in flight; its reply decides
+    }
+
+    if (!this._emittedGcodeAcknowledged()) {
+        var now = Date.now();
+        if (!this._stopAwaitingAcks) {
+            this._stopAwaitingAcks = true;
+            this._stopAwaitingSince = now;
+        }
+        var stuck =
+            now - this._stopAwaitingSince > 3000 &&
+            this.driver.status.stat === this.driver.STAT_STOP &&
+            !this.driver.pause_flag;
+        if (!stuck) {
+            log.debug("Stop reported but emitted g-codes not yet acknowledged by G2 - holding");
+            return;
+        }
+        log.warn("G-codes still unacknowledged 3s after G2 reported stopped - confirming stop anyway");
+    }
+    this._stopAwaitingAcks = false;
+
+    var query = { seq: this._emitSeq };
+    this._stopQuery = query;
+    this._stopQueryTimer = setTimeout(
+        function () {
+            if (this._stopQuery === query) {
+                log.warn("No reply to stop-confirmation query - will retry on the next stop report");
+                this._stopQuery = null;
+                this._stopQueryTimer = null;
+            }
+        }.bind(this),
+        1000
+    );
+    this.driver.get(
+        "stat",
+        function (err, stat) {
+            if (this._stopQuery !== query) {
+                return; // Cancelled, timed out, or superseded
+            }
+            clearTimeout(this._stopQueryTimer);
+            this._stopQueryTimer = null;
+            this._stopQuery = null;
+            if (!this.gcodesPending || !this.driver) {
+                return;
+            }
+            if (err) {
+                log.warn("Stop-confirmation query failed: " + err);
+                return;
+            }
+            if (this._emitSeq !== query.seq) {
+                // More g-code was emitted while we were asking, so this answer does not cover it
+                return this._confirmStop();
+            }
+            if (stat === this.driver.STAT_STOP) {
+                this.gcodesPending = false;
+                log.info("COMPLETED PENDING GCODES =(cleared)============####");
+                this._executeNext();
+            } else {
+                log.debug("Stop not confirmed (G2 stat=" + stat + ") - motion still to run");
+            }
+        }.bind(this)
+    );
+};
+
+// True when every g-code this runtime has emitted has reached G2 and been acknowledged by it
+SBPRuntime.prototype._emittedGcodeAcknowledged = function () {
+    if (this.stream && this.stream.readableLength > 0) {
+        return false; // still in our own stream, not yet handed to the driver
+    }
+    return this.driver.allGcodeAcknowledged();
+};
+
+// Every response from G2 may be the acknowledgement a held stop is waiting for (see _confirmStop)
+SBPRuntime.prototype._onG2Response = function () {
+    if (this._stopAwaitingAcks && this.gcodesPending && this.driver) {
+        this._confirmStop();
+    }
+};
+
+// Drop any stop confirmation in progress (end of run, quit, abort). A late reply is then ignored.
+SBPRuntime.prototype._cancelStopConfirm = function () {
+    if (this._stopQueryTimer) {
+        clearTimeout(this._stopQueryTimer);
+        this._stopQueryTimer = null;
+    }
+    this._stopQuery = null;
+    this._stopAwaitingAcks = false;
+    this._cancelStatusRefresh();
 };
 
 // Pick a feedrate to use when rewriting a G0 rapid as a G38.3 under an armed
@@ -1693,6 +2068,7 @@ SBPRuntime.prototype._end = function (error) {
         return;
     }
     this._endCalled = true;
+    this.pendingZLift = 0; // a ghost-run lift never outlives its run
     var error_msg;
     if (!error && this.pending_error) {
         error = this.pending_error;
@@ -1874,10 +2250,12 @@ SBPRuntime.prototype.resetRuntimeState = function () {
     this._spindleOnWhileRunning = false;
     this._resumeNotifyShown = false;
     this._skExitNotifyShown = false;
+    this._notifyAfter = null;
     if (this._pendingNudgeTimer) {
         clearTimeout(this._pendingNudgeTimer);
         this._pendingNudgeTimer = null;
     }
+    this._cancelStopConfirm();
 
     if (this.machine) {
         this.machine.status.inFeedHold = false;
@@ -2091,7 +2469,9 @@ SBPRuntime.prototype._execute = function (command, callback) {
                         ") and cannot be used as an event trigger. Line: " + (this.pc + 1)
                     );
                 }
-                if (this.machine.status["in" + sw]) {
+                // Read from driver.status, not machine.status, which is one status report behind when
+                // we are running synchronously from the "stat" (STAT_STOP) handler (see note in commands/probe.js).
+                if ((this.driver ? this.driver.status : this.machine.status)["in" + sw]) {
                     this.pc += 1;
                     throw new Error(
                         "ON INPUT: Input#" + sw + " is already active (ON) so cannot arm rising-edge watch. Line: " + (this.pc + 1)
@@ -2125,12 +2505,39 @@ SBPRuntime.prototype._execute = function (command, callback) {
 
         case "cmd":
             // Output-change notification: an SO command whose target output is
-            // configured with "Notify for ON/OFF" pauses with a modal BEFORE
-            // driving the output. _breaksStack returned true for this command,
-            // so the machine is already stopped when we get here. The pc is
-            // NOT advanced: after the user resumes, this same command executes
-            // again, the latch below skips the pause, and the output changes.
+            // configured with "Notify for ON/OFF" pauses with a modal.
+            // _breaksStack returned true for this command, so the machine is
+            // already stopped when we get here.
+            //
+            // Timing "before" (default): pause BEFORE driving the output. The
+            // pc is NOT advanced: after the user resumes, this same command
+            // executes again, the latch below skips the pause, and the output
+            // changes.
+            //
+            // Timing "after": three visits to this same pc.
+            //   1. drive the output now, keep the pc here (_notifyAfter
+            //      "driven"). The revisit breaks the stack, so it waits until
+            //      G2 has actually executed the change.
+            //   2. show the modal and pause ("shown").
+            //   3. after resume: step past the command without running it
+            //      again.
             if (command.cmd === "SO") {
+                if (this._notifyAfter && this._notifiedPC === this.pc) {
+                    if (this._notifyAfter.stage === "driven") {
+                        this._notifyAfter.stage = "shown";
+                        this._pauseForOutputNotify(this._notifyAfter.message);
+                        return true;
+                    }
+                    // "shown": resumed. The output was driven on visit 1.
+                    this._notifyAfter = null;
+                    this._notifiedPC = null;
+                    this.pc += 1;
+                    if (callback != undefined) {
+                        setImmediate(callback);
+                    }
+                    return false;
+                }
+                this._notifyAfter = null;
                 if (this._notifiedPC === this.pc) {
                     this._notifiedPC = null; // resumed — fall through and drive the output
                 } else {
@@ -2140,15 +2547,23 @@ SBPRuntime.prototype._execute = function (command, callback) {
                         if (notify.once) {
                             this._notifiedOnce[notify.key] = true;
                         }
-                        var notifyModal = u.packageModalParams({
-                            message: notify.message,
-                            input: { name: null, type: null },
-                            okText: null,
-                            cancelText: null,
-                        });
-                        this.paused = true;
-                        this.machine.driver.pause_hold = true;
-                        this.machine.setState(this, "paused", notifyModal);
+                        if (notify.after) {
+                            var soPC = this.pc;
+                            // No callback: we schedule the revisit ourselves.
+                            if (this._executeCommand(command)) {
+                                // Argument error — the run is aborting.
+                                this._notifiedPC = null;
+                                return true;
+                            }
+                            this.pc = soPC;
+                            this._notifyAfter = { stage: "driven", message: notify.message };
+                            this.prime();
+                            if (callback != undefined) {
+                                setImmediate(callback);
+                            }
+                            return false;
+                        }
+                        this._pauseForOutputNotify(notify.message);
                         return true;
                     }
                 }
@@ -3127,12 +3542,13 @@ SBPRuntime.prototype._setUnits = function (units) {
     var convert = units === "in" ? u.mm2in : u.in2mm;
     var convertR = units === "in" ? u.mm2inR : u.in2mmR; // Round to keep display of speeds clean
     this.movespeed_xy = convertR(this.movespeed_xy);
+    this.movespeed_y = this.movespeed_xy;
     this.movespeed_z = convertR(this.movespeed_z);
     this.jogspeed_xy = convertR(this.jogspeed_xy);
-    this.jogspeed_y = convertR(this.jogspeed_xy);
+    this.jogspeed_y = this.jogspeed_xy; // already converted; Y follows XY
     this.jogspeed_z = convertR(this.jogspeed_z);
     this.maxjerk_xy = convertR(this.maxjerk_xy);
-    this.maxjerk_y = convertR(this.maxjerk_xy);
+    this.maxjerk_y = this.maxjerk_xy; // already converted; Y follows XY
     this.maxjerk_z = convertR(this.maxjerk_z);
     this.safeZpullUp = convertR(this.safeZpullUp);
     this.cmd_posx = convert(this.cmd_posx);
@@ -3272,10 +3688,20 @@ SBPRuntime.prototype._analyzeGOTOs = function () {
 
 // Return the value of the provided system variable.
 //   v - System variable as a string, eg: "%(1)"
-// SEE: Planning doc in progress on "Supported System Variables in FabMo"
+// The list of system variables is runtime/opensbp/sysvars.json (served to the apps at
+// /opensbp/sysvars). For each number it gives:
+//   runtime - the field of this runtime that holds the value in use during a run (speeds, jerks,
+//             ...: loaded from config when the run starts, then changed by commands such as VS, VR)
+//   config  - where the stored value lives in the config tree ("opensbp.xy_maxjerk")
+//   status  - where the value is in the tool's status ("posx", "spindle.vfdDesgFreq")
+//   code    - worked out in the switch below
+//   units   - "linear": a length, speed or jerk kept in the current units (in or mm);
+//             "axis_a" (_b, _c): the same, but only when that axis is set up as a linear axis
+// A variable with "runtime" or "config" is evaluated from the list. One with "status" is read
+// from the machine's status unless the switch below has its own case for it (positions and
+// inputs do, for timing and simulation reasons).
 // CURRENTLY a work in progress ...
 SBPRuntime.prototype.evaluateSystemVariable = function (v) {
-    var envelope = config.machine.get("envelope");
     if (v === undefined) {
         return undefined;
     }
@@ -3324,8 +3750,27 @@ SBPRuntime.prototype.evaluateSystemVariable = function (v) {
         return value;
     }
 
+    // SYSTEM VARIABLES ASSIGNMENT LIST
     // Handle traditional numeric system variables (e.g., %(71))
     var n = this._eval(v.expr);
+    var def = sysvars[n];
+    // An entry marked "code" is worked out in the switch below, even if it also names a config
+    // value (which is then only there to tell the Fill-In sheet where the current value is).
+    if (def && !def.code && (def.runtime || def.config)) {
+        if (def.runtime && this[def.runtime] !== undefined) {
+            return this[def.runtime];
+        }
+        var path = def.config.split(".");
+        var stored = config[path[0]].get(path[1]);
+        for (var j = 2; j < path.length; j++) {
+            stored = stored === undefined || stored === null ? undefined : stored[path[j]];
+        }
+        // On/off settings are 1/0 in OpenSBP, however they are stored
+        if (typeof stored === "boolean") {
+            return stored ? 1 : 0;
+        }
+        return stored;
+    }
     switch (n) {
         case 1: // X Location
             return this.driver.status.posx;
@@ -3345,24 +3790,6 @@ SBPRuntime.prototype.evaluateSystemVariable = function (v) {
         case 6: // C Location
             return this.driver.status.posc;
 
-        case 7: // X Table Base
-            return config.driver.get("g55x");
-
-        case 8: // Y Table Base
-            return config.driver.get("g55y");
-
-        case 9: // Z Table Base
-            return config.driver.get("g55z");
-
-        case 10: // A Table Base
-            return config.driver.get("g55a");
-
-        case 11: // B Table Base
-            return config.driver.get("g55b");
-
-        case 12: // C Table Base
-            return config.driver.get("g55c");
-
         case 25:
             var units = config.machine.get("units");
             if (units === "in") {
@@ -3373,11 +3800,13 @@ SBPRuntime.prototype.evaluateSystemVariable = function (v) {
                 return -1;
             }
 
-        case 28:
-            return config.opensbp.get("safeZpullUp");
+        case 46: // Limit switches on/off: as set by VN in this run, else the stored setting
+            return (this.limits_on !== undefined ? this.limits_on : config.machine.get("limits_on")) ? 1 : 0;
 
-        case 29:
-            return config.opensbp.get("safeApullUp");
+        case 48: // Software limit checking on/off: as set by SF in this run, else the stored setting
+            return (this.softlimits_on !== undefined ? this.softlimits_on : config.machine.get("softlimits_on"))
+                ? 1
+                : 0;
 
         case 51: // Note that these all fall through to the last
         case 52:
@@ -3390,91 +3819,63 @@ SBPRuntime.prototype.evaluateSystemVariable = function (v) {
         case 59:
         case 60:
         case 61:
-        case 62: // End of current inputs at #12
+        case 62: 
         case 63:
+        case 64:
+        case 65:
+        case 66:
+        case 67:
+        case 68: // End of current inputs at #18
+        case 69:
+        case 70: 
             if (this.simulation_mode) {
                 return this.simulated_inputs[n - 50] ? 1 : 0;
             }
-            return this.machine.status["in" + (n - 50)];
+            // Read from driver.status, not machine.status, which is one status report behind when
+            // we are running synchronously from the "stat" (STAT_STOP) handler (see note in commands/probe.js).
+            return (this.driver ? this.driver.status : this.machine.status)["in" + (n - 50)];
 
-        // NOTE: More inputs are imagined here
-
-        // PLANNING to Start Outputs at 71 with speeds above 100; so the following are just remnants at the moment
-        case 71: // XY Move Speed
-            return config.opensbp.get("movexy_speed");
-
-        case 72: // XY Move Speed
-            return config.opensbp.get("movexy_speed");
-
-        case 73:
-            return config.opensbp.get("movez_speed");
-
-        case 74:
-            return config.opensbp.get("movea_speed");
-
-        case 75:
-            return config.opensbp.get("moveb_speed");
-
-        case 76:
-            return config.opensbp.get("movec_speed");
-
-        case 81:
-            return config.driver.get("xjm");
-
-        case 82:
-            return config.driver.get("yjm");
-
-        case 83:
-            return config.driver.get("zjm");
-
-        case 84:
-            return config.driver.get("ajm");
-
-        case 85:
-            return config.driver.get("bjm");
-
-        case 86:
-            return config.driver.get("cjm");
-
-        case 101: //Min Table limit X
-            return envelope.xmin;
-
-        case 102: //Max Table limit X
-            return envelope.xmax;
-
-        case 103: //Min Table limit Y
-            return envelope.ymin;
-
-        case 104: //Max Table limit Y
-            return envelope.ymax;
-
-        case 105: //Min Table limit Z
-            return envelope.zmin;
-
-        case 106: //Max Table limit Z
-            return envelope.zmax;
-
-        case 107: //Min Table limit A
-            return envelope.amin;
-
-        case 108: //Max Table limit A
-            return envelope.amax;
-
-        case 109: //Min Table limit B
-            return envelope.bmin;
-
-        case 110: //Max Table limit B
-            return envelope.bmax;
-
-        case 111: //Min Table limit C
-            return envelope.cmin;
-
-        case 112: //Max Table limit C
-            return envelope.cmax;
-
-        // PLANNING for Movespeeds starting at 121
+        case 71: // Output 1
+            return config.machine.get("output1");
+        case 72: // Output 2
+            return config.machine.get("output2");
+        case 73: // Output 3
+            return config.machine.get("output3");
+        case 74: // Output 4
+            return config.machine.get("output4");
+        case 75: // Output 5
+            return config.machine.get("output5");
+        case 76: // Output 6
+            return config.machine.get("output6");
+        case 77: // Output 7
+            return config.machine.get("output7");
+        case 78: // Output 8
+            return config.machine.get("output8");
+        case 79: // Output 9
+            return config.machine.get("output9");
+        case 80: // Output 10
+            return config.machine.get("output10");
+        case 81: // Output 11
+            return config.machine.get("output11");
+        case 82: // Output 12
+            return config.machine.get("output12");
+        case 83: // Output 13
+            return config.machine.get("output13");
+        case 84: // Output 14
+            return config.machine.get("output14");
+        case 85: // Output 15
+            return config.machine.get("output15");
+        case 86: // Output 16
+            return config.machine.get("output16");
 
         default:
+            if (def && def.status) {
+                var st = this.machine ? this.machine.status : undefined;
+                def.status.split(".").forEach(function (part) {
+                    st = st === undefined || st === null ? undefined : st[part];
+                });
+                return st;
+            }
             //throw new Error("Unknown System Variable: " + JSON.stringify(v) + " on line " + (this.pc + 1));
             // Add one to the line number so they start at 1
             throw new Error(`@line-${this.pc + 1}: Unknown System Variable:` + JSON.stringify(v));
@@ -3576,6 +3977,10 @@ SBPRuntime.prototype._pushFileStack = function () {
     frame.end_message = this.end_message;
     frame.label_index = this.label_index;
     frame.filename = this.currentFilename;  // filename tracking for reporting
+    // Loading the macro re-reads the transforms from the saved settings
+    // (_setupTransforms), which would drop a ghost-run Z lift for the rest of
+    // the calling file. Keep the caller's transforms to put back on return.
+    frame.transforms = this.transforms;
     this.file_stack.push(frame);
     log.info("[macro-trace] PUSH depth=" + this.file_stack.length +
              "  saved filename=" + frame.filename +
@@ -3599,6 +4004,9 @@ SBPRuntime.prototype._popFileStack = function () {
     this.label_index = frame.label_index;
     this.end_message = frame.end_message;
     this.currentFilename = frame.filename;
+    if (frame.transforms) {
+        this.transforms = frame.transforms;
+    }
     log.info("[macro-trace] POP  depth=" + this.file_stack.length +
              "  leaving=" + leavingFilename + " (program.length=" + leavingLength + ")" +
              "  restored=" + this.currentFilename + " (program.length=" + this.program.length +
@@ -3617,6 +4025,7 @@ SBPRuntime.prototype.emit_gcode = function (s) {
         var n = this.pc;
     }
     this.gcodesPending = true;
+    this._emitSeq += 1;
     var temp_n = n + 20; ////## save low numbers for prepend/postpend; being done in util for gcode?
     var gcode = "N" + temp_n + " " + s;
     gcode = gcode + "\n";
@@ -3830,6 +4239,23 @@ SBPRuntime.prototype._setupTransforms = function () {
         log.warn("_setupTransforms: config.opensbp not available, using empty transforms");
         this.transforms = {};
     }
+    // Ghost run: lift this one run in Z. The lift rides on top of the Move
+    // transform for this run only; the saved transform settings are not
+    // touched. One-shot — taken here and cleared so it cannot carry into the
+    // next run.
+    var lift = this.pendingZLift;
+    this.pendingZLift = 0;
+    if (typeof lift === "number" && isFinite(lift) && lift !== 0) {
+        var mv = this.transforms.move;
+        var on = !!(mv && mv.apply);
+        this.transforms.move = {
+            apply: true,
+            x: on ? Number(mv.x) || 0 : 0,
+            y: on ? Number(mv.y) || 0 : 0,
+            z: (on ? Number(mv.z) || 0 : 0) + lift,
+        };
+        log.info("Ghost run: lifting this run by Z" + (lift > 0 ? "+" : "") + lift);
+    }
 };
 
 // Transform the specified points within a motion command for a line or arc
@@ -3978,6 +4404,21 @@ SBPRuntime.prototype.resume = function (input = false) {
                 // the onStat handler will consume that STAT_STOP instead of letting
                 // _executeNext process it — causing a deadlock.
                 this.driver.resumePending = false;
+                // A hold can land while the program is waiting at its own PAUSE or DIALOG: an
+                // input set to Stop or Limit that changes while G2 sits at stat:3 puts G2 in a
+                // hold with nothing moving, and the STAT_HOLDING handler sets this.feedhold.
+                // driver.resume() above has just released that hold, so the flag must go too.
+                // Left set, _executeNext() returns at once ("Program is in feedhold") and no
+                // later resume restarts the program: the run stays paused until it is quit.
+                // (Seen on a tool, Dec 2026: Z-zero stuck at its last dialog.)
+                if (this.feedhold) {
+                    log.warn("Resuming from a pause with a feedhold also set - clearing the feedhold");
+                    this.feedhold = false;
+                    this.pendingFeedhold = false;
+                    if (this.machine && this.machine.status) {
+                        this.machine.status.inFeedHold = false;
+                    }
+                }
                 this._executeNext();
             } catch (err) {
                 log.error("Error during resume assignment: " + err);

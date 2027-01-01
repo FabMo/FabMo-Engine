@@ -16,6 +16,12 @@
 
 let MAX_INPUTS = 15;
 
+// G2 digital-input action sent for an input FabMo has assigned as "limit" while limits are
+// enabled (2 = fast-stop feedhold). While limits are disabled the same inputs get action 0
+// (none). NOTE: G2's own "lim" flag is inert in our firmware (nothing reads limit_enable),
+// so toggling di<N>ac is the real on/off mechanism for limit switches.
+const LIMIT_INPUT_ACTION = 2;
+
 var fs = require("fs");
 var config = require("../config");
 var Config = require("./config").Config;
@@ -222,6 +228,8 @@ MachineConfig.prototype.init = function (machine, callback) {
                         notify_off: "never",
                         notify_on_message: "",
                         notify_off_message: "",
+                        notify_on_timing: "before",
+                        notify_off_timing: "before",
                         on_position: { axis: "z", side: "below", value: 0 },
                         off_position: { axis: "z", side: "above", value: 0 },
                         on_input: { input: 1, state: "on" },
@@ -233,6 +241,7 @@ MachineConfig.prototype.init = function (machine, callback) {
             this._normalizeOutputPosition();
             this._normalizeOutputInput();
             this._normalizeInputTypes();
+            this._normalizeAxisUses();
             if (typeof callback === "function") callback(err);
         }.bind(this)
     );
@@ -245,7 +254,7 @@ function round(number, units) {
 }
 
 // Normalize the per-output notify fields (machine.outputs.<n>.notify_on/
-// notify_off + *_message). Called at init (older configs predate the fields
+// notify_off + *_message + *_timing). Called at init (older configs predate the fields
 // or hold the early boolean form) and after every update (the /config route
 // runs values through util.fixJSON, whose Number() coercion turns a cleared
 // text field — "" — into 0).
@@ -263,6 +272,10 @@ MachineConfig.prototype._normalizeOutputNotify = function () {
         out.notify_off = normNotify(out.notify_off);
         if (typeof out.notify_on_message !== "string") out.notify_on_message = "";
         if (typeof out.notify_off_message !== "string") out.notify_off_message = "";
+        // Timing: "before" (pause, then change the output on resume) or
+        // "after" (change the output, then pause). Anything else = "before".
+        out.notify_on_timing = out.notify_on_timing === "after" ? "after" : "before";
+        out.notify_off_timing = out.notify_off_timing === "after" ? "after" : "before";
     }
 };
 
@@ -323,12 +336,31 @@ var INPUT_TYPES = {
     a_limit: true,
     b_limit: true,
     c_limit: true,
+    xy_limit: true, // one input shared by the X and Y switches
+    xyz_limit: true, // one input shared by the X, Y and Z switches (Desktops: input 3)
     zzero_plate: true,
     toolbar_present: true,
     toolbar_up: true,
     drawbar_open: true,
     tool_present: true,
 };
+// What a rotary axis is fitted with, machine.a_axis_use / b_axis_use. The B
+// axis alone can be an indexer, the tilt of a 5-axis head or the steering of
+// a tangential knife, and a machine with two of those puts one on A; apps
+// (the previewer first) must be told which rather than guess from the axis.
+// "auto" = not stated: the previewer guesses from each file as it used to.
+var AXIS_USES = { auto: true, indexer: true, knife: true, five_axis: true };
+
+// Seed/normalize them, for the same reasons as _normalizeInputTypes.
+MachineConfig.prototype._normalizeAxisUses = function () {
+    if (!this._cache) return;
+    ["a_axis_use", "b_axis_use"].forEach(
+        function (key) {
+            if (!AXIS_USES[this._cache[key]]) this._cache[key] = "auto";
+        }.bind(this)
+    );
+};
+
 var INPUT_TYPE_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15];
 
 // Seed/normalize machine.di<N>type. Seeding matters because util.extend's
@@ -375,6 +407,7 @@ MachineConfig.prototype.update = function (data, callback, force) {
         this._normalizeOutputPosition();
         this._normalizeOutputInput();
         this._normalizeInputTypes();
+        this._normalizeAxisUses();
         this._normalizeFeatures();
     } catch (e) {
         return callback(e);
@@ -447,7 +480,6 @@ MachineConfig.prototype.update = function (data, callback, force) {
             "z_speed",
             "xy_increment",
             "z_increment",
-            "abc_increment",
             "xy_min",
             "xy_max",
             "xy_jerk",
@@ -458,6 +490,34 @@ MachineConfig.prototype.update = function (data, callback, force) {
         ].forEach(
             function (key) {
                 if (!(key in incomingManual)) {
+                    this._cache.manual[key] = round(this._cache.manual[key] * conv, new_units);
+                }
+            }.bind(this)
+        );
+
+        // A/B/C keypad values are lengths only when the axis is set up as
+        // linear; for a rotary axis they are degrees and stay as they are.
+        // abc_increment is one value shared by all three axes, so it is
+        // converted only when none of them is rotary.
+        var axisModes = {};
+        try {
+            axisModes = config.driver.getMany(["aam", "bam", "cam"]) || {};
+        } catch (e) {
+            log.warn("Axis modes unavailable for unit change; leaving A/B/C keypad values alone. (" + e.message + ")");
+        }
+        var manualKeys = [];
+        ["a", "b"].forEach(function (axis) {
+            if (u.isLinearAxisMode(axisModes[axis + "am"])) {
+                manualKeys.push(axis + "_fast_speed", axis + "_slow_speed", axis + "_jerk");
+            }
+        });
+        var abcModes = [axisModes.aam, axisModes.bam, axisModes.cam].map(Number);
+        if (abcModes.indexOf(2) !== -1 && abcModes.indexOf(1) === -1 && abcModes.indexOf(3) === -1) {
+            manualKeys.push("abc_increment");
+        }
+        manualKeys.forEach(
+            function (key) {
+                if (!(key in incomingManual) && typeof this._cache.manual[key] === "number") {
                     this._cache.manual[key] = round(this._cache.manual[key] * conv, new_units);
                 }
             }.bind(this)
@@ -487,6 +547,7 @@ MachineConfig.prototype.update = function (data, callback, force) {
 
     //  Define Inputs for G2 -- Input functionality in FabMo and G2 overlap but differ in detail.
     //      For G2 use, the actions are simplified as none, stop, or fast-stop and current G2 values are set here.
+    var limitsEnabled = this._cache.limits_on ? true : false;
     for (let i = 1; i < MAX_INPUTS + 1; i++) {
         let diDef = "di" + i + "ac";
         if (diDef in this._cache) {
@@ -500,6 +561,10 @@ MachineConfig.prototype.update = function (data, callback, force) {
                     g2inpAction = 1; // G2 feedhold action (same as interlock)
                     break;
                 case "limit":
+                    // Limit inputs only get their stop action while limits are enabled;
+                    // "limit" stays recorded here in machine.json either way.
+                    g2inpAction = limitsEnabled ? LIMIT_INPUT_ACTION : 0;
+                    break;
                 case "faststop":
                     g2inpAction = 2; // G2 fast-stop action
                     break;
@@ -514,27 +579,10 @@ MachineConfig.prototype.update = function (data, callback, force) {
         }
     }
 
-    //  Define Envelope for G2 (G2 stores travel limits in mm internally)
-    var envConv = this._cache.units === "in" ? 25.4 : 1;
-    if ("xmin" in this._cache.envelope) {
-        this.machine.driver.command({ xtn: this._cache.envelope["xmin"] * envConv });
-    }
-    if ("xmax" in this._cache.envelope) {
-        this.machine.driver.command({ xtm: this._cache.envelope["xmax"] * envConv });
-    }
-    if ("ymin" in this._cache.envelope) {
-        this.machine.driver.command({ ytn: this._cache.envelope["ymin"] * envConv });
-    }
-    if ("ymax" in this._cache.envelope) {
-        this.machine.driver.command({ ytm: this._cache.envelope["ymax"] * envConv });
-    }
-    if ("zmin" in this._cache.envelope) {
-        this.machine.driver.command({ ztn: this._cache.envelope["zmin"] * envConv });
-    }
-    if ("zmax" in this._cache.envelope) {
-        this.machine.driver.command({ ztm: this._cache.envelope["zmax"] * envConv });
-    }
+    //  Define Envelope for G2
+    this.sendEnvelopeToDriver();
     if ("limits_on" in this._cache) {
+        // Kept in sync for completeness only -- G2 ignores "lim" (see LIMIT_INPUT_ACTION above).
         this.machine.driver.command({ lim: this._cache.limits_on ? 1 : 0 });
     }
     // FabMo handles manual-mode soft limits; ensure G2's are off so they don't
@@ -548,6 +596,54 @@ MachineConfig.prototype.update = function (data, callback, force) {
             callback(null, data);
         }
     });
+};
+
+// Send the envelope to G2 as its travel limits (xtn/xtm, ytn/ytm, ztn/ztm).
+// G2 converts these itself when it is in inches, so they go in G2's current
+// units (see util.driverLengthScale). They used to be sent as mm always, which
+// is right only while G2 is in mm - at power-up - and left the limits 25.4x
+// too large on an inch machine after any later settings save.
+MachineConfig.prototype.sendEnvelopeToDriver = function () {
+    var driver = this.machine && this.machine.driver;
+    var envelope = this._cache.envelope;
+    if (!driver || !envelope) {
+        return;
+    }
+    var scale = u.driverLengthScale(this._cache.units, driver.status && driver.status.unit);
+    [
+        ["xmin", "xtn"],
+        ["xmax", "xtm"],
+        ["ymin", "ytn"],
+        ["ymax", "ytm"],
+        ["zmin", "ztn"],
+        ["zmax", "ztm"],
+    ].forEach(function (pair) {
+        if (pair[0] in envelope) {
+            var cmd = {};
+            cmd[pair[1]] = envelope[pair[0]] * scale;
+            driver.command(cmd);
+        }
+    });
+};
+
+// Send G2 the input action for every input assigned as "limit": the stop action when
+// enabled, none when disabled. The "limit" assignment itself is always taken from this
+// config (machine.json), never read back from G2, so a transient disable can never be
+// mistaken for the real assignment.
+//   enabled - true/false; omitted = use the persisted limits_on value
+MachineConfig.prototype.applyLimitInputActions = function (enabled) {
+    if (enabled === undefined) {
+        enabled = this._cache.limits_on ? true : false;
+    }
+    if (!this.machine || !this.machine.driver) {
+        return;
+    }
+    var action = enabled ? LIMIT_INPUT_ACTION : 0;
+    for (let i = 1; i < MAX_INPUTS + 1; i++) {
+        if (this._cache["di" + i + "ac"] === "limit") {
+            this.machine.driver.command({ ["di" + i + "ac"]: action });
+        }
+    }
 };
 
 // Apply this configuration.

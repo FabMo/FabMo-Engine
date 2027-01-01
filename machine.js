@@ -51,6 +51,7 @@ global.CLIENT_DISCONNECTED = false; // Special purpose kludge to stop any ongoin
 // TODO - One day, a folder-scan and auto-registration process might be nice here, this is all sort of hand-rolled.
 var GCodeRuntime = require("./runtime/gcode").GCodeRuntime;
 var SBPRuntime = require("./runtime/opensbp").SBPRuntime;
+var simService = require("./runtime/sim_service");
 var ManualRuntime = require("./runtime/manual").ManualRuntime;
 var PassthroughRuntime = require("./runtime/passthrough").PassthroughRuntime;
 var IdleRuntime = require("./runtime/idle").IdleRuntime;
@@ -145,10 +146,17 @@ function Machine(control_path, callback) {
         inFeedHold: false,
         resumeFlag: false,
         quitFlag: false,
+        // Set when a Resume was refused because an input still blocks it:
+        // { reason: "driverFault" | "stop" | "limit" | "interlock", id }.
+        // The dashboard adds a line to the fault dialog so the press is not
+        // silently swallowed. Cleared when an action goes ahead.
+        resumeRefused: null,
         targetHit: false,
         lastState: null,
         clientDisconnected: false,
         softLimit: null,
+        qr: null, // G2 planner queue report: remaining buffer slots (0-48)
+        fabmo_gcode_queue: 0, // FabMo host gcode_queue length
     };
 
     this.fireButtonDebounce = false;
@@ -159,6 +167,13 @@ function Machine(control_path, callback) {
     this.action = null;
     this.interlock_action = null; // Continuing to use this as interlock/lock flag after allowing mult interlock defs
     this.overrideLimit = false;
+    // Transient limit-switch enable from OpenSBP VN,0/VN,1 while a file runs.
+    // null = follow config.machine.limits_on; true/false = VN override in effect.
+    // Cleared by restoreDriverState at file end, or by SV persisting the value.
+    this.limitsOverride = null;
+    // The same for software limit checking, from OpenSBP SF,0/SF,1.
+    // null = follow config.machine.softlimits_on. Read by softLimitsEnabled() in runtime/manual/driver.js.
+    this.softLimitsOverride = null;
     this.pauseTimer = false;
 
     // Instantiate and connect to the G2 driver using the port specified in the constructor
@@ -215,6 +230,10 @@ function Machine(control_path, callback) {
             } else {
                 this.status.state = "idle";
             }
+
+            // Learn whether this firmware has the velocity-jog cycle (CYCLE_JGV)
+            // so the manual driver can route keypad jogging through it.
+            this._probeJGVSupport();
 
             // The machine only has one "active" runtime at a time.  When it's not doing anything else
             // the active runtime is the IdleRuntime (setRuntime(null) sets the IdleRuntime)
@@ -285,6 +304,7 @@ function Machine(control_path, callback) {
             // operator sees it during the firmware-feedhold pause rather than
             // waiting until they click Resume to discover the lockout.
             this._checkInterlockEdge();
+            this._checkDriverFaultEdge();
 
             var auth_input = "in" + config.machine.get("auth_input");
             var quit_input = "in" + config.machine.get("quit_input");
@@ -302,19 +322,10 @@ function Machine(control_path, callback) {
                 canResume = false;
             }
 
-            // Handle okay and cancel buttons.
-            // Auth = OK
-            // Quit = Cancel
-            // If okay/cancel
-            if (auth_input === quit_input) {
-                this.handleOkayCancelDual(stat, auth_input);
-            } else {
-                this.handleOkayButton(stat, auth_input);
-                this.handleCancelButton(stat, quit_input);
-            }
+            // Handle okay, cancel and fire buttons.
+            this._handleButtonInputs(stat, auth_input, quit_input);
 
             // Other functions
-            this.handleFireButton(stat, auth_input);
             this.handleAPCollapseButton(stat, ap_input);
             this.status.clientDisconnected = global.CLIENT_DISCONNECTED;
             
@@ -455,6 +466,8 @@ function Machine(control_path, callback) {
         "reconnected",
         function () {
             log.info("G2 driver reconnected — restoring configuration");
+            // Firmware can change between connects (BOSSA flash) — re-probe.
+            this._probeJGVSupport();
             this._restoreAfterReconnect(function (err) {
                 if (err) {
                     log.error("Failed to restore after reconnect: " + err);
@@ -465,6 +478,26 @@ function Machine(control_path, callback) {
     );
 }
 util.inherits(Machine, events.EventEmitter);
+
+// Ask the firmware for the velocity-jog watchdog setting ($jgvto). A valid
+// response means CYCLE_JGV exists and the manual driver may route continuous
+// keypad jogging through it; an error or timeout means legacy G1 segment
+// streaming only. The result is cached on the driver object so the manual
+// runtime (which gets a fresh ManualDriver per keypad session) can read it
+// without re-probing.
+Machine.prototype._probeJGVSupport = function () {
+    this.driver.get(
+        "jgvto",
+        function (err, value) {
+            this.driver.jgv_supported = !err && value !== undefined && value !== null;
+            log.info(
+                this.driver.jgv_supported
+                    ? "Firmware velocity-jog cycle detected (jgvto=" + value + ") - keypad jog can use JGV"
+                    : "Firmware has no velocity-jog cycle - keypad jog will use legacy G1 streaming"
+            );
+        }.bind(this)
+    );
+};
 
 // Given the status report provided and the specified input, perform the AP Mode Collapse behavior if necessary
 // The AP mode collapse is a network failsafe.  In the case that a tool gets "lost" on a network, it can be
@@ -497,6 +530,29 @@ Machine.prototype.handleAPCollapseButton = function (stat, ap_input) {
             this.APCollapseTimer = null;
         }
     }
+};
+
+// Act on the physical button inputs: Auth = OK / fire, Quit = Cancel.
+//
+// The Auth input is a button only while authorization is turned on (machine.auth_required). With it
+// off there is no physical authorize step, and the input number left in the config (5 by default)
+// is usually wired to something else -- on the PRS profiles it is the Z limit switch. Treated as a
+// button there, the switch going ON while a program waited at a PAUSE or DIALOG was taken as the
+// operator pressing OK and resumed the program.
+//
+// The Cancel input is its own setting (quit_input, 0 = none) and works either way.
+Machine.prototype._handleButtonInputs = function (stat, auth_input, quit_input) {
+    if (!config.machine.get("auth_required")) {
+        this.handleCancelButton(stat, quit_input);
+        return;
+    }
+    if (auth_input === quit_input) {
+        this.handleOkayCancelDual(stat, auth_input);
+    } else {
+        this.handleOkayButton(stat, auth_input);
+        this.handleCancelButton(stat, quit_input);
+    }
+    this.handleFireButton(stat, auth_input);
 };
 
 // Given the status report and specified input, process the okay/cancel behavior
@@ -667,6 +723,16 @@ Machine.prototype.restoreDriverState = function (callback) {
     this._preRunUnits = null;
     this._preRunMachineConfig = null;
 
+    // Drop any VN,0/VN,1 limit override from the file and put the limit inputs'
+    // G2 actions back to what the persisted limits_on says. (G2's "lim" flag,
+    // restored below with the rest of g2.json, is inert in our firmware.)
+    if (this.limitsOverride !== null) {
+        this.limitsOverride = null;
+        config.machine.applyLimitInputActions();
+    }
+    // Drop any SF,0/SF,1 override from the file: the stored softlimits_on is back in force.
+    this.softLimitsOverride = null;
+
     // First, restore the G2 driver config from disk
     this.driver.setUnits(
         savedUnits,
@@ -752,23 +818,7 @@ Machine.prototype.restoreDriverState = function (callback) {
                                     config.machine.save(function () {
                                         // Send the envelope values to the driver directly
                                         // (machine config apply would trigger unit conversion again, so we do it manually)
-                                        var envelope = config.machine._cache.envelope;
-                                        if (envelope) {
-                                            // G2 stores travel limits in mm internally
-                                            var eConv = config.machine._cache.units === "in" ? 25.4 : 1;
-                                            var envCmds = {};
-                                            if ("xmin" in envelope) envCmds.xtn = envelope.xmin * eConv;
-                                            if ("xmax" in envelope) envCmds.xtm = envelope.xmax * eConv;
-                                            if ("ymin" in envelope) envCmds.ytn = envelope.ymin * eConv;
-                                            if ("ymax" in envelope) envCmds.ytm = envelope.ymax * eConv;
-                                            if ("zmin" in envelope) envCmds.ztn = envelope.zmin * eConv;
-                                            if ("zmax" in envelope) envCmds.ztm = envelope.zmax * eConv;
-                                            for (var ek in envCmds) {
-                                                var cmd = {};
-                                                cmd[ek] = envCmds[ek];
-                                                this.driver.command(cmd);
-                                            }
-                                        }
+                                        config.machine.sendEnvelopeToDriver();
 
                                         config.opensbp.save(function () {
                                             // Step 8: Trigger G2 position recalculation via the Z-jog hack
@@ -835,8 +885,21 @@ Machine.prototype.restoreDriverState = function (callback) {
 // checks the G2 status, and transitions the machine back to idle.
 Machine.prototype._restoreAfterReconnect = function (callback) {
     var self = this;
+    var positionRestored = true;
     async.series(
         [
+            // Step 0: an alarmed controller rejects every setting and g-code
+            // line (status 204), so the steps below would all be refused and
+            // never re-sent. Clear an alarm before sending anything. (The
+            // check after the restore, further down, stays as a backstop.)
+            function (cb) {
+                if (typeof self.driver.clearAlarmIfAlarmed !== "function") {
+                    return cb(null);
+                }
+                self.driver.clearAlarmIfAlarmed(function () {
+                    cb(null);
+                });
+            },
             // Step 1: (Re-)initialize driver config and configure status reports.
             // This handles both the case where config.driver was a dummy (initial
             // connect failed) and where it was previously initialized (mid-session
@@ -867,6 +930,7 @@ Machine.prototype._restoreAfterReconnect = function (callback) {
                     config.instance.apply(function (err) {
                         if (err) {
                             log.warn("Reconnect: could not restore position: " + err);
+                            positionRestored = false;
                         }
                         cb(null);
                     });
@@ -904,7 +968,9 @@ Machine.prototype._restoreAfterReconnect = function (callback) {
                 self.info_id += 1;
                 self.status.info = {
                     id: self.info_id,
-                    message: "Reconnected to motion controller after brief interruption. Last known position has been restored, but may not be accurate — please rehome your machine before continuing.",
+                    message: positionRestored
+                        ? "Reconnected to motion controller after brief interruption. Last known position has been restored, but may not be accurate — please rehome your machine before continuing."
+                        : "Reconnected to motion controller after brief interruption. The last known position could NOT be restored, so the position shown is wrong — rehome your machine before continuing.",
                 };
                 self.setRuntime(null, function () {
                     self.emit("status", self.status);
@@ -1072,14 +1138,17 @@ function recordPriorStateAndSetTimer(thisMachine, armTimeout, status) {
 //    stop        -  Stop           YES          Stop ON           1   [feedhold]
 // faststop       -  Stop-Fast      YES          Stop ON           2   [feedhold w/HiJerk]; for use in ON INP ?
 // interlock      -  Interlock      YES        Interlock ON        1   [feedhold]
-//   limit        -  Limit          YES         Limit Hit          1   [feedhold]
+//   limit        -  Limit          YES         Limit Hit          2   [feedhold w/HiJerk]; 0 (none) while limits are off
+//                                                                      (machine.limits_on, or VN,0 in a file) -- G2's "lim"
+//                                                                      flag is inert in our firmware; see machine_config.js
 //halt(hard stop) - Stop-Immediate  YES          Stop ON           3   [feedhold instant]; for use in ON INP ?
 // driverFault    -  DriverFault    YES       Drive Fault ON       1   [feedhold]; works like interlock but triggered by stepper driver fault on input 15
 
 // We check for interlock state before any action that ARMS tool for action and with any general change in state
-function checkForInterlocks(thisMachine, action) {
+//   ignoreLimit - leave Limit inputs out of the check (see limitIsOnlyStanding)
+function checkForInterlocks(thisMachine, action, ignoreLimit) {
     let getInterlockState = "";
-    var limitsEnabled = config.machine.get("limits_on");  // read once
+    var limitsEnabled = thisMachine.getLimitsEnabled(); // read once; honors a VN override
 
     for (let pin = 1; pin < 16; pin++) {
         let checkAssignedInput = config.machine.get("di" + pin + "ac");
@@ -1099,7 +1168,7 @@ function checkForInterlocks(thisMachine, action) {
         //      - for the case of Stop, Faststop or Interlock, the opensbp runtime should generate an error with explanation
         if (checkAssignedInput) {
             // If this input is a limit switch and limits are disabled, skip it entirely
-            if (checkAssignedInput === "limit" && !limitsEnabled) {
+            if (checkAssignedInput === "limit" && (!limitsEnabled || ignoreLimit)) {
                 continue;
             }
             if (thisMachine.driver.status["in" + pin]) {
@@ -1125,6 +1194,40 @@ function checkForInterlocks(thisMachine, action) {
     }
     return getInterlockState;
 }
+
+// True while a feedhold is in effect: G2 is holding, or a hold has been asked
+// for. A limit switch tripped during a move always gets here, because the
+// input's G2 action is a feedhold.
+function feedholdInEffect(thisMachine) {
+    var driver = thisMachine.driver || {};
+    var dstat = driver.status || {};
+    return !!(
+        driver.pause_flag ||
+        dstat.inFeedHold ||
+        (driver.STAT_HOLDING !== undefined && dstat.stat === driver.STAT_HOLDING) ||
+        (thisMachine.status && thisMachine.status.inFeedHold)
+    );
+}
+
+// A Limit input that is ON while the tool stands still at a program's own
+// PAUSE or DIALOG is not a limit hit: nothing was moving, and nothing stopped
+// the tool. Treating it as one replaced the program's message with "Limit
+// Hit!", whose only way out is Quit -- so a tool parked on its X or Y switch
+// during a manual tool change lost the rest of the cut at the first dialog.
+// With no feedhold in effect the program's pause is shown, and resumed, as
+// written. A switch tripped in motion is unchanged.
+function limitIsOnlyStanding(thisMachine) {
+    return !feedholdInEffect(thisMachine);
+}
+
+// Effective limit-switch enable: the VN override while one is in effect,
+// otherwise the persisted machine.limits_on setting.
+Machine.prototype.getLimitsEnabled = function () {
+    if (this.limitsOverride !== null && this.limitsOverride !== undefined) {
+        return this.limitsOverride ? true : false;
+    }
+    return config.machine.get("limits_on") ? true : false;
+};
 
 // True iff any input currently assigned the "interlock" action is physically
 // active. Distinct from checkForInterlocks(), which returns the highest-priority
@@ -1178,6 +1281,47 @@ Machine.prototype._checkInterlockEdge = function () {
         }
     }
     this._interlockWasActive = active;
+};
+
+// True iff a stepper-driver fault input is physically active: any input
+// assigned the "driverFault" action, or input 15 when it has no assignment
+// (the same fallback checkForInterlocks() applies).
+Machine.prototype.isDriverFaultInputActive = function () {
+    for (let pin = 1; pin < 16; pin++) {
+        let assigned = config.machine.get("di" + pin + "ac");
+        if (typeof assigned === "string" && assigned.toLowerCase() === "none") {
+            assigned = "";
+        }
+        if (!this.driver.status["in" + pin]) continue;
+        if (assigned && typeof assigned === "string" && assigned.toLowerCase() === "driverfault") return true;
+        if (pin === 15 && !assigned) return true;
+    }
+    return false;
+};
+
+// A drive fault means a motor may have lost steps, so the machine's position
+// can no longer be trusted. On the rising edge of the fault input, mark XY
+// and Z as not homed — the same XYHOMED / ZHOMED temp variables the homing
+// macros (2, 3, 9) maintain and the Console's Home buttons display. They are
+// already absent after an engine start, so restart and drive fault now both
+// leave the machine showing "not homed" until it is homed again.
+Machine.prototype._checkDriverFaultEdge = function () {
+    var active = this.isDriverFaultInputActive();
+    if (active && !this._driverFaultWasActive) {
+        log.warn("Driver fault input active — marking XY and Z as not homed.");
+        config.opensbp.setTempVariable({ name: "XYHOMED" }, "false", function (err) {
+            if (err) log.error("Could not clear XYHOMED after driver fault: " + err);
+            config.opensbp.setTempVariable({ name: "ZHOMED" }, "false", function (err2) {
+                if (err2) log.error("Could not clear ZHOMED after driver fault: " + err2);
+                // table-base Z is no longer known either, so the Z ceiling
+                // (bounds.zCeilingActive) stands down until Z is homed again
+                config.opensbp.setTempVariable({ name: "ZTABLEBASESET" }, "false", function (err3) {
+                    if (err3) log.error("Could not clear ZTABLEBASESET after driver fault: " + err3);
+                });
+            });
+        });
+    }
+    this._driverFaultWasActive = active;
 };
 
 // Returns null if the (out, val) write is permitted, or a reason string if it
@@ -1239,7 +1383,11 @@ Machine.prototype.arm = function (action, timeout) {
     var requireAuth = config.machine.get("auth_required");
 
     var interlockRequired = true; // ... hard coded here; may need to manipulate at some point (no longer in configs)
-    let isInterlocked = checkForInterlocks(this, action); // check switches before arming
+    // Resuming a program's own PAUSE/DIALOG with the tool standing on a limit
+    // switch is not blocked (see limitIsOnlyStanding).
+    var standingResume =
+        this.status.state === "paused" && action && action.type === "resume" && limitIsOnlyStanding(this);
+    let isInterlocked = checkForInterlocks(this, action, standingResume); // check switches before arming
 
     var nextAction = null;
     let arm_obj = decideNextAction(
@@ -1274,6 +1422,14 @@ Machine.prototype.arm = function (action, timeout) {
             throw arm_obj["error_thrown"];
 
         case "abort_due_to_interlock":
+            if (action && action.type === "resume") {
+                // The operator pressed Resume and nothing will happen. Say so:
+                // without this the machine just re-enters the same fault state
+                // and the press looks ignored.
+                log.warn("Resume refused: the " + isInterlocked + " input is still active");
+                this._resumeRefusedId = (this._resumeRefusedId || 0) + 1;
+                this.status.resumeRefused = { reason: isInterlocked, id: this._resumeRefusedId };
+            }
             if (isInterlocked === "limit") {
                 this.setState(this, "limit");
             } else if (isInterlocked === "interlock") {
@@ -1285,11 +1441,13 @@ Machine.prototype.arm = function (action, timeout) {
             }
             return;
         case "fire":
+            this.status.resumeRefused = null;
             log.info("FIRING automatically since authorization is disabled.");
             recordPriorStateAndSetTimer(this, timeout, this.status.state);
             this.fire(true);
             return;
         case "set_state_and_emit":
+            this.status.resumeRefused = null;
             recordPriorStateAndSetTimer(this, timeout, this.status.state);
             this.setState(this, "armed");
             this.emit("status", this.status);
@@ -1443,6 +1601,22 @@ Machine.prototype.runJob = function (job) {
     );
 };
 
+// Run a ghost (dry-run) pass. `job` is a transient Job (see db.js) that is
+// never stored; `filename` is the file to run; `zLift` (optional, OpenSBP
+// files only) raises this one run in Z without changing any saved setting.
+Machine.prototype.runGhost = function (job, filename, zLift) {
+    log.info("Ghost run of " + filename + (zLift ? " lifted Z" + zLift : ""));
+    this.status.job = job;
+    this._ghostZLift = zLift || 0;
+    this._runFile(filename);
+    // _runFile drops the job when it refuses to run (file missing,
+    // interlock). Nothing else will end a ghost job then, so end it here
+    // and let it clean up after itself.
+    if (this.status.job !== job) {
+        job.fail(function () {});
+    }
+};
+
 // Set the preferred units to the provided value ('in' or 'mm')
 // Changing the preferred units is a heavy duty operation. See below.
 Machine.prototype.setPreferredUnits = async function (units, lastunits, callback) {
@@ -1554,12 +1728,18 @@ Machine.prototype.getGCodeForFile = function (filename, callback) {
                     var tx = this.driver.status.posx;
                     var ty = this.driver.status.posy;
                     var tz = this.driver.status.posz;
-                    new SBPRuntime().simulateString(data, tx, ty, tz, function (err, gcode, info) {
-                        if (info && info.partial) {
-                            log.warn("Preview simulation truncated for " + filename + " (likely unbounded GOTO/loop); rendering partial result.");
+                    // The simulation runs in a separate process (see
+                    // runtime/sim_service.js) so a large file does not hold
+                    // up the engine while its preview is prepared.
+                    simService.simulate(
+                        { kind: "sbp", code: data, start: { x: tx, y: ty, z: tz }, want: { gcode: true } },
+                        function (err, result) {
+                            if (result && result.partial) {
+                                log.warn("Preview simulation truncated for " + filename + " (likely unbounded GOTO/loop); rendering partial result.");
+                            }
+                            callback(err, result && result.gcode);
                         }
-                        callback(err, gcode);
-                    });
+                    );
                 } else {
                     fs.readFile(filename, callback);
                 }
@@ -1571,6 +1751,15 @@ Machine.prototype.getGCodeForFile = function (filename, callback) {
 // Run a file given a filename on disk.  Choose the runtime that is appropriate for that file.
 Machine.prototype._runFile = function (filename) {
     var ext = path.extname(filename).toLowerCase();
+
+    // A ghost-run Z lift applies to this run only. Take it now, so that a
+    // run refused below cannot leave it behind for the next one, and hand
+    // it to the runtime on every run so a normal job always gets zero.
+    var zLift = this._ghostZLift || 0;
+    this._ghostZLift = 0;
+    if (this.sbp_runtime) {
+        this.sbp_runtime.pendingZLift = ext === ".sbp" ? zLift : 0;
+    }
 
     // Guard: the file must actually exist on disk. A job whose file was removed
     // (e.g. an update wiped /opt/fabmo/files while the job DB survived) would
@@ -1724,6 +1913,50 @@ Machine.prototype.getRuntime = function (name) {
     }
 };
 
+// Tell the user (once) when a rotary axis has wound so far from its table base position
+// that G2 can no longer place it to the step -- see rotaryRebase in util.js. Called with
+// the machine position read on arriving at idle. Zeroing or setting the axis takes the
+// turns back out; the warning is re-armed once the axis is back inside the limit.
+//   mpo - machine position object from G2
+Machine.prototype._warnRotaryPrecision = function (mpo) {
+    var past;
+    try {
+        // Firmware from 101.57.69 rolls rotary axes over itself: nothing to warn about.
+        // (engine is required here, not at the top: engine.js requires this file.)
+        if (u.firmwareHasRotaryRollover((require("./engine").firmware || {}).version)) {
+            return;
+        }
+        past = u.rotaryAxesPastStepLimit(mpo, config.driver._cache);
+    } catch (e) {
+        return;
+    }
+    if (past.length === 0) {
+        this._rotaryPrecisionWarned = false;
+        return;
+    }
+    var names = past
+        .map(function (p) {
+            return p.axis + " (about " + p.turns + " turns)";
+        })
+        .join(", ");
+    log.warn("Rotary axis beyond exact step range of the motion controller: " + JSON.stringify(past));
+    // Shown only at idle and never over another message; if it cannot be shown now it is
+    // left un-latched so the next arrival at idle tries again.
+    if (this._rotaryPrecisionWarned || this.status.state !== "idle" || this.status.info) {
+        return;
+    }
+    this._rotaryPrecisionWarned = true;
+    this.info_id += 1;
+    this.status.info = {
+        id: this.info_id,
+        message:
+            "Rotary axis " + names + " has turned a long way from its Table Base position. " +
+            "Beyond this the motion controller can no longer position it precisely and motion may become rough. " +
+            "Zero the axis or set its location to reset the turn count; the axis will not move.",
+    };
+    this.emit("status", this.status);
+};
+
 // Change the overall machine state
 // source - The runtime requesting the change
 // newstate - The state to transition to
@@ -1732,6 +1965,9 @@ Machine.prototype.setState = function (source, newstate, stateinfo) {
     var details_newstate = newstate;
     this.fireButtonDebounce = false;
     if (source === this || source === this.current_runtime) {
+        if (newstate === "idle" || newstate === "running") {
+            this.status.resumeRefused = null;
+        }
         // Set the info field
         // status.info.id is the info field id - it helps the dash with display of dialogs
         if (stateinfo) {
@@ -1790,13 +2026,17 @@ Machine.prototype.setState = function (source, newstate, stateinfo) {
                             log.debug("call MPO from machine");
                             this.driver._primed = false; // * important to clear for unusual endings
                             this.driver.resumePending = false; // * important to clear for unusual endings
-                            this.driver.get("mpo", function (err, mpo) {
-                                if (config.instance) {
-                                    config.instance.update({
-                                        position: mpo,
-                                    });
-                                }
-                            });
+                            this.driver.get(
+                                "mpo",
+                                function (err, mpo) {
+                                    if (config.instance) {
+                                        config.instance.update({
+                                            position: mpo,
+                                        });
+                                    }
+                                    this._warnRotaryPrecision(mpo);
+                                }.bind(this)
+                            );
                             if (this.current_runtime != this.idle_runtime) {
                                 this.setRuntime(null, function () {});
                             }
@@ -1844,7 +2084,13 @@ Machine.prototype.setState = function (source, newstate, stateinfo) {
                     // Set a more detailed state processing for user displays and limit overrides
                     // ... will be immediately re-processed through here
                     var interlockRequired = true; // ... hard coded here; may need to manipulate at some point (no longer in configs)
-                    let isInterlocked = checkForInterlocks(this); // check switches when setting machine state (parallels arming)
+                    // A program's own PAUSE/DIALOG with the tool standing on a
+                    // limit switch stays a pause (see limitIsOnlyStanding).
+                    var standing = limitIsOnlyStanding(this);
+                    let isInterlocked = checkForInterlocks(this, undefined, standing); // check switches when setting machine state (parallels arming)
+                    if (standing && checkForInterlocks(this) === "limit" && isInterlocked !== "limit") {
+                        log.warn("Paused with a Limit input ON and no feedhold: tool is standing on a limit switch; not a limit hit.");
+                    }
                     if (interlockRequired && isInterlocked && !interlockBypass) {
                         this.interlock_action = null;
                         this.driver.ok_to_disconnect = true;
@@ -1918,12 +2164,72 @@ Machine.prototype.setState = function (source, newstate, stateinfo) {
 };
 
 
+// Watch for pause requests that are not taking effect, and keep them from burying the log.
+//
+// A client that sees the machine still running after a pause asks again. If the pause never takes
+// (the controller is not acting on the feedhold), the requests keep coming: an older dashboard sent
+// about 150 a second, and the two log lines per request pushed everything else out of the log
+// buffer in under 20 seconds -- including whatever went wrong in the first place.
+//
+// An "episode" is a run of pause requests that arrive while the machine is still running. In one:
+//   - the first PAUSE_LOG_FIRST requests are logged as usual; later ones are only counted;
+//   - once the first request is PAUSE_NOT_TAKEN_MS old, log ONCE what the engine sees from the
+//     controller, so the reason is on record.
+// The episode ends when a request finds the machine no longer running, or after PAUSE_EPISODE_GAP_MS
+// with no request.
+//
+// Returns true if this request should be logged in the normal way.
+var PAUSE_LOG_FIRST = 5;
+var PAUSE_NOT_TAKEN_MS = 3000;
+var PAUSE_EPISODE_GAP_MS = 10000;
+Machine.prototype._notePauseRequest = function (stillRunning) {
+    var now = Date.now();
+    var ep = this._pauseEpisode;
+    if (ep && (!stillRunning || now - ep.last > PAUSE_EPISODE_GAP_MS)) {
+        if (ep.count > PAUSE_LOG_FIRST) {
+            log.info(
+                "pause requests: " + ep.count + " in " + ((ep.last - ep.first) / 1000).toFixed(1) +
+                    "s while the machine stayed running" + (ep.reported ? " (reported above)" : "")
+            );
+        }
+        ep = this._pauseEpisode = null;
+    }
+    if (!stillRunning) {
+        return true;
+    }
+    if (!ep) {
+        ep = this._pauseEpisode = { first: now, last: now, count: 0, reported: false };
+    }
+    ep.count += 1;
+    ep.last = now;
+    if (!ep.reported && now - ep.first >= PAUSE_NOT_TAKEN_MS) {
+        ep.reported = true;
+        var d = this.driver || {};
+        var ds = d.status || {};
+        log.warn(
+            "PAUSE NOT TAKING EFFECT: " + ep.count + " requests over " + ((now - ep.first) / 1000).toFixed(1) +
+                "s and the machine is still '" + this.status.state + "'. Controller as the engine sees it: stat=" +
+                ds.stat + " hold=" + ds.hold + " pause_flag=" + !!d.pause_flag + " inFeedHold=" + !!ds.inFeedHold +
+                " connected=" + !!d.connected + " in_cycle=" + !!d.context +
+                " ms_since_last_data=" + (d._lastDataReceived ? now - d._lastDataReceived : "n/a") +
+                " runtime=" + (this.current_runtime ? String(this.current_runtime) : "none")
+        );
+    }
+    return ep.count <= PAUSE_LOG_FIRST;
+};
+
 // Pause the machine
 Machine.prototype.pause = function (callback) {
-    log.info("pause requested (state=" + this.status.state + ")");
-    if (this.status.state === "running" || this.status.state === "probing") {
+    var stillRunning = this.status.state === "running" || this.status.state === "probing";
+    var logIt = this._notePauseRequest(stillRunning);
+    if (logIt) {
+        log.info("pause requested (state=" + this.status.state + ")");
+    }
+    if (stillRunning) {
         if (this.current_runtime) {
-            log.info("====> Handling .pause in Machine, to cur_runtime.pause()");
+            if (logIt) {
+                log.info("====> Handling .pause in Machine, to cur_runtime.pause()");
+            }
             this.current_runtime.pause();
             callback(null, "paused");
         } else {
@@ -2251,28 +2557,36 @@ Machine.prototype.startAccessories = async function (options) {
 };
 
 // Set up the USB-drive checker
+// Status goes out only when the drive appears, goes away or changes: every report makes each open
+// dashboard do work, and pages ask for the current status when they load.
+// A check is skipped while the last one is unfinished. A failing drive can hang a read for a long time,
+// and each hung read holds one of node's few (4) file threads, which the G2 serial port also uses.
 Machine.prototype.startUSBDriveManager = function () {
+    var checking = false;
     this.usbDriveChecker = setInterval(() => {
+        if (checking) {
+            return;
+        }
+        checking = true;
         try {
-            //log.debug("Checking for USB drive...");
             this.checkUSBDrive((err, drive) => {
+                checking = false;
                 if (err) {
                     log.error("Error checking for USB drive: " + err);
-                } else {
-                    if (drive) {
-                        //log.info("USB drive detected: " + drive);
+                    return;
+                }
+                if (drive) {
+                    if (this.status.usbDrive !== drive) {
                         this.status.usbDrive = drive;
                         this.emit("status", this.status);
-                    } else {
-                        //log.info("No USB drive detected.");
-                        if (this.status.usbDrive) {
-                            delete this.status.usbDrive;
-                            this.emit("status", this.status); // Emit status to clear the USB drive
-                        }
                     }
+                } else if (this.status.usbDrive) {
+                    delete this.status.usbDrive;
+                    this.emit("status", this.status); // Emit status to clear the USB drive
                 }
             });
         } catch (error) {
+            checking = false;
             log.error("Exception while checking for USB drive: " + error);
         }
     }, 5000);
@@ -2320,7 +2634,8 @@ Machine.prototype.checkUSBDrive = function (callback) {
                         const usbDrivePath = path.join(subdirectoryPath, subEntries[subIndex]);
 
                         fs.readdir(usbDrivePath, (err, driveContents) => {
-                            if (err || !driveContents || driveContents.length === 0) {
+                            // Hidden files do not count as content (same rule as routes/usbFileRoutes.js)
+                            if (err || !driveContents || !driveContents.some((name) => !name.startsWith("."))) {
                                 // If the drive is empty or inaccessible, check the next entry
                                 checkContent(subIndex + 1);
                             } else {
@@ -2510,7 +2825,8 @@ Machine.prototype._updateStatusFromDriver = function (status) {
     }
 
     // Propagate limitsEnabled to status so dashboard can style limit inputs correctly
-    this.status.limitsEnabled = config.machine.get("limits_on") ? true : false;
+    // (effective value: reflects a VN override while a file has one in place)
+    this.status.limitsEnabled = this.getLimitsEnabled();
 
     // Add transform warning to status
     // Check if any transforms are enabled
@@ -2548,3 +2864,6 @@ exports.connect = connect;
 
 //Any export below this line is for unit testing purposes only
 exports.private_decideNextAction = decideNextAction;
+exports.private_checkForInterlocks = checkForInterlocks;
+exports.private_feedholdInEffect = feedholdInEffect;
+exports.private_Machine = Machine;

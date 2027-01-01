@@ -128,10 +128,16 @@ Engine.prototype.setTime = function (time) {
         var m = moment.unix(time / 1000.0);
         var t = m.utc().format("YYYY-MM-DD HH:mm:ss");
         var cmd = "timedatectl set-time " + t + "; timedatectl";
-        util.doshell(cmd, function (stdout) {
-            log.debug("Time Set To:  " + stdout);
-            this.time_synced = true;
-        });
+        util.doshell(
+            cmd,
+            function (stdout) {
+                log.debug("Time Set To:  " + stdout);
+                // Latch: accept one external time, then trust the local clock.
+                // (This callback was unbound, so the flag was set on the wrong
+                // object and every POST /time re-set the clock.)
+                this.time_synced = true;
+            }.bind(this)
+        );
     }
 };
 
@@ -516,6 +522,22 @@ Engine.prototype.start = function (callback) {
                 }
             }.bind(this),
 
+            // First start after an update: restart the camera services. They
+            // run /fabmo/dashboard/apps/video.fma/camera-server directly and
+            // are separate systemd units, so an update replaces the script on
+            // disk while the old one keeps running until the next reboot. The
+            // camera app's Scan Table then fails ("camera refused connection")
+            // because the old server doesn't send the CORS header the capture
+            // needs, even though the live view works. try-restart only touches
+            // units that are running; not waited on, so startup isn't delayed.
+            function restart_camera_servers(callback) {
+                if (this.version_changed) {
+                    log.info("Engine version has changed - restarting camera services.");
+                    util.doshell("systemctl try-restart camera-server-1.service camera-server-2.service", function () {});
+                }
+                callback();
+            }.bind(this),
+
             // First start after an update: additively reconcile the on-tool
             // config with what the updated profiles ship — NEW keys are
             // added (machine.json, g2.json, opensbp.json), existing values
@@ -570,6 +592,19 @@ Engine.prototype.start = function (callback) {
                         log.error("Could not connect to G2.");
                         log.error("(" + err + ")");
                         log.error("!!!!!!!!!!!!!!!!!!!!!!!!");
+                        return callback(null);
+                    }
+                    // A controller left in alarm (it stays powered when the
+                    // engine or the Pi goes down) rejects everything the next
+                    // steps send it: the machine and G2 configuration, and the
+                    // position restore. Clear it first.
+                    // (`machine` here is the connected Machine passed to this
+                    // callback, not the module.)
+                    var driver = machine && machine.driver;
+                    if (driver && machine.isConnected() && typeof driver.clearAlarmIfAlarmed === "function") {
+                        return driver.clearAlarmIfAlarmed(function () {
+                            callback(null);
+                        });
                     }
                     callback(null);
                 });
@@ -803,7 +838,15 @@ Engine.prototype.start = function (callback) {
                     return callback(null);
                 }
                 log.info("Applying instance configuration...");
-                config.instance.apply(callback);
+                // A position that could not be restored (controller holding or
+                // stuck in a cycle) must not stop the engine from starting:
+                // the dashboard is how the user gets out of that state.
+                config.instance.apply(function (err) {
+                    if (err) {
+                        log.error("Last known position was not restored: " + (err.message || err));
+                    }
+                    callback(null);
+                });
             }.bind(this),
 
             // The secret key is used for authentication.  It is persistent, stored with other config files.
@@ -892,6 +935,39 @@ Engine.prototype.start = function (callback) {
                 });
                 callback();
             }.bind(this),
+
+            // Record this engine start, and watch the Pi's under-voltage alarm, in a log
+            // that survives a reboot (power-events.log; goes out in the diagnostic bundle).
+            function start_power_log(callback) {
+                try {
+                    require("./power_log").start();
+                } catch (e) {
+                    log.warn("Power log not started: " + e.message);
+                }
+                callback(null);
+            },
+
+            // Note in the engine and G2 flight logs when the engine, or the file threads it
+            // shares with the G2 serial port, are held up (see stall_log.js).
+            function start_stall_log(callback) {
+                try {
+                    require("./stall_log").start();
+                } catch (e) {
+                    log.warn("Stall log not started: " + e.message);
+                }
+                callback(null);
+            },
+
+            // Tell the tool finder on labs where this tool is, so people on the
+            // same network can find it from a web page (see find_my_tool.js).
+            function start_find_my_tool(callback) {
+                try {
+                    require("./find_my_tool").start();
+                } catch (e) {
+                    log.warn("Tool finder check-in not started: " + e.message);
+                }
+                callback(null);
+            },
 
             // Start the USB-drive manager to track whether there is a USB drive inserted;
             // ... presence or absence will be used to set the search location for job file loading.
@@ -1135,6 +1211,12 @@ Engine.prototype.start = function (callback) {
                     res.header("Access-Control-Allow-Origin", "*");
                     res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
                     res.header("Access-Control-Allow-Headers", "Content-Type, X-Requested-With, Authorization");
+                    // A page on a public site (the tool finder on labs) asking a
+                    // browser to reach this tool on the local network: Chrome's
+                    // preflight asks for this, and refuses the request without it.
+                    if (req.header("Access-Control-Request-Private-Network")) {
+                        res.header("Access-Control-Allow-Private-Network", "true");
+                    }
                     return next();
                 });
                 // Respond to CORS preflight requests from the updater (port+1); headers already set by crossOrigin middleware
@@ -1250,6 +1332,10 @@ Engine.prototype.start = function (callback) {
                 );
                 server.use(authentication.passport.initialize());
                 server.use(authentication.passport.session());
+                // Operator accounts: refuse settings-changing routes (see
+                // operatorGate in authentication.js). Must sit after
+                // passport.session() so req.user is populated.
+                server.use(authentication.operatorGate);
 
                 // gzipping is a typical way to speed up network operations
                 // We enable it on the server, so that supporting clients can use it

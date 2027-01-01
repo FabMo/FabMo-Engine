@@ -308,7 +308,14 @@ class Camera(object):
 
         path = str(device.device_node)
 
-        if action == 'add' and self.dev is None:
+        # Only take the device this server was started for (-c N). Two
+        # servers run side by side (one per camera slot) and both hear every
+        # udev event: opening whatever shows up let the second slot's server
+        # grab the first camera when it re-enumerated, leaving the first
+        # slot's server locked out (EBUSY) and the lone camera on the wrong
+        # port. It also kept both from trying a camera's metadata node.
+        if (action == 'add' and self.dev is None and
+            path == '/dev/video%d' % self.cam_index):
             self.have_camera = True
             self.open(path)
 
@@ -477,6 +484,9 @@ class VideoHandler(web.RequestHandler):
                         self.boundary)
         self.set_header('Expires', 'Tue, 01 Jan 1980 1:00:00 GMT')
         self.set_header('Pragma', 'no-cache')
+        # The dashboard reads pixels back from this stream (table photo
+        # stitching); without CORS the canvas would be tainted.
+        self.set_header('Access-Control-Allow-Origin', '*')
 
         if self.camera is None: self.write_img('offline')
         else: self.camera.add_client(self)

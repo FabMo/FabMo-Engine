@@ -1,5 +1,5 @@
 /*
- * Spiral-bore drill (Tool Status app): the drill press panel's bit/hole
+ * Spiral-bore drill (Console app, Shop Tools card): the drill press panel's bit/hole
  * diameters generate CG option-4 helixes (spiral plunge + bottom clean-up
  * circle). The ring math must never leave a core pillar standing
  * (innermost orbit ≤ bit/2), and the generated SBP must compile — via the
@@ -19,12 +19,12 @@ const { SBPRuntime } = require("../runtime/opensbp/opensbp");
 
 // ---- extract the builder from the app source ----
 const appSrc = fs.readFileSync(
-    path.join(__dirname, "../dashboard/apps/tool_status.fma/js/app.js"),
+    path.join(__dirname, "../dashboard/apps/sb4.fma/js/cards.js"),
     "utf8"
 );
 function extractFn(name) {
     const m = appSrc.indexOf("function " + name + "(");
-    if (m < 0) throw new Error(name + " not found in app.js");
+    if (m < 0) throw new Error(name + " not found in cards.js");
     let depth = 0;
     for (let j = appSrc.indexOf("{", m); j < appSrc.length; j++) {
         if (appSrc[j] === "{") depth++;

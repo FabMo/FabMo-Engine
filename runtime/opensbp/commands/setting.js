@@ -38,9 +38,49 @@ exports.SC = function (args, callback) {
     callback();
 };
 
+// Set File (software) limit checking on/off
+//   args[0]: 1 = on, 0 = off                    (48)  machine config "softlimits_on"
+// For the file only, the same way VN handles the limit switches: the value is held on the runtime
+// and as machine.softLimitsOverride, and machine.restoreDriverState drops it when the file ends,
+// so the stored setting is back in force. SV stores it (see _saveDriverSettings). The Console adds
+// SV to an SF entered at the command line.
+// Headless simulation (gcode preview, bounds check) has no machine: only the runtime value is set.
+exports.SF = function (args, callback) {
+    if (args[0] !== undefined) {
+        var softlimits_on = parseFloat(args[0]) !== 0;
+        this.softlimits_on = softlimits_on;
+        if (this.machine) {
+            this.machine.softLimitsOverride = softlimits_on;
+        }
+    }
+    callback();
+};
+
 // Set/Open Manual Keypay (for calling up in files)
 exports.SK = function (args, callback) {
     this.manualEnter(args[0], callback);
+};
+
+// cLear all user (&) variables
+// The homed marks (&XYHOMED, &ZHOMED) are left as they are: FabMo keeps those itself (the homing
+// macros, a drive fault, the Console's homed indicators), the tool is no less homed for an SL, and
+// macro 99 reads &XYHOMED without setting it first, so it would stop with "used but not defined".
+// Persistent ($) variables are not touched.
+// Takes a callback so that it breaks the stack, as an assignment does: lines ahead of it have
+// finished with their variables before these are removed.
+// In a simulation (preview, bounds check) _varStore is the simulation's own copy: nothing real
+// is cleared.
+exports.SL = function (args, callback) {
+    var store = this._varStore();
+    var old = store.tempVariables || {};
+    var kept = {};
+    ["XYHOMED", "ZHOMED"].forEach(function (name) {
+        if (name in old) {
+            kept[name] = old[name];
+        }
+    });
+    store.tempVariables = kept;
+    callback();
 };
 
 //  Set to Relative coordinates  ////## made stack-breaking, see SA above
@@ -52,6 +92,11 @@ exports.SR = function (args, callback) {
 
 // Set (restore) table (machine) base coordinates by zeroing G55s
 exports.ST = function (args, callback) {
+    if (!this.machine) {
+        // Headless simulation: zeroing machine base offsets is a live-tool
+        // operation with no meaning for a preview; skip it.
+        return callback();
+    }
     this.machine.driver.get(
         "mpo",
         async function (err, MPO) {

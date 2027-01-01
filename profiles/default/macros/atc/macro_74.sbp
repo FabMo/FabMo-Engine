@@ -7,7 +7,10 @@
 ' - Determines the locations of all the tool clips, based on knowledge of the location of the first clip and the dimensions of the clip.
 ' - Also determines the location of the fixed Z zero plate for use in future tool measurements.
 ' 2026/2/09 - Refactored (th)
- 
+ IF $ATC.type = 6 THEN CN,674
+ IF $ATC.type = 6 THEN GOTO END_ALL 
+ IF $ATC.type = 8 THEN CN,874
+ IF $ATC.type = 8 THEN GOTO END_ALL 
 
 ' --- Initialize ------------------------------------------------------------------
 $ATC.type = 7                                                                   ' Set to ATC
@@ -102,10 +105,11 @@ PAUSE "Place one end of the calibration clip on the pull stud on tool holder #1 
     '--------------------------------------------
 
 FINISHED:
-    $atcUU[].zZero_X = %(1)                                                      ' Store locations of fixed Z Zero plate (always the same)
-    $atcUU[].zZero_Y = %(2) + $atcUU[&u].zZero_YCorrection                       ' with OFFSET CORRECTION (typ. -4.125in)
+	$atcUU[].zZero_X = %(1)	+ $sb_homeOffUU[&u].x + %(7)							' >> Store X location of fixed Z Zero plate (always the same)
+    $atcUU[].zZero_Y = %(2)	+ $sb_homeOffUU[&u].y  + $atcUU[&u].zZero_YCorrection                       ' with OFFSET CORRECTION (typ. -4.125in)
     J2, 0, 0
     DIALOG "Calibration complete (M-0151)" OKTEXT="Continue ..."
+END_ALL:
 END
 
 

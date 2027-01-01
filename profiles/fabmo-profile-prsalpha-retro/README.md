@@ -13,4 +13,4 @@ Macros are the universal Desktop set (see fabmo-macros-dt-main); all
 tools use the same macros, with per-machine values carried in the
 profile's standard variables.
 
-Bundled apps: ShopBot-Sb4, Tool Status, SmoothSketch.
+Bundled apps: SmoothSketch. (The Console app ships with the engine as a system app, so profiles do not carry a copy.)

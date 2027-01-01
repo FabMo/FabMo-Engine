@@ -134,7 +134,7 @@
             "expand_collapse": "Expand/Collapse",
             "collapse": "Collapse",
             "expand": "Expand",
-            "calculator": "Calculator",
+            "calculator": "Calculator (U)",
             "accessibility": "Accessibility"
         },
         "a11y": {
@@ -143,8 +143,8 @@
         },
         "dro_outputs_tooltip": "Click to turn Outputs ON/OFF; Outputs #1 and #4 reserved for enabling the spindle in files and Keypad.",
         "dro_outputs_label": "OUTPUTS (Toggle)",
-        "dro_move_speed_label": "MOVE SPEED  (Feedrate)",
-        "dro_move_speed_tooltip": "When a file is running, the move-speed/feedrate of the moving axis is <br> shown. When your tool is idle, the default X/Y speed/feedrate is shown.<br><br> Override will decrease or increase the assigned speed in a file (down <br> to 5%, up to 200%; with 100% being the assigned speed.).<br>",
+        "dro_move_speed_label": "MOVE SPEED [Feedrate]",
+        "dro_move_speed_tooltip": "When a file is running, the move-speed/feedrate of the moving axis is <br> shown. When your tool is idle, the default X/Y speed/feedrate is shown.<br> With a rotary axis, its turning speed is shown in deg/sec.<br><br> Override will decrease or increase the assigned speed in a file (down <br> to 5%, up to 200%; with 100% being the assigned speed.).<br>",
         "dro_override_label": "Override %",
         "dro_spindle_label": "Spindle-1",
         "dro_spindle_tooltip": "Set spindle RPM. Gray/Black values indicate commanded RPM; Blue <br> values indicate Achieved RPM.<br><br> AMP value displays the spindle load expressed as current in amps.",
@@ -196,6 +196,10 @@
             "title": "Stop Input Activated!",
             "message": "Please release any Stop Input before continuing."
         },
+        "resume_refused": {
+            "drive_fault": "Resume was not accepted: the drive fault is still active. Clear the fault at the drive, then press Resume again.",
+            "stop_input": "Resume was not accepted: a Stop Input is still active. Release it, then press Resume again."
+        },
         "logout": {
             "title": "Log Out?",
             "message": "Are you sure you want to sign out of this machine?"
@@ -211,7 +215,14 @@
         },
         "app_launch_failed_prefix": "Couldn't launch app:",
         "app_launch_failed_no_list": "Apps list not available yet.",
-        "app_launch_failed_no_app": "No such app?"
+        "app_launch_failed_no_app": "No such app?",
+        "dro_header_tooltip": "Linear distance UNITS; Tool Change Type: Manual Tool Change or <br> Automatic Tool Change (ATC); Processing Status.",
+        "dro_units_inch": "INCH",
+        "dro_units_mm": "MM",
+        "dro_tool_change_type": "[{type}]",
+        "dro_tctype_manual": "Manual",
+        "dro_tctype_atc": "ATC",
+        "dro_current_tool": "[Current Tool: {n}]"
     },
     "actions": {
         "c2_tooltip": "Do Z-Zero (Macro C2)",
@@ -249,6 +260,10 @@
         },
         "general": {
             "legend": "General Settings",
+            "find_my_tool": "Tool Finder",
+            "find_my_tool_tooltip": "When on, the tool reports its name and local network address to<br>labs.shopbottools.com so the \"find my tool\" page there can list it<br>for people on the same network. Nothing else is sent.<br>",
+            "find_my_tool_on": "On",
+            "find_my_tool_off": "Off",
             "machine_name": "Machine Name",
             "machine_name_tooltip": "The name of your tool. Displayed on the dashboard, used as the WiFi AP name, and as the Avahi .local hostname (e.g. MyTool.local).<br>To change the Machine Name go to the FabMo-Updater's \"Settings\" panel (Software section &rarr; \"Advanced\" button, then \"Settings\").",
             "machine_profile": "Machine Profile",
@@ -310,8 +325,17 @@
             "status_report_interval": "Status Report Interval",
             "status_report_interval_tooltip": "The minimum interval between tool status reports.<br>A larger number here means position and status displays <br>will not update as frequently [range 100 - 500].<br>",
             "diagnostics": "Support Diagnostics",
-            "diagnostics_tooltip": "Downloads a zip file containing the tool's recent logs, <br>motion-system communication records, and system health <br>snapshots (including any captured around a disconnect). <br>Send this file to tech support when asked. <br>",
-            "download_diagnostics": "Download Diagnostic Logs"
+            "diagnostics_tooltip": "Sends ShopBot support a zip file containing the tool's <br>recent logs, motion-system communication records, and <br>system health snapshots (including any captured around <br>a disconnect). If it cannot be sent from here, the file <br>is downloaded for you to email. <br>",
+            "send_diagnostics": "Send Logs to ShopBot Support",
+            "download_diagnostics": "Download",
+            "diag_name": "Your name",
+            "diag_email": "Your email, so support can reply",
+            "diag_note": "What happened?",
+            "diag_send": "Send",
+            "diag_cancel": "Cancel",
+            "sending": "Sending…",
+            "send_ok": "Sent to ShopBot support.",
+            "send_failed": "Could not send from here. The file has been downloaded instead: please email it to {address}."
         },
         "software": {
             "legend": "Software",
@@ -336,10 +360,23 @@
             "update_installing_restart": "Installing — the tool will restart and this page will reconnect.",
             "update_failed": "Update failed: {message}",
             "update_offline_explain": "This tool has no internet connection, but your browser does. Download the update file with your browser, then drop it below.",
+            "update_tool_download_failed_explain": "The tool could not download the update itself. You can try again, or download the update file with your browser and drop it below.",
             "update_download_step": "1. Download the update file",
             "update_drop_step": "2. Then drop the downloaded file here (or click to choose it)",
             "advanced": "Advanced",
-            "open_updater": "Open the FabMo Updater page (firmware tools, settings, update history)"
+            "open_updater": "Open the FabMo Updater page (firmware tools, settings, update history)",
+            "support_get_code": "Get a code for remote support",
+            "support_cancel": "Cancel",
+            "support_grant": "Grant Full Access",
+            "support_granted": "Full access granted",
+            "support_end": "End session",
+            "support_read_code": "Read this code to your technician",
+            "support_your_tech": "Your technician",
+            "support_is_connecting": "is connecting…",
+            "support_connected": "connected",
+            "support_nobody": "Open, nobody connected yet",
+            "support_closes": "closes",
+            "support_you_connected": "You are connected"
         },
         "axes": {
             "legend": "AXIS CONFIGURATIONS",
@@ -452,6 +489,18 @@
             "xy_max_jerk_tooltip": "XY acceleration for the Motion Keypad. [default=50] <br>",
             "z_max_jerk": "Z Max Jerk",
             "z_max_jerk_tooltip": "Z acceleration for the Motion Keypad. [default=50] <br>",
+            "a_speed_fast": "A Speed Fast",
+            "a_speed_fast_tooltip": "The \"fast\" A speed used when driving the tool with the <br>Motion Keypad. [ &lt;&lt; &gt;&gt; ] Starts out as the A jog speed. <br>",
+            "a_speed_slow": "A Speed Slow",
+            "a_speed_slow_tooltip": "The \"slow\" A speed used when driving the tool with the <br>Motion Keypad. [ &lt; &gt; ] Starts out as the A move speed. <br>",
+            "a_max_jerk": "A Max Jerk",
+            "a_max_jerk_tooltip": "A acceleration for the Motion Keypad. Starts out as <br>the A axis Maximum Jerk. <br>",
+            "b_speed_fast": "B Speed Fast",
+            "b_speed_fast_tooltip": "The \"fast\" B speed used when driving the tool with the <br>Motion Keypad. [ &lt;&lt; &gt;&gt; ] Starts out as the B jog speed. <br>",
+            "b_speed_slow": "B Speed Slow",
+            "b_speed_slow_tooltip": "The \"slow\" B speed used when driving the tool with the <br>Motion Keypad. [ &lt; &gt; ] Starts out as the B move speed. <br>",
+            "b_max_jerk": "B Max Jerk",
+            "b_max_jerk_tooltip": "B acceleration for the Motion Keypad. Starts out as <br>the B axis Maximum Jerk. <br>",
             "fixed_move_delay": "Fixed Move Delay",
             "fixed_move_delay_tooltip": "How long a button must be held before continuous motion <br>starts (in milliseconds). A quick tap shorter than this <br>triggers a fixed-distance nudge instead. Set to 0 to <br>disable tap-nudge and get instant continuous motion. <br>[default=150] <br>",
             "safety_legend": "Safety",
@@ -494,11 +543,16 @@
             "notify_for_on": "Notify for on",
             "notify_for_off": "Notify for off",
             "notify_message_placeholder": "Notification message",
-            "notify_message_title_on": "Message shown when the file pauses before turning this output on",
-            "notify_message_title_off": "Message shown when the file pauses before turning this output off",
+            "notify_message_title_on": "Message shown when the file pauses for turning this output on",
+            "notify_message_title_off": "Message shown when the file pauses for turning this output off",
             "notify_never": "Never",
             "notify_once": "Once per cut",
             "notify_always": "Always",
+            "notify_timing_before_on": "Before it turns on",
+            "notify_timing_after_on": "After it turns on",
+            "notify_timing_before_off": "Before it turns off",
+            "notify_timing_after_off": "After it turns off",
+            "notify_timing_title": "Show the message before the output changes (it changes when you resume), or change the output first and then show the message",
             "position_below": "Below",
             "position_above": "Above",
             "position_placeholder": "position",
@@ -528,6 +582,13 @@
             "current_user": "Current User Information",
             "user_name": "User name",
             "admin_permission": "Admin permission",
+            "role": "Role",
+            "role_label": "Role :",
+            "role_admin": "Admin",
+            "role_user": "User",
+            "role_operator": "Operator",
+            "role_changed_notify": "role changed for ",
+            "role_hint": "Admins manage the machine and its users. Users get the full dashboard. Operators get only the Console app and the manual keypad — all settings are locked.",
             "user_created": "User Created",
             "change_password": "Change Password",
             "new_password": "New Password",
@@ -676,6 +737,11 @@
         },
         "layout": {
             "legend": "Manual Control Orientation",
+            "gantry_axis": "Gantry Beam Runs Along",
+            "gantry_axis_tooltip": "The axis the gantry beam spans (the axis the Z carriage rides along). The gantry itself travels along the other axis. Used to draw the machine in the previewer.",
+            "gantry_axis_y": "Y axis",
+            "gantry_axis_x": "X axis",
+            "gantry_axis_none": "No gantry",
             "intro": "Place the <strong>operator figure</strong> where you plan to stand — the turn arrows walk it around the machine in 90&deg; steps and the keypad remaps automatically so <strong>up always moves the tool away from you</strong>. Prefer to fine-tune by hand? Click a <strong>machine-motion arrow</strong>, then the keypad button that should drive it. The corner dots set where machine <strong>0,0</strong> lives.",
             "keypad_heading": "Manual Control Keypad",
             "status_initial": "Use the turn arrows to place yourself around the machine, or click a machine-motion arrow to assign by hand.",
@@ -691,6 +757,9 @@
             "status_drop_cancelled": "Drop cancelled."
         },
         "variables": {
+            "temp_legend": "OpenSBP Temporary Variables (&)",
+            "temp_explanation": "Temporary variables (&amp;-prefixed) set by part files and macros, shown as they were when this list was last refreshed. They are cleared when FabMo restarts and cannot be edited here.",
+            "temp_none": "No temporary variables are set.",
             "legend": "OpenSBP Persistent Variables ($)",
             "explanation": "Persistent variables ($-prefixed) referenced from macros and OpenSBP code. Changes save when you leave a field. Many of these drive homing, tool changes, and ATC behavior &mdash; edit with care.",
             "filter_placeholder": "Filter by name...",
@@ -703,6 +772,36 @@
             "no_match": "No variables match.",
             "save_failed_prefix": "Save failed: ",
             "saved_prefix": "Saved $"
+        },
+        "accessories": {
+            "legend": "Accessories",
+            "lead": "Tell FabMo what is fitted to this machine. Switching one on does not add the hardware; it sets FabMo up to use it.",
+            "fitted": "Fitted to this machine",
+            "not_fitted": "Not fitted",
+            "ready": "READY",
+            "needs_setup": "NEEDS SETUP",
+            "now": "Now available:",
+            "when_ready": "When ready:",
+            "axis_a": "A axis",
+            "axis_b": "B axis",
+            "driven_by": "Driven by",
+            "steered_by": "Steered by",
+            "shared_note": "The indexer and the knife each need their own axis. Choosing the other's axis swaps them.",
+            "axis_ok": "{axis} axis is switched on and set to Rotary",
+            "axis_off": "{axis} axis is not set to Rotary. Set its Axis Mode on the Axes tab.",
+            "indexer_name": "Rotary indexer",
+            "indexer_what": "Turns round work under the bit",
+            "indexer_gain": "the previewer draws indexer files wrapped around the work.",
+            "knife_name": "Tangential knife",
+            "knife_what": "Steered blade for vinyl, card and foam",
+            "knife_gain": "the previewer draws knife files flat, not as indexer work.",
+            "five_axis_name": "5-axis head",
+            "five_axis_what": "Turret on A and tilt on B",
+            "five_axis_gain": "the previewer draws files with the turning, tilting head.",
+            "five_axis_note": "Uses both A and B, so it replaces an indexer or knife.",
+            "atc_name": "Automatic tool changer",
+            "atc_what": "Tool bar and powered-drawbar spindle",
+            "atc_note": "Comes with the machine: it is set by the machine's profile and cannot be switched on here."
         }
     },
     "sb4": {
@@ -741,7 +840,19 @@
             "cut_part": "C - CUT PART",
             "cut_part_tooltip": "Pick a Single Part File to Cut; FP",
             "manage_parts": "(D) - MANAGE PARTS",
-            "manage_parts_tooltip": "Advanced: Select and Order Parts in Job Manager"
+            "manage_parts_tooltip": "Advanced: Select and Order Parts in Job Manager",
+            "card_title": "My Workflow",
+            "add_title": "Add Button",
+            "add_button_title": "Add a button (macro or note)",
+            "add_label_placeholder": "select a button above",
+            "note_default": "Note: ...",
+            "note_desc": "A note or reminder with a completed check box; does not run a macro",
+            "note_title": "Note - click to mark completed or not completed",
+            "note_tag": "Note",
+            "custom_note": "rename or remove; to reorder, press and hold a button on the card and drag it"
+        },
+        "jobs": {
+            "title": "Job Queue (ordered)"
         },
         "macros": {
             "other_helpful": "Other Helpful Macros",
@@ -765,11 +876,11 @@
             "unnamed_command": "Unnamed"
         },
         "logo": {
-            "tooltip": "This app is ShopBot's CNC interface for setting up your tool and cutting Part Files (left panel). You can also send individual Commands in the OpenSBP language (top right panel). See HELP >",
+            "tooltip": "This app is ShopBot's CNC interface for setting up your tool and cutting Part Files. You can also send individual Commands in the OpenSBP language from the Individual Command Input card. See HELP >",
             "tooltip_suffix": "for info on OpenSBP language."
         },
         "hints": {
-            "shortcuts": "[ ESC backs out; 'K' opens Keypad; F11 (or right-click) exits fullscreen ]"
+            "shortcuts": "[ ESC backs out; 'K' opens Keypad; 'U' opens Calculator; F11 (or right-click) exits fullscreen ]"
         },
         "speed": {
             "default_label": "Default:",
@@ -778,7 +889,8 @@
             "jog_speed": "Jog Speed",
             "move_word": "Move",
             "speed_word": "Speed",
-            "jog_word": "Jog"
+            "jog_word": "Jog",
+            "card_title": "Default Speeds"
         },
         "footer": {
             "copyright": "© Copyright ShopBot Tools 2026."
@@ -795,7 +907,11 @@
             "advanced": "Advanced Functions",
             "advanced_tooltip": "handle in Job Manager; Queue, Preview, Edit, Scale, etc..",
             "close": "Close",
-            "edit_params_info": "Editing Parameters: complete required(*) fields; over-write defaults as needed; and/or provide {optional} values."
+            "edit_params_info": "To Edit Parameters: complete required(*) fields; over-write defaults as needed; and/or provide {optional} values.",
+            "settings_info": "Settings: enter only the values to change. Anything left as it is stays unchanged.",
+            "default": "default",
+            "retrieve_last": "Retrieve <u>L</u>ast",
+            "retrieve_last_tooltip": "Fill in the parameters this command was last run with (L)"
         },
         "help": {
             "config_values_title": "Config Values and Persistent Variables ('esc' to close)",
@@ -832,6 +948,14 @@
             "cycle_tip": "Cycle between 2 or 3 axes on click/tap/space",
             "smallest_moves_label": "Smallest Moves: ",
             "smallest_moves_tip": "Set smallest move at normal Zoom"
+        },
+        "machine": {
+            "homed_ind_title": "Homed indicator is off: click to turn it back on",
+            "homed_ind_homed": "Homed. You can home again at any time. (Click this mark to change the indicator.)",
+            "homed_ind_unhomed": "Not homed since startup or a drive fault: home before cutting. (Click this mark to change the indicator.)"
+        },
+        "app_settings": {
+            "collapse_note": "Click a card's title to fold it to a title bar; click again to open it."
         }
     },
     "job_manager": {
@@ -841,7 +965,13 @@
             "title": "Ghost / Preview Run",
             "intro": "Preview the job without cutting. The original job stays queued for a real run afterward.",
             "lift_run_file": "Lift & run file",
-            "z_offset_label": "Z offset to add (inches):",
+            "z_offset_label": "Z offset to add",
+            "z_info_lowest": "Lowest cut in this file: Z {cut} {units}.",
+            "z_info_suggest": "The file travels between cuts at Z {travel} {units}. A lift of {lift} {units} keeps every cut at or above that height, clear of the material.",
+            "z_info_no_travel": "This file has no rapid travel height to go by, so no lift is suggested. Choose one that clears the material.",
+            "z_info_calculating": "Calculating the Z range for this job…",
+            "z_info_unknown": "The Z range is not available for this job. Choose a lift that clears the material, or submit the file again to get a suggestion.",
+            "z_warn_ceiling": "With this lift the highest move would be {over} {units} above the top of Z travel.",
             "trace_rectangle": "Trace bounding rectangle",
             "trace_help": "Drives around the perimeter of the cut at the configured jog rate without changing Z. You'll be prompted to set a safe Z before motion begins.",
             "cancel": "Cancel",
@@ -988,6 +1118,8 @@
             "toggle_all": "All",
             "empty": "No operations parsed in file. Use Toolpath Details to set tool defaults, then run the full job.",
             "run_full_job": "Run Full Job",
+            "not_next_job": "Job Not at Top of Queue",
+            "not_next_job_title": "Only the job at the top of the queue can be run from here",
             "run_trimmed_title": "Run only the in/out selection",
             "run_trimmed": "Run Trimmed",
             "submit_trimmed_title": "Submit the in/out selection as a new job",
@@ -1057,12 +1189,16 @@
             "path": "Path",
             "material_title": "Show Material Simulation",
             "material": "Material",
+            "machine_title": "Show Gantry and Spindle",
+            "machine": "Machine",
             "ar_title": "Overlay preview on the live camera feed (requires calibration)",
             "ar": "AR",
             "top_title": "Un-warped top-down view of the live table — toolpath over the real surface to spot clamps/fixtures",
             "top": "Top",
             "recal_title": "Recalibrate table corners",
             "recalibrate": "Recalibrate",
+            "recal_camera_title": "Open the Camera app to recalibrate the table corners",
+            "recalibrate_camera": "Calibrate in Camera App",
             "play_title": "Start or continue path simulation.",
             "pause_title": "Pause path simulation.",
             "reset_title": "Restart path simulation.",
@@ -1097,6 +1233,11 @@
             "show_dims": "Show Dimensions",
             "show_axes": "Show Axes",
             "show_tool": "Show Tool (Yellow Cone)",
+            "show_pivot": "Show Pivot Trail (5-Axis)",
+            "machine_style": "5-Axis Machine Style",
+            "machine_style_outlined": "Outlined",
+            "machine_style_solid": "Solid",
+            "machine_style_wireframe": "Wireframe",
             "show_pc": "Show Point Cloud Shape for Leveler",
             "show_pc_wire": "Show Point Cloud Wireframe",
             "reset_material": "Reset Material",
@@ -1273,7 +1414,7 @@
             "wifi_label": "Wifi:",
             "ap_mode_label": "AP Mode:",
             "toggle_wifi_power_tooltip": "Toggle Wifi Power",
-            "toggle_ap_mode_tooltip": "Toggle AP Mode Presence"
+            "toggle_ap_mode_tooltip": "AP Mode is the tool's own wifi network. It is used only when no other network is connected."
         },
         "status": {
             "on": "ON",
@@ -1316,8 +1457,8 @@
             "connect_success_description": "<p>Access your tool on Wifi network:<br>  &nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp{name} at IP:  {address}<p>",
             "remove_ethernet_description": "To remove a LAN or direct PC interface; disconnect the Ethernet cable from your tool. Always allow 10 seconds before reconnecting another cable.",
             "disconnect_wifi_title": "Disconnect and forget this Wifi Interface ?",
-            "turn_off_ap_title": "Turn Off AP (Access Point) Mode ?",
-            "start_ap_title": "Start AP (Access Point) Mode ?",
+            "turn_off_ap_title": "Turn Off AP (Access Point) Mode ? It will not come on by itself, even with no other network connected.",
+            "start_ap_title": "Start AP (Access Point) Mode now ? It stays on until the tool restarts. After that it comes on only when no other network is connected.",
             "turn_off_wifi_title": "Turn Off Wifi ?",
             "turn_off_wifi_warning": "<p>WARNING! This action also turns off AP Mode and IP address display. All Wifi Access will be eliminated!<br><p>",
             "turn_on_wifi_title": "Turn On Wifi ?"
@@ -1426,6 +1567,8 @@
             "a_limit": "A Limit",
             "b_limit": "B Limit",
             "c_limit": "C Limit",
+            "xy_limit": "XY Limit",
+            "xyz_limit": "XYZ Limit",
             "zzero_plate": "Z Plate",
             "toolbar_present": "Toolbar",
             "toolbar_up": "Toolbar Up",
@@ -1443,6 +1586,8 @@
             "back_title": "Back to shop tools",
             "ar_title": "Project onto the table camera view",
             "ar_exit_title": "Exit camera view",
+            "full_title": "Full screen",
+            "full_exit_title": "Exit full screen",
             "ar_grip_title": "Drag to move",
             "array": "Array",
             "drill_array_title": "Drill a grid of holes from the current position",
@@ -1509,6 +1654,8 @@
             "settings_title": "Tool settings",
             "measure": "Measure Tool",
             "measure_title": "Measure the current tool (C72)",
+            "empty_spindle": "Empty Spindle",
+            "empty_spindle_title": "Put the current tool back in its clip and leave the spindle empty",
             "plate_offset": "Plate Offset",
             "plate_offset_title": "Get plate offset (C73)",
             "calibrate": "Calibrate",
@@ -1516,7 +1663,16 @@
             "len": "len",
             "clip": "clip",
             "rack_idle_note": "press a tool to load it",
-            "rack_busy_note": "available when idle"
+            "rack_busy_note": "available when idle",
+            "rack_manual_note": "manual tool change - tool changer not in use",
+            "mode_label": "Tool change",
+            "mode_auto": "Automatic",
+            "mode_auto_title": "Tool changes use the tool changer",
+            "mode_manual": "Manual",
+            "mode_manual_title": "Tool changes prompt you to change the bit by hand",
+            "mode_semi": "Semi-Auto",
+            "mode_semi_title": "You put tools in by hand; Z is set from each tool's measured length. The tool bar stays down.",
+            "rack_semi_note": "semi-automatic - tap a tool, then put it in by hand when asked"
         },
         "app_settings": {
             "title": "App Settings",
@@ -1570,10 +1726,26 @@
             "length": "Length",
             "name": "Name"
         },
+        "tc_mode": {
+            "manual_title": "Manual Tool Change",
+            "to_manual": "Switch to manual tool change? Tool changes will prompt you to change the bit by hand and zero it. The tool changer will not be used until you switch back.",
+            "manual_ok": "Switch to Manual",
+            "auto_title": "Automatic Tool Change",
+            "to_auto_loaded": "Switch back to the tool changer? It will assume Tool {tool} is in the spindle. If the spindle holds anything else, take it out by hand first.",
+            "to_auto_empty": "Switch back to the tool changer? It will assume the spindle is empty. If there is a bit in the spindle, take it out by hand first.",
+            "auto_ok": "Switch to Automatic",
+            "semi_title": "Semi-Automatic Tool Change",
+            "to_semi_loaded": "Switch to semi-automatic tool change? You will put tools in and take them out by hand, and Z will be set from each tool's measured length. The tool bar will not be raised. It will assume Tool {tool} is in the spindle now.",
+            "to_semi_empty": "Switch to semi-automatic tool change? You will put tools in and take them out by hand, and Z will be set from each tool's measured length. The tool bar will not be raised. It will assume the spindle is empty now.",
+            "semi_ok": "Switch to Semi-Auto"
+        },
         "tool_change": {
             "title": "Tool Change",
             "message": "Change to Tool {tool}{name}?",
-            "ok": "Change Tool"
+            "ok": "Change Tool",
+            "empty_title": "Empty Spindle",
+            "empty_message": "Put Tool {tool}{name} back in its clip and leave the spindle empty?",
+            "empty_ok": "Empty Spindle"
         },
         "notify": {
             "set_plane_depth": "Set a planing depth first.",

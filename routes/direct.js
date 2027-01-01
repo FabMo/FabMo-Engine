@@ -147,7 +147,7 @@ var checkBounds = function (req, res, next) {
             y: config.driver.get("g55y"),
             z: config.driver.get("g55z"),
         };
-        var check = bounds.checkAgainstEnvelope(result.bounds, envelope, g55);
+        var check = bounds.checkAgainstEnvelope(result.bounds, envelope, g55, { zCeiling: bounds.zCeilingEnforced() });
         res.json({
             status: "success",
             data: {
@@ -222,8 +222,62 @@ var getCommands = function (req, res, next) {
     next();
 };
 
+/**
+ * @api {get} /opensbp/sysvars Get the list of OpenSBP system variables
+ * @apiGroup OpenSBP
+ * @apiDescription Returns runtime/opensbp/sysvars.json: for each system variable number (the n
+ *   of %(n)), its name and where its value lives (config path, status key, ...). The "sysvar"
+ *   of a parameter in the command table refers to this list; fill-in sheets use it to show
+ *   the current value of a setting.
+ */
+var getSysvars = function (req, res, next) {
+    res.json(require("../runtime/opensbp/sysvars.json"));
+    next();
+};
+
+/**
+ * @api {get} /opensbp/sysvars/defaults Get the profile's original values of the system variables
+ * @apiGroup OpenSBP
+ * @apiDescription For each system variable that is stored in the config tree, the value this
+ *   tool's profile shipped with (profiles/default with the tool's profile laid over it) -- not
+ *   the value the tool has now. Fill-in sheets show it as the "default" of a setting.
+ * @apiSuccess {String} profile Name of the tool's profile
+ * @apiSuccess {String} units Units the profile's lengths and speeds are in ("in" or "mm")
+ * @apiSuccess {Object} values System variable number -> value (on/off settings as 1/0)
+ */
+var getSysvarDefaults = function (req, res, next) {
+    var sysvars = require("../runtime/opensbp/sysvars.json");
+    var profile = config.engine.get("profile");
+    var values = {};
+    var shipped = {};
+    try {
+        shipped = require("../profile_reconcile").shippedConfig(profile);
+    } catch (e) {
+        log.warn("Could not read the profile's shipped config: " + e);
+    }
+    Object.keys(sysvars).forEach(function (n) {
+        var val = sysvars[n].config ? shipped : undefined;
+        (sysvars[n].config || "").split(".").forEach(function (part) {
+            val = val === undefined || val === null ? undefined : val[part];
+        });
+        if (typeof val === "boolean") {
+            val = val ? 1 : 0;
+        }
+        if (sysvars[n].config === "machine.units") {
+            val = val === "mm" ? 1 : 0; // as system variable 25 reports it
+        }
+        if (val !== undefined && val !== null && typeof val !== "object") {
+            values[n] = val;
+        }
+    });
+    res.json({ profile: profile, units: (shipped.machine || {}).units || "in", values: values });
+    next();
+};
+
 module.exports = function (server) {
     server.get("/opensbp/commands", getCommands);
+    server.get("/opensbp/sysvars", getSysvars);
+    server.get("/opensbp/sysvars/defaults", getSysvarDefaults);
     server.post("/code", code);
     server.post("/code/sim_input", simInput);
     server.post("/code/check_bounds", checkBounds);

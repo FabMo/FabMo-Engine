@@ -11,6 +11,7 @@ var parser = require('./parser');
 var util   = require('./util');
 var cookie = require('./cookie');
 var Move   = require('./move');
+var FiveAxis = require('./fiveaxis');
 
 
 var buffer_size = 10000;
@@ -73,28 +74,19 @@ module.exports = function(scene, callbacks) {
     var positions = new THREE.BufferAttribute(self.positions, 3);
     var colors    = new THREE.BufferAttribute(self.colors, 3);
     self.buffers.push([positions, colors]);
-  }
 
-
-  self.flushBuffer = function () {
-    if (typeof self.positions == 'undefined' || self.fill == 0) return;
-
-    if (self.fill < buffer_size) {
-      self.positions = self.positions.slice(0, self.fill * 6);
-      self.colors = self.colors.slice(0, self.fill * 6);
-    }
-
+    // The line object for this buffer goes into the scene now, empty, and
+    // its draw range grows as segments are added (see showProgress), so the
+    // path can be painted while the file is still being processed. It used
+    // to be created only once the buffer was full.
+    //
+    // One object per buffer, in order, every buffer the same size:
+    // getMoveAtIntersection() relies on that to map a picked segment back
+    // to its move.
     var geometry = new THREE.BufferGeometry();
-    var buffers = self.buffers[self.buffers.length - 1];
-
-    geometry.setAttribute('position', buffers[0]);
-    geometry.setAttribute('color', buffers[1]);
-    // Cap the raycaster (and renderer) at the actually-used vertices.
-    // The BufferAttribute spans the full pre-allocated 10000-segment slab,
-    // so without this raycaster tests phantom zero-length segments at the
-    // origin that mask hits on the real toolpath nearby.
-    geometry.setDrawRange(0, self.fill * 2);
-    geometry.computeBoundingSphere();
+    geometry.setAttribute('position', positions);
+    geometry.setAttribute('color', colors);
+    geometry.setDrawRange(0, 0);
 
     var material = new THREE.LineBasicMaterial({
       vertexColors: THREE.VertexColors,
@@ -105,7 +97,39 @@ module.exports = function(scene, callbacks) {
       blendDst: THREE.OneMinusSrcAlphaFactor
     });
 
-    self.obj.add(new THREE.LineSegments(geometry, material));
+    self.liveLines = new THREE.LineSegments(geometry, material);
+    // No bounding sphere worth having until the buffer is finished; without
+    // this the renderer would cull the lines against a stale one.
+    self.liveLines.frustumCulled = false;
+    self.obj.add(self.liveLines);
+  }
+
+
+  // Make the segments added so far to the buffer being filled drawable.
+  // Cheap: it moves the draw range and re-sends this one buffer.
+  self.showProgress = function () {
+    if (!self.liveLines || typeof self.positions == 'undefined') return;
+    var geometry = self.liveLines.geometry;
+    var buffers = self.buffers[self.buffers.length - 1];
+    geometry.setDrawRange(0, self.fill * 2);
+    buffers[0].needsUpdate = true;
+    buffers[1].needsUpdate = true;
+  }
+
+
+  self.flushBuffer = function () {
+    if (typeof self.positions == 'undefined' || self.fill == 0) return;
+
+    // Cap the raycaster (and renderer) at the actually-used vertices.
+    // The BufferAttribute spans the full pre-allocated 10000-segment slab,
+    // so without this raycaster tests phantom zero-length segments at the
+    // origin that mask hits on the real toolpath nearby.
+    self.showProgress();
+    if (self.liveLines) {
+      self.liveLines.geometry.computeBoundingSphere();
+      self.liveLines.frustumCulled = true;
+    }
+    self.liveLines = null;
 
     self.positions = undefined;
     self.colors = undefined;
@@ -145,14 +169,213 @@ module.exports = function(scene, callbacks) {
   }
 
 
-  self.addLine = function(start, end, rapid) {
+  // ---- Rotary (indexer) files ----------------------------------------
+  // On an indexer the tool stays over the rotation axis and the B axis
+  // turns the work under it, so the raw X/Y/Z path is a line along the
+  // axis. The path is drawn on the workpiece instead: each point is turned
+  // about the rotation axis by the B angle it was cut at. During playback
+  // the viewer turns the whole path back by the current angle, so the cut
+  // point stays under the tool as it does on the machine.
+
+  var ROTARY_STEP = 6 * Math.PI / 180;    // longest turn drawn as one chord
+  var ROTARY_SIGN = 1;                     // sense of positive B (looking down the axis)
+  var wrapTmp = new THREE.Vector3();
+
+  function wordValue(line, letter) {
+    var m = new RegExp(letter + '\\s*(-?\\d*\\.?\\d+)', 'i').exec(line);
+    return m ? parseFloat(m[1]) : undefined;
+  }
+
+  // Look through the file for indexer motion. The indexer is the B axis; a
+  // file that also turns A is 5-axis work, which this does not draw. The
+  // indexer is parallel to whichever of X and Y the cutting moves travel
+  // along; the other one sits still over the rotation axis.
+  //
+  // What each rotary axis is fitted with comes from the machine settings
+  // (machine.a_axis_use / b_axis_use, see setAxisUse): an indexer may be on
+  // A when B carries something else; an axis that steers a tangential
+  // knife turns all the time on an ordinary flat job and says nothing about
+  // how to draw it; and on a 5-axis machine any turn is 5-axis work. An axis
+  // left on "auto" is read the old way: A turning is 5-axis, B alone an indexer.
+  self.axisUse = {a: 'auto', b: 'auto'};
+  self.setAxisUse = function (a, b) {
+    var ok = {auto: 1, indexer: 1, knife: 1, five_axis: 1};
+    self.axisUse = {a: ok[a] ? a : 'auto', b: ok[b] ? b : 'auto'};
+  };
+
+  // 'fiveAxis', 0 (indexer on A), 1 (indexer on B) or null (draw it flat).
+  function rotaryKind(turnsA, turnsB) {
+    var use = self.axisUse;
+    if (use.a === 'knife') turnsA = false;
+    if (use.b === 'knife') turnsB = false;
+    if (!turnsA && !turnsB) return null;
+    if (use.a === 'five_axis' || use.b === 'five_axis') return 'fiveAxis';
+    if (use.a === 'indexer') return turnsA ? 0 : null;
+    if (use.b === 'indexer') return turnsB ? 1 : null;
+    if (turnsA && use.a === 'auto') return 'fiveAxis';
+    if (turnsB && use.b === 'auto') return 1;
+    return null;
+  }
+
+  function detectRotary(lines) {
+    var x = 0, y = 0, z = 0, a = 0, b = 0, cutting = false, turns = false, turnsA = false;
+    var range = {x: [Infinity, -Infinity], y: [Infinity, -Infinity]};
+    var minCutZ = Infinity;
+
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      var paren = line.indexOf('(');
+      if (paren !== -1) line = line.substring(0, paren);
+      if (!line) continue;
+      // Drop the N word so its digits are not read as an axis value.
+      line = line.replace(/^\s*N\d+\s*/i, '');
+
+      if (/G0*1(?!\d)/i.test(line)) cutting = true;
+      else if (/G0*0(?!\d)/i.test(line)) cutting = false;
+
+      var v;
+      if ((v = wordValue(line, 'B')) !== undefined) {
+        if (v !== b) turns = true;
+        b = v;
+      }
+      if ((v = wordValue(line, 'A')) !== undefined) {
+        if (v !== a) turnsA = true;
+        a = v;
+      }
+      if ((v = wordValue(line, 'X')) !== undefined) x = v;
+      if ((v = wordValue(line, 'Y')) !== undefined) y = v;
+      if ((v = wordValue(line, 'Z')) !== undefined) z = v;
+
+      if (cutting) {
+        range.x[0] = Math.min(range.x[0], x); range.x[1] = Math.max(range.x[1], x);
+        range.y[0] = Math.min(range.y[0], y); range.y[1] = Math.max(range.y[1], y);
+        minCutZ = Math.min(minCutZ, z);
+      }
+    }
+
+    var kind = rotaryKind(turnsA, turns);
+    // A 5-axis head is drawn by the tip of the tool.
+    if (kind === 'fiveAxis') return {fiveAxis: true};
+    if (kind === null) return null;
+
+    var spanX = range.x[1] - range.x[0], spanY = range.y[1] - range.y[0];
+    return {
+      ri: kind,              // which of [A, B] is the indexer: 0 or 1
+      // Axis the indexer is parallel to. Y is the usual arrangement, and
+      // the answer when the file gives nothing to choose by.
+      axis: (isFinite(spanX) && spanY < spanX) ? 'x' : 'y',
+      centre: null,          // set from the first turned move
+      // Z zero at the centre of rotation when every cut is above zero;
+      // otherwise the file is zeroed somewhere this cannot work out.
+      zeroAtCentre: minCutZ > 0
+    };
+  }
+
+  function rotaryAxisVector() {
+    return self.rotary.axis === 'y' ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+  }
+
+  // Machine position + indexer angle (degrees) -> point on the workpiece.
+  self.wrapPoint = function (p, aDeg) {
+    var r = self.rotary;
+    if (!r || !r.centre || !aDeg) return [p[0], p[1], p[2]];
+    var c = r.centre;
+    wrapTmp.set(p[0] - c[0], p[1] - c[1], p[2] - c[2])
+      .applyAxisAngle(r.axisVector, -ROTARY_SIGN * aDeg * Math.PI / 180);
+    return [wrapTmp.x + c[0], wrapTmp.y + c[1], wrapTmp.z + c[2]];
+  }
+
+  // Point on the workpiece -> where it is on the machine at angle aDeg.
+  self.unwrapPoint = function (p, aDeg) {
+    return self.wrapPoint(p, -aDeg);
+  }
+
+  // Angle the work group has to be turned by so the workpiece is shown as
+  // it sits on the machine at angle aDeg (radians, about rotary.axisVector).
+  self.workAngle = function (aDeg) {
+    return ROTARY_SIGN * aDeg * Math.PI / 180;
+  }
+
+  function growMachineBounds(p) {
+    var b = self.machineBounds, axes = ['x', 'y', 'z'];
+    for (var i = 0; i < 3; i++) {
+      var k = axes[i];
+      if (typeof b.min[k] == 'undefined' || p[i] < b.min[k]) b.min[k] = p[i];
+      if (typeof b.max[k] == 'undefined' || b.max[k] < p[i]) b.max[k] = p[i];
+    }
+  }
+
+  // Add a move given in machine coordinates. rot0/rot1 are the [A, B]
+  // angles at its ends. Plain files go straight to the line buffer.
+  // Indexer files are wrapped onto the workpiece and 5-axis files are
+  // drawn by the tool tip; either way a turning move becomes short chords.
+  self.addLine = function(start, end, rapid, rot0, rot1) {
+    growMachineBounds(start);
+    growMachineBounds(end);
+
+    var r = self.rotary, five = self.fiveAxis;
+    if (!r && !five) return addSegment(start, end, rapid);
+
+    if (typeof rot0 == 'undefined') rot0 = rot1 = self.rot;
+    var ri = r ? r.ri : 1;                 // the indexer's place in [A, B]
+    var turn = Math.abs(rot1[ri] - rot0[ri]);
+
+    if (r) {
+      if (!r.centre && (rot0[ri] || rot1[ri])) {
+        // First turned move: the tool is over the rotation axis here.
+        // With Z zeroed on the surface the centre is one stock radius down;
+        // the viewer supplies that from Setup.
+        r.centre = [end[0], end[1], r.zeroAtCentre ? 0 : -(self.rotaryStockRadius || 0)];
+        if (r.axis === 'y') r.centre[1] = 0; else r.centre[0] = 0;
+        r.axisVector = rotaryAxisVector();
+      }
+      if (!rapid) {
+        var radius = Math.min(start[2], end[2]) - (r.centre ? r.centre[2] : 0);
+        if (typeof r.minRadius == 'undefined' || radius < r.minRadius) r.minRadius = radius;
+        if (typeof r.maxRadius == 'undefined' || radius > r.maxRadius) r.maxRadius = radius;
+      }
+    } else {
+      turn = Math.max(turn, Math.abs(rot1[0] - rot0[0]));
+    }
+
+    function drawn(m, rot) {
+      return r ? self.wrapPoint(m, rot[ri])
+               : FiveAxis.tipOf([m[0], m[1], m[2], rot[0], rot[1]], five);
+    }
+
+    var steps = Math.max(1, Math.ceil(turn * Math.PI / 180 / ROTARY_STEP));
+    var prevM = start, prevRot = rot0, prev = drawn(start, rot0);
+    for (var i = 1; i <= steps; i++) {
+      var t = i / steps;
+      var rot = [rot0[0] + (rot1[0] - rot0[0]) * t, rot0[1] + (rot1[1] - rot0[1]) * t];
+      var m = [start[0] + (end[0] - start[0]) * t,
+               start[1] + (end[1] - start[1]) * t,
+               start[2] + (end[2] - start[2]) * t];
+      var next = drawn(m, rot);
+      var move = addSegment(prev, next, rapid);
+      // Where the axes are at each end of this piece.
+      move.m0 = prevM;  move.rot0 = prevRot;
+      move.m1 = m;      move.rot1 = rot;
+      prev = next; prevM = m; prevRot = rot;
+    }
+  }
+
+
+  function addSegment(start, end, rapid) {
     if (typeof self.positions == 'undefined') self.newBuffer();
 
     var rerouted = rapid && self.inReroute;
     var color = rapid ? (rerouted ? amber : red) : green;
 
-    self.addPoint(start);
-    self.addPoint(end);
+    // Lead-in moves hang off wherever the tool happens to be (see "Where
+    // the path starts"). That spot is not part of the job, so it is kept out
+    // of the job's extents - the stock, the dimensions and the camera
+    // framing go by those. jobPoint() gives the extents what they always
+    // had: the point as it would be had the tool started at work zero.
+    var f = self.segFree;
+    var lead = !!f && (f[0][0] || f[0][1] || f[0][2]);
+    self.addPoint(lead ? jobPoint(start, f[0]) : start);
+    self.addPoint(lead ? jobPoint(end, f[1]) : end);
 
     for (var i = 0; i < 3; i++) {
       self.positions[self.fill * 6 + 0 + i] = start[i];
@@ -171,6 +394,14 @@ module.exports = function(scene, callbacks) {
     move.type = 'line';
     move.rerouted = rerouted;
     move.startTime = self.duration;
+    if (lead) {
+      move.free0 = f[0].slice();
+      move.free1 = f[1].slice();
+      // A cut made on the way in is part of the material preview. A plunge
+      // from whatever height the tool is at (only Z open) cuts the same
+      // whatever that height; anything else pins the lead-in.
+      if (!rapid && (f[0][0] || f[0][1])) self.reaimable = false;
+    }
 
     // Store source line (SBP line from N-word, or GCode line as fallback)
     move.sourceLine = self.hasSourceLines ? self.currentSourceLine : (self.lines + 1);
@@ -185,6 +416,7 @@ module.exports = function(scene, callbacks) {
     self.moves.push(move);
 
     if (++self.fill == buffer_size) self.flushBuffer();
+    return move;
   }
 
 
@@ -320,14 +552,6 @@ module.exports = function(scene, callbacks) {
 
     var segments = Math.ceil(Math.abs(angle) / segAngle);
 
-    // ADDED: Debug first segment (only once)
-    if (segments > 1) {
-      console.log('ARC PARSED: First segment of', segments, 'total');
-      console.log('  Radius:', radius.toFixed(4));
-      console.log('  Center:', center2D);
-      console.log('  Start angle:', (startAngle * 180 / Math.PI).toFixed(2), 'deg');
-      console.log('  Total angle:', (angle * 180 / Math.PI).toFixed(2), 'deg');
-    }
 
     // Render arc
     for (var i = 1; i < segments - 1; i++) {
@@ -445,6 +669,17 @@ module.exports = function(scene, callbacks) {
     if (unitSetInFile) self.feed = line.words.f / (self.metric ? 25.4 : .03937);
 
     var next = self.nextPosition(line.words);
+    // An axis stops depending on where the tool started once the file gives
+    // it an absolute value.
+    var nextFree = self.free;
+    if (!self.relative && (self.free[0] || self.free[1] || self.free[2])) {
+      nextFree = [self.free[0] && !isFinite(line.words.x),
+                  self.free[1] && !isFinite(line.words.y),
+                  self.free[2] && !isFinite(line.words.z)];
+    }
+    var nextRot = [self.rot[0], self.rot[1]];      // [A, B] angles
+    if (isFinite(line.words.a)) nextRot[0] = line.words.a + (self.relative ? self.rot[0] : 0);
+    if (isFinite(line.words.b)) nextRot[1] = line.words.b + (self.relative ? self.rot[1] : 0);
 
     for (var j = 0; j < line.cmds.length; j++) {
       var cmd = line.cmds[j];
@@ -464,10 +699,15 @@ module.exports = function(scene, callbacks) {
 
       switch (cmd) {
       case 'G0': case 'G1':
-        self.addLine(self.position, next, cmd == 'G0');
+        self.segFree = [self.free, nextFree];
+        self.addLine(self.position, next, cmd == 'G0', self.rot, nextRot);
+        self.segFree = null;
         break;
 
       case 'G2': case 'G3':
+        // An arc struck from a spot that depends on the start: drawn as it
+        // comes, and the lead-in is then left alone (see applyStartPosition)
+        if (self.free[0] || self.free[1] || self.free[2]) self.reaimable = false;
         checkArc(line.words, self.plane);
         var offset = self.arcOffset(line.words);
         self.addArc(self.position, next, offset, line.words.r, line.words.p,
@@ -487,25 +727,63 @@ module.exports = function(scene, callbacks) {
       }
 
       self.position = next;
+      self.free = nextFree;
     }
+    self.rot = nextRot;
   }
 
 
+  // Guarantee usable bounds even when the file produced no motion at all
+  // (bounds stay {min:{}, max:{}} — every axis undefined) or only a single
+  // point (zero extent). Undefined axes turn the viewer's center/zoom math
+  // into NaN, and zero extent computes a camera placed exactly at its own
+  // orbit target (radius 0) — either way OrbitControls goes completely
+  // dead: rotate, pan and zoom all collapse and the view is frozen.
+  function normalizeBounds() {
+    var axes = ['x', 'y', 'z'];
+    var extent = 0;
+    for (var i = 0; i < 3; i++) {
+      var a = axes[i];
+      if (!isFinite(self.bounds.min[a])) self.bounds.min[a] = 0;
+      if (!isFinite(self.bounds.max[a])) self.bounds.max[a] = 0;
+      extent = Math.max(extent, self.bounds.max[a] - self.bounds.min[a]);
+    }
+    if (!extent) {
+      for (var i = 0; i < 3; i++) {
+        var a = axes[i];
+        self.bounds.min[a] -= 1;
+        self.bounds.max[a] += 1;
+      }
+    }
+  }
+
+  // Work through the file in slices of about SLICE_MS, handing control back
+  // to the browser between slices so it can paint and take input. This used
+  // to be 1000 lines and then a fixed 10 ms pause, which on a large file
+  // added up to seconds of doing nothing.
+  var SLICE_MS = 30;
+
   self.process = function (done) {
-    for (var i = 0; i < 1000 && !self.done; i++) {
-      if (self.gcode.length <= self.lines) break;
+    var sliceStart = performance.now();
+    while (!self.done && self.lines < self.gcode.length) {
       self.processLine(self.gcode[self.lines]);
       self.lines += 1;
+      // Reading the clock every line would cost more than it saves.
+      if ((self.lines & 127) === 0 && performance.now() - sliceStart >= SLICE_MS) break;
     }
 
     callbacks.progress(self.lines / self.gcode.length);
 
-    if (!self.done && self.lines < self.gcode.length)
-      setTimeout(function () {self.process(done)}, 10);
+    if (!self.done && self.lines < self.gcode.length) {
+      // Let the viewer paint what there is so far.
+      if (callbacks.partial) callbacks.partial();
+      setTimeout(function () {self.process(done)}, 0);
+    }
 
     else {
       if (!self.commands) self.addError('error', 'No commands.');
       self.flushBuffer();
+      normalizeBounds();
       self.loaded = true;
       console.log('Path distance:', self.distance.toFixed(2),
                   'duration:', self.duration.toFixed(2) + 's');
@@ -519,13 +797,36 @@ module.exports = function(scene, callbacks) {
 
     if (typeof gcode !== 'string' || gcode  === '') {
       self.addError('error', 'No commands; or, Vectric file with mis-matched Units.');
+      normalizeBounds();
       done();
       return;
     }
 
     self.gcode = gcode.split('\n');
-    self.process(done);
-    self.reset();                            // put cone at starting location
+    self.rot = [0, 0];
+    self.angle = 0;
+    self.machineState = null;
+    self.machineBounds = {min: {}, max: {}};
+    var kind = detectRotary(self.gcode);
+    self.fiveAxis = kind && kind.fiveAxis ? (self.fiveAxisSettings || FiveAxis.settings()) : null;
+    self.rotary = kind && !kind.fiveAxis ? kind : null;
+    if (self.rotary || self.fiveAxis) {
+      // These are drawn on the work / by the tool tip, and the blank is
+      // sized from where the axes go: they start from work zero as before.
+      self.position = [0, 0, 0];
+      self.free = [false, false, false];
+      self.reaimable = false;
+    }
+    self.aimedStart = self.position.slice();
+    // Order: the viewer's done() first (it builds the cone, among other
+    // things), then reset() to put the cone at the starting location. The
+    // reset has to wait for the end of processing: a file that takes more
+    // than one slice is not loaded yet when process() returns, and a reset
+    // then does nothing - the cone was left at the END of the file.
+    self.process(function () {
+      done();
+      self.reset();
+    });
   }
 
 
@@ -578,7 +879,7 @@ module.exports = function(scene, callbacks) {
 
   // Helper: apply material removal for a range of moves
   function applyMaterialForMoves(fromMove, toMove) {
-    if (!callbacks.materialUpdate) return;
+    if (!callbacks.materialUpdate || self.rotary || self.fiveAxis) return;
     for (var i = fromMove; i < toMove; i++) {
       var currentMove = self.moves[i];
       if (currentMove.rapid) continue;
@@ -713,13 +1014,26 @@ module.exports = function(scene, callbacks) {
       last.setStart(last.start)
     }
 
+    // Rotary files: the indexer angle at this instant, for turning the work.
+    if ((self.rotary || self.fiveAxis) && move.rot0) {
+      var frac = move.getDuration() ? (time - move.startTime) / move.getDuration() : 1;
+      frac = Math.max(0, Math.min(1, frac));
+      var lerp = function (u, v) { return u + (v - u) * frac; };
+      // Indexer angle, and all five axis values for the 5-axis head.
+      var ri = self.rotary ? self.rotary.ri : 1;
+      self.angle = lerp(move.rot0[ri], move.rot1[ri]);
+      self.machineState = [lerp(move.m0[0], move.m1[0]), lerp(move.m0[1], move.m1[1]),
+                           lerp(move.m0[2], move.m1[2]),
+                           lerp(move.rot0[0], move.rot1[0]), lerp(move.rot0[1], move.rot1[1])];
+    }
+
     callbacks.position(p);
 
     setCurrentLine(move.getLine(), self.hasSourceLines ? move.sourceLine : undefined);
 
     // Force final material update when simulation completes
     // DO NOT AUTO-RESET - User wants to explore the result!
-    if (time >= self.duration && callbacks.materialForceUpdate) {
+    if (time >= self.duration && callbacks.materialForceUpdate && !self.rotary && !self.fiveAxis) {
       callbacks.materialForceUpdate();
     }
     
@@ -850,12 +1164,94 @@ module.exports = function(scene, callbacks) {
   }
 
 
+  // ---- Where the path starts ------------------------------------------
+  // A run of the file starts with the tool wherever it is, so the path
+  // starts at the tool's current work location (the viewer hands it in from
+  // the machine status), not at 0,0,0. clearPath() starts each load there.
+  //
+  // Until the file has given an axis an absolute value, that axis of every
+  // point depends on the start: a file that opens with a Z-only move makes
+  // it at the tool's X/Y. Those are the "lead-in" moves. self.free says
+  // which axes are still in that state while the file is processed, and a
+  // lead-in move keeps it for each of its ends (free0 / free1).
+  //
+  // If the tool is moved after the load (Keypad, another job), the lead-in
+  // moves are slid over to the new start. That is done only while the path
+  // stands at its beginning - otherwise it waits for the next reset() -
+  // because every later move's time shifts with the lead-in's length.
+  self.setStartPosition = function (p) {
+    self.startPosition = [p[0], p[1], p[2]];
+    if (!self.loaded) {
+      // Nothing processed yet: the coming load starts from here. In the
+      // middle of a load it is picked up by the reset() that ends the load.
+      if (!self.lines && !self.moves.length) self.position = self.startPosition.slice();
+      return;
+    }
+    if (self.moveTime === 0 && !isRunning() && applyStartPosition())
+      self.setMoveTime(0);                   // cone and current line to the new start
+  }
+
+  // A lead-in point as it would be had the tool started at work zero.
+  function jobPoint(p, free) {
+    var q = [];
+    for (var i = 0; i < 3; i++) q.push(p[i] - (free[i] ? self.aimedStart[i] : 0));
+    return q;
+  }
+
+  // Slide the lead-in moves over to startPosition. Not done (the path keeps
+  // the start it was loaded with) when the lead-in cuts sideways or holds an arc, or
+  // for rotary / 5-axis files - see self.reaimable. The job's extents do
+  // not change: they never included the start. Returns true if moves changed.
+  function applyStartPosition() {
+    if (!self.loaded || !self.moves.length || !self.reaimable) return false;
+    var delta = [], moved = false;
+    for (var k = 0; k < 3; k++) {
+      delta.push(self.startPosition[k] - self.aimedStart[k]);
+      if (Math.abs(delta[k]) > 1e-6) moved = true;
+    }
+    if (!moved || !self.moves[0].free0) return false;
+
+    var dt = 0;                               // how much later moves now start
+    var i;
+    for (i = 0; i < self.moves.length && self.moves[i].free0; i++) {
+      var move = self.moves[i];
+      var wasLength = move.getLength();
+      var wasDuration = move.getDuration();
+      var start = move.start.slice(), end = move.end.slice();
+      for (k = 0; k < 3; k++) {
+        if (move.free0[k]) start[k] += delta[k];
+        if (move.free1[k]) end[k] += delta[k];
+      }
+      move.start = start;
+      move.end = end;
+      move.setVector(0, 0, start);
+      move.setVector(0, 3, end);
+      move.length = util.distance(start, end);
+      move.startTime += dt;
+      dt += move.getDuration() - wasDuration;
+      move.endTime = move.startTime + move.getDuration();
+      self.distance += move.getLength() - wasLength;
+    }
+    for (; i < self.moves.length; i++) {
+      self.moves[i].startTime += dt;
+      self.moves[i].endTime += dt;
+    }
+    self.duration += dt;
+    self.aimedStart = self.startPosition.slice();
+    if (callbacks.duration) callbacks.duration(self.duration);
+    return true;
+  }
+
+
   self.reset = function () {
     self.pause();
 
-    for (var i = 0; i <= self.lastMove; i++)
+    // lastMove is 0 even when the file produced no moves at all - guard so
+    // an empty path doesn't throw here and abort the viewer's load flow.
+    for (var i = 0; i <= self.lastMove && i < self.moves.length; i++)
       self.moves[i].setDone(false);
 
+    applyStartPosition();                    // the tool may have been moved since
     self.setMoveTime(0);
 //    self.currentLine.visible = false;    //  don't hide notes on file unit
 //    self.codeLine.text('');
@@ -884,6 +1280,11 @@ module.exports = function(scene, callbacks) {
   self.duration    = 0;
   self.bounds      = {min: {}, max: {}};
   self.position    = [0, 0, 0];
+  self.startPosition = [0, 0, 0];             // see "Where the path starts"
+  self.aimedStart  = [0, 0, 0];               // the start the moves are built from
+  self.free        = [true, true, true];      // axes the file has not yet fixed
+  self.segFree     = null;
+  self.reaimable   = true;
   self.plane       = 'xy';
   self.done        = false;
   self.relative    = false;
@@ -901,9 +1302,14 @@ module.exports = function(scene, callbacks) {
   util.connectSetting('speed', self.speed, setSpeed);
 
   // THREE.js
+  // Everything that belongs to the workpiece hangs off self.work, so the
+  // viewer can turn it as one for rotary files.
+  self.work = new THREE.Group();
+  scene.add(self.work);
+
   self.obj = new THREE.Object3D();
   self.obj.visible = !!self.show;  // Respect initial setting
-  scene.add(self.obj);
+  self.work.add(self.obj);
 
   var material = new THREE.LineBasicMaterial({color: 0xff00ff});
   var geometry = new THREE.Geometry();
@@ -911,7 +1317,7 @@ module.exports = function(scene, callbacks) {
   geometry.vertices.push(new THREE.Vector3(0, 0, 0));
   self.currentLine = new THREE.Line(geometry, material);
   self.currentLine.visible = !!self.show;
-  scene.add(self.currentLine);
+  self.work.add(self.currentLine);
 
   // NEW: Add setShow method
   self.setShow = function(show) {
@@ -951,7 +1357,11 @@ module.exports = function(scene, callbacks) {
     self.distance    = 0;
     self.duration    = 0;
     self.bounds      = {min: {}, max: {}};
-    self.position    = [0, 0, 0];
+    self.position    = self.startPosition.slice();   // where the tool is, not 0,0,0
+    self.aimedStart  = self.position.slice();
+    self.free        = [true, true, true];
+    self.segFree     = null;
+    self.reaimable   = true;
     self.plane       = 'xy';
     self.done        = false;
     self.relative    = false;
@@ -967,6 +1377,15 @@ module.exports = function(scene, callbacks) {
     self.fill        = 0;
     self.positions   = undefined;
     self.colors      = undefined;
+    self.liveLines   = null;
+    self.rot         = [0, 0];
+    self.angle       = 0;
+    self.machineState = null;
+    self.rotary      = null;
+    self.fiveAxis    = null;
+    self.machineBounds = {min: {}, max: {}};
+    self.work.rotation.set(0, 0, 0);
+    self.work.position.set(0, 0, 0);
     self.currentLine.visible = false;
   };
 
