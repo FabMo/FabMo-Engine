@@ -287,6 +287,460 @@ async function takePicture(port, waitMs) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// The head camera: pictures that know where they are
+//
+// The scanner's daemon (scanner/scand.py, port 3150) owns the camera on the
+// head and knows where it looks relative to the bit or the laser ("sight",
+// scanner/sight.py). Its /camera/* routes take pictures and do arithmetic;
+// none of them moves the machine or switches a laser. Every move here is a
+// plain X and Y move through the engine's own POST /code, like run_code, so
+// limits, keep-outs and the support session's motion lock all apply. Z is
+// never moved.
+// ---------------------------------------------------------------------------
+
+var SCAND = process.env.FABMO_SCAND_URL || "http://127.0.0.1:3150";
+var HEADS = ["bit", "laser"];
+
+async function scand(method, route, body) {
+    var options = { method: method, headers: {} };
+    if (body !== undefined) {
+        options.headers["Content-Type"] = "application/json";
+        options.body = JSON.stringify(body);
+    }
+    var response;
+    try {
+        response = await fetch(SCAND + route, options);
+    } catch (e) {
+        var cause = (e && e.cause) || {};
+        var refused =
+            cause.code === "ECONNREFUSED" ||
+            (cause.errors || []).some(function (one) {
+                return one && one.code === "ECONNREFUSED";
+            });
+        if (refused) {
+            var off = new Error(
+                "The head camera's service (the 3D Scanner's, port 3150) is not running on this machine. " +
+                    "Without a scanner head there are only the fixed cameras: look_through_camera.",
+            );
+            off.noScanner = true;
+            throw off;
+        }
+        throw e;
+    }
+    var json;
+    try {
+        json = await response.json();
+    } catch (e) {
+        throw new Error("The head camera's service answered " + response.status + ".");
+    }
+    if (!response.ok) {
+        var err = new Error(
+            json.no_sight
+                ? "W" +
+                      String(json.error).slice(1) +
+                      ". It is found once from a mark that head made: see 'Finding where the camera looks' in " +
+                      "FABMO.md, then find_camera_sight."
+                : response.status === 409
+                  ? "The scanner is using the camera (" + json.error + "). Try again when it has finished."
+                  : String(json.error || "The head camera's service answered " + response.status),
+        );
+        err.noSight = !!json.no_sight;
+        throw err;
+    }
+    return json;
+}
+
+function query(values) {
+    return Object.keys(values)
+        .filter(function (k) {
+            return values[k] !== undefined && values[k] !== null && values[k] !== "";
+        })
+        .map(function (k) {
+            return k + "=" + encodeURIComponent(values[k]);
+        })
+        .join("&");
+}
+
+function headOf(a) {
+    return HEADS.indexOf(a.head) !== -1 ? a.head : "bit";
+}
+
+function finite(value, name) {
+    var n = Number(value);
+    if (value === undefined || value === null || value === "" || !isFinite(n)) {
+        throw new Error(name + " has to be a number.");
+    }
+    return n;
+}
+
+function round(n, places) {
+    var k = Math.pow(10, places === undefined ? 3 : places);
+    return Math.round(n * k) / k;
+}
+
+var settleMs = 1000; // between looks at the status while a move runs
+
+// Move in X and Y only, to a place in the coordinates in force, and come back
+// when the machine is still there. Refuses unless the machine is idle; throws
+// if it stops for the person or ends somewhere else (a limit, a keep-out).
+async function moveXY(x, y, what) {
+    var before = await getStatus(true);
+    if (before.state !== "idle" || before.info) {
+        throw new Error(
+            "The machine is not idle (" +
+                before.state +
+                (before.info ? ", showing a message" : "") +
+                "), so it was not moved.",
+        );
+    }
+    var tol = before.unit === "mm" ? 0.05 : 0.002;
+    if (Math.abs(before.posx - x) <= tol && Math.abs(before.posy - y) <= tol) {
+        return before;
+    }
+    beginMotion(what);
+    await call("POST", "/code", { cmd: "G90 G0 X" + x.toFixed(4) + " Y" + y.toFixed(4), runtime: "gcode" });
+    var began = Date.now();
+    var idleSeen = 0;
+    var s;
+    for (;;) {
+        await sleep(idleSeen ? settleMs / 4 : settleMs / 2);
+        s = await getStatus(true);
+        if (s.state === "paused" || s.state === "interlock" || s.state === "manual" || s.info) {
+            throw new Error(
+                "The move (" +
+                    what +
+                    ") stopped for the person: " +
+                    (messageOf(s.info) || s.state) +
+                    ". The tool is at X " +
+                    s.posx +
+                    ", Y " +
+                    s.posy +
+                    ".",
+            );
+        }
+        // a move sent by /code passes through "stopped" on its way to idle
+        if (s.state === "idle") {
+            idleSeen++;
+            if (idleSeen >= 2) {
+                break;
+            }
+        } else {
+            idleSeen = 0;
+        }
+        if (Date.now() - began > 120000) {
+            throw new Error("The move (" + what + ") had not finished after two minutes.");
+        }
+    }
+    motion = null;
+    if (Math.abs(s.posx - x) > tol || Math.abs(s.posy - y) > tol) {
+        throw new Error(
+            "The machine did not get to X " +
+                round(x, 4) +
+                ", Y " +
+                round(y, 4) +
+                " (" +
+                what +
+                "): it is at X " +
+                s.posx +
+                ", Y " +
+                s.posy +
+                ". A limit or a keep-out zone may be in the way; get_log has what the engine said.",
+        );
+    }
+    return s;
+}
+
+// A picture from the head camera with where it is, as the tool's answer.
+async function placedPicture(a) {
+    var opts = {
+        head: headOf(a),
+        surface_z: a.surface_z === undefined ? undefined : finite(a.surface_z, "surface_z"),
+        dots: a.find_dots ? 1 : undefined,
+        dia: a.find_dots && a.dot_diameter ? finite(a.dot_diameter, "dot_diameter") : undefined,
+        grid: a.grid === false ? 0 : undefined,
+        max: 1280,
+    };
+    var got = await scand("GET", "/camera/placed?" + query(opts));
+    if (Buffer.byteLength(got.jpeg_base64, "latin1") * 0.75 > MAX_PICTURE_BYTES) {
+        opts.max = 800;
+        got = await scand("GET", "/camera/placed?" + query(opts));
+    }
+    var pl = got.placement;
+    var u = pl.unit;
+    var places = u === "mm" ? 2 : 3;
+    var lines = [
+        "Head camera, taken just now" +
+            (got.frame.still ? "." : ", BUT THE MACHINE WAS MOVING: take it again once it is still."),
+        "The yellow cross at the middle is X " +
+            round(pl.centre[0], places) +
+            ", Y " +
+            round(pl.centre[1], places) +
+            " (" +
+            u +
+            ", the coordinates in force), on a surface at Z " +
+            pl.surface_z +
+            ".",
+        "The picture shows about " +
+            round(pl.covers[0], 2) +
+            " x " +
+            round(pl.covers[1], 2) +
+            " " +
+            u +
+            "; one pixel is " +
+            round(pl.per_pixel, 4) +
+            " " +
+            u +
+            ".",
+    ];
+    if (got.grid_step) {
+        lines.push(
+            "The ticks at the edges and the small crosses are the machine's own X and Y every " +
+                got.grid_step +
+                " " +
+                u +
+                ", numbered at the top and left. Read places from them: between two crosses you can judge " +
+                "about a fifth of the spacing, not better.",
+        );
+    }
+    if (pl.mirrored) {
+        lines.push("The picture is a mirror image of the table.");
+    }
+    if (Math.abs(pl.turned_deg) > 20) {
+        lines.push(
+            "The picture is turned: machine +X points " + round(pl.turned_deg, 0) + " degrees from picture-right.",
+        );
+    }
+    if (pl.note) {
+        lines.push("CAUTION: " + pl.note + ".");
+    }
+    lines.push(
+        "Placed for the " +
+            got.head +
+            " (sight found " +
+            (got.sight.when || "earlier") +
+            (got.sight.rms_mm !== undefined && got.sight.rms_mm !== null
+                ? ", fit " + round(got.sight.rms_mm, 2) + " mm"
+                : "") +
+            "). Anything standing above that surface is shown displaced, away from the middle.",
+    );
+    if (got.dots) {
+        lines.push(
+            got.dots.length
+                ? "Round dark marks found, measured (nearest the middle first, ringed in the picture): " +
+                      got.dots
+                          .map(function (d) {
+                              return (
+                                  "X " +
+                                  round(d.x, places + 1) +
+                                  " Y " +
+                                  round(d.y, places + 1) +
+                                  " (" +
+                                  round(d.diameter, places) +
+                                  " across)"
+                              );
+                          })
+                          .join("; ") +
+                      "."
+                : "No round dark mark was found in the picture.",
+        );
+    }
+    return {
+        content: [
+            { type: "image", data: got.jpeg_base64, mimeType: "image/jpeg" },
+            { type: "text", text: lines.join("\n") },
+        ],
+    };
+}
+
+function det2(m) {
+    return m[0][0] * m[1][1] - m[0][1] * m[1][0];
+}
+
+function inv2(m) {
+    var d = det2(m);
+    return [
+        [m[1][1] / d, -m[0][1] / d],
+        [-m[1][0] / d, m[0][0] / d],
+    ];
+}
+
+function mul2(m, v) {
+    return [m[0][0] * v[0] + m[0][1] * v[1], m[1][0] * v[0] + m[1][1] * v[1]];
+}
+
+// Where the mark shows in a fresh picture: the found dot nearest `near`
+// (pixels from the centre) and no further from it than `within`.
+async function seeMark(near, within, diaPx) {
+    var got = await scand("GET", "/camera/dot?" + query({ all: 1, dia_px: diaPx }));
+    if (!got.frame.still) {
+        await sleep(settleMs);
+        got = await scand("GET", "/camera/dot?" + query({ all: 1, dia_px: diaPx }));
+        if (!got.frame.still) {
+            throw new Error("The machine would not hold still for a picture.");
+        }
+    }
+    var best = null;
+    (got.dots || []).forEach(function (d) {
+        var miss = Math.hypot(d.u - near[0], d.v - near[1]);
+        if (miss <= within && (!best || miss < best.miss)) {
+            best = { u: d.u, v: d.v, diaPx: d.diaPx, miss: miss };
+        }
+    });
+    return { dot: best, frame: got.frame, seen: (got.dots || []).length };
+}
+
+// Find where the camera looks relative to a head, from one mark that head
+// made. See scanner/sight.py for the arithmetic; this is the moving.
+async function findSight(a) {
+    var name = headOf(a);
+    var mark = { x: finite(a.mark_x, "mark_x"), y: finite(a.mark_y, "mark_y") };
+    var surfaceZ = a.surface_z === undefined ? 0 : finite(a.surface_z, "surface_z");
+    var start = await getStatus(true);
+    if (start.state !== "idle" || start.info) {
+        throw new Error("The machine is not idle (" + start.state + "), so nothing was done.");
+    }
+    var perMm = start.unit === "mm" ? 1 : 1 / 25.4; // machine units in a millimetre
+    var p0 = [start.posx, start.posy];
+    var views = [];
+    var where = "the first picture";
+    try {
+        var first = await seeMark([0, 0], Infinity);
+        if (!first.dot) {
+            throw new Error(
+                "No round dark mark is in the camera's picture here. The person moves the machine with the keypad " +
+                    "until the mark is in view (the 3D Scanner app shows what the camera sees), then try again.",
+            );
+        }
+        var w = first.frame.width;
+        var h = first.frame.height;
+        var dia = first.dot.diaPx;
+        var near = 0.2 * Math.min(w, h);
+        var note = function (pos, dot) {
+            views.push({ x: pos[0], y: pos[1], u: dot.u, v: dot.v });
+        };
+        note(p0, first.dot);
+
+        // two short moves: which way and how far the picture shifts
+        where = "the short moves";
+        var small = 2 * perMm;
+        var shifts = [];
+        for (var i = 0; i < 2; i++) {
+            var p = [p0[0] + (i === 0 ? small : 0), p0[1] + (i === 1 ? small : 0)];
+            var at1 = await moveXY(p[0], p[1], "finding the camera's sight");
+            p = [at1.posx, at1.posy]; // where it stopped, not where it was sent
+            var seen = await seeMark([first.dot.u, first.dot.v], near, dia);
+            if (!seen.dot) {
+                throw new Error("The mark was lost from the picture after a move of 2 mm.");
+            }
+            note(p, seen.dot);
+            shifts.push([seen.dot.u - first.dot.u, seen.dot.v - first.dot.v]);
+        }
+        var Q = [
+            [shifts[0][0], shifts[1][0]],
+            [shifts[0][1], shifts[1][1]],
+        ];
+        if (Math.abs(det2(Q)) < 9) {
+            throw new Error(
+                "The mark did not move in the picture when the machine moved. Is this camera on the head, and was " +
+                    "the mark the only thing found?",
+            );
+        }
+        // the camera moving by d shifts the mark by -(A inverse) d
+        var Qi = inv2(Q);
+        var A = [
+            [-small * Qi[0][0], -small * Qi[0][1]],
+            [-small * Qi[1][0], -small * Qi[1][1]],
+        ];
+        var Ai = inv2(A);
+        var perPx = Math.sqrt(Math.abs(det2(A)));
+
+        // bring the mark to the middle, then look from four places around it
+        where = "the wider moves";
+        var toMiddle = mul2(A, [first.dot.u, first.dot.v]);
+        var pc = [p0[0] + toMiddle[0], p0[1] + toMiddle[1]];
+        var reach = 0.3 * (Math.min(w, h) / 2) * perPx;
+        var around = [
+            [0, 0],
+            [reach, 0],
+            [-reach, 0],
+            [0, reach],
+            [0, -reach],
+        ];
+        for (var j = 0; j < around.length; j++) {
+            var q = [pc[0] + around[j][0], pc[1] + around[j][1]];
+            var at2 = await moveXY(q[0], q[1], "finding the camera's sight");
+            q = [at2.posx, at2.posy];
+            var expect = mul2(Ai, [-around[j][0], -around[j][1]]);
+            var got = await seeMark(expect, near, dia);
+            if (!got.dot) {
+                throw new Error("The mark was not where it was expected in one of the pictures.");
+            }
+            note(q, got.dot);
+        }
+
+        where = "working it out";
+        var entry = await scand("POST", "/camera/sight", {
+            head: name,
+            mark: mark,
+            views: views,
+            unit: start.unit,
+            z_above: start.posz - surfaceZ,
+            size: [w, h],
+        });
+
+        // the proof: aim at the mark and see how far from the middle it is
+        where = "the check";
+        var aim = await scand("GET", "/camera/aim?" + query({ head: name, x: mark.x, y: mark.y, surface_z: surfaceZ }));
+        await moveXY(aim.x, aim.y, "checking the camera's sight");
+        var check = await seeMark([0, 0], near, dia);
+        var miss = check.dot ? (Math.hypot(check.dot.u, check.dot.v) * perPx) / perMm : null;
+        var places = start.unit === "mm" ? 2 : 3;
+        return {
+            found: "where the camera looks relative to the " + name,
+            kept: true,
+            camera_centre_from_the_head: {
+                x: round(entry.offset_mm[0] * perMm, places),
+                y: round(entry.offset_mm[1] * perMm, places),
+                unit: start.unit,
+            },
+            one_pixel_mm: round(Math.sqrt(Math.abs(det2(entry.A_mm_per_px))), 4),
+            pictures_used: entry.views,
+            fit_mm: round(entry.rms_mm, 3),
+            check:
+                miss === null
+                    ? "The mark was not found in the checking picture: take a picture_with_coordinates and look."
+                    : "Aimed at the mark, it shows " + round(miss, 2) + " mm from the middle of the picture.",
+            height:
+                "Found with the head at Z " +
+                start.posz +
+                " over a surface at Z " +
+                surfaceZ +
+                ". Pictures are exact at that height.",
+            now: "The camera is over the mark. Z was not moved.",
+        };
+    } catch (e) {
+        var at = null;
+        try {
+            at = await getStatus(true);
+        } catch (e2) {
+            // say what is known
+        }
+        if (!e.noScanner && !/^(mark_|surface_z)/.test(e.message)) {
+            e.message =
+                e.message +
+                " (Stopped during " +
+                where +
+                ". Nothing was kept" +
+                (at
+                    ? "; the tool is at X " + at.posx + ", Y " + at.posy + ", started at X " + p0[0] + ", Y " + p0[1]
+                    : "") +
+                ".)";
+        }
+        throw e;
+    }
+}
+
 function fileNameFrom(disposition, link) {
     var m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition || "");
     var name = m ? decodeURIComponent(m[1]) : decodeURIComponent(link.pathname.split("/").pop() || "");
@@ -707,11 +1161,102 @@ var TOOLS = [
                                   status.state +
                                   "."
                                 : "") +
-                            " Where the camera points relative to the bit is not known to you unless the person has said.",
+                            " This camera's picture carries no coordinates. For a picture that does (the camera on the head)," +
+                            " use picture_with_coordinates or look_at.",
                     },
                 ],
             };
         },
+    },
+    {
+        name: "picture_with_coordinates",
+        description:
+            "Take one picture with the camera on the HEAD of the machine (the 3D Scanner's camera, next to the " +
+            "spindle) and get it back knowing where it is: the machine's own X and Y are marked in the picture and " +
+            "the place of its middle, its size and its scale are given. Nothing moves. Use it to say WHERE " +
+            "something on the table is. With find_dots, round dark marks (a burned or printed dot, a drilled " +
+            "hole) are measured by the machine and given as coordinates, far more exactly than you can read them " +
+            "from the picture. Needs the camera's sight for that head to have been found (find_camera_sight). " +
+            "The picture is sent to the person's AI service like the rest of the conversation.",
+        inputSchema: {
+            type: "object",
+            properties: {
+                head: {
+                    type: "string",
+                    enum: HEADS,
+                    description: "Whose coordinates: the bit's (default) or the burning laser's.",
+                },
+                surface_z: {
+                    type: "number",
+                    description: "Z of the surface being looked at, in the coordinates in force. Default 0.",
+                },
+                find_dots: { type: "boolean", description: "Measure the round dark marks in the picture." },
+                grid: {
+                    type: "boolean",
+                    description:
+                        "false leaves the ticks and crosses out, to see the surface itself (a cross can sit right " +
+                        "on what you are looking at). The place and scale are still given in words.",
+                },
+                dot_diameter: { type: "number", description: "About how wide the marks are, in machine units." },
+            },
+        },
+        run: placedPicture,
+    },
+    {
+        name: "look_at",
+        description:
+            "Put the head camera over a spot and take a picture of it with coordinates (as " +
+            "picture_with_coordinates). THE MACHINE MOVES, in X and Y only, at the height it is at: Z is never " +
+            "moved, so make sure the bit is clear of everything between here and there first (get_status; raise " +
+            "it with run_code if it is not). x and y are in the coordinates in force, for the head named: to see " +
+            "what the laser burned at X 3, Y 2 of its job, look_at x 3, y 2, head laser. It waits for the move " +
+            "and returns the picture. The machine must be idle.",
+        inputSchema: {
+            type: "object",
+            properties: {
+                x: { type: "number" },
+                y: { type: "number" },
+                head: { type: "string", enum: HEADS, description: "Default bit." },
+                surface_z: { type: "number", description: "Z of the surface there. Default 0." },
+                find_dots: { type: "boolean" },
+                dot_diameter: { type: "number" },
+                grid: { type: "boolean", description: "false leaves the ticks and crosses out of the picture." },
+            },
+            required: ["x", "y"],
+        },
+        run: async function (a) {
+            var x = finite(a.x, "x");
+            var y = finite(a.y, "y");
+            var aim = await scand(
+                "GET",
+                "/camera/aim?" + query({ head: headOf(a), x: x, y: y, surface_z: a.surface_z }),
+            );
+            await moveXY(aim.x, aim.y, "moving the camera over X " + x + ", Y " + y);
+            await sleep(settleMs / 2); // the head stops shaking
+            return placedPicture(a);
+        },
+    },
+    {
+        name: "find_camera_sight",
+        description:
+            "Find where the head camera looks relative to the bit or the laser, from ONE round dark mark that head " +
+            "made at a known place (mark_x, mark_y: where the machine was when the bit poked the surface or the " +
+            "laser burned the dot). The mark must already be in the camera's view. THE MACHINE MOVES: about ten " +
+            "short moves in X and Y around where it is, none in Z, taking a picture at each; then it aims the " +
+            "camera at the mark as a check. Takes a minute or two and returns when done. Do it once per head, and " +
+            "again if the camera has been taken off or the working height changes. Read 'Finding where the camera " +
+            "looks' in FABMO.md first.",
+        inputSchema: {
+            type: "object",
+            properties: {
+                head: { type: "string", enum: HEADS, description: "Which head made the mark. Default bit." },
+                mark_x: { type: "number", description: "X of the machine when the mark was made." },
+                mark_y: { type: "number", description: "Y of the machine when the mark was made." },
+                surface_z: { type: "number", description: "Z of the surface the mark is on. Default 0." },
+            },
+            required: ["mark_x", "mark_y"],
+        },
+        run: findSight,
     },
     {
         name: "get_diagnostics",
@@ -911,6 +1456,11 @@ module.exports = {
     takePicture: takePicture,
     _setCameraHost: function (host) {
         cameraHost = host;
+    },
+    _setVision: function (options) {
+        SCAND = options.scand || SCAND;
+        BASE = options.engine || BASE;
+        settleMs = options.settleMs === undefined ? settleMs : options.settleMs;
     },
     messageOf: messageOf,
 };

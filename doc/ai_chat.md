@@ -144,6 +144,36 @@ picture: the assistant sees it and the chat shows it under the step. It is
 asked about first (the picture goes to the person's AI service), with "always
 allow" available. Pictures over 500 KB are refused rather than shrunk.
 
+### The camera on the head
+
+A machine with the scanner head has a camera beside the spindle, owned by the
+scan daemon (`scanner/scand.py`, port 3150). Three tools use it:
+
+| Tool | Does | Moves |
+|---|---|---|
+| `picture_with_coordinates` | A picture with where it is: grid marks in it, centre and scale in words, round dark marks measured on request | no |
+| `look_at` | Puts the camera over x, y (for the bit or the laser) and takes that picture | X and Y |
+| `find_camera_sight` | Finds where the camera looks relative to a head from one mark that head made | X and Y, about ten short moves |
+
+The geometry ("sight") is `scanner/sight.py` and is kept by the daemon in
+`scanner/sight.json`, per head: `point = head position + offset + A.(pixel
+from centre)`. The tools ask the daemon's `/camera/placed`, `/camera/aim`,
+`/camera/dot` and `POST /camera/sight`; none of those moves the machine or
+switches a laser. Every move is `G90 G0 X.. Y..` through the engine's own
+`POST /code`, so limits, keep-outs and the support session's motion lock
+apply as for `run_code`. Rules to keep:
+
+- Z is never moved by these tools.
+- A move is checked afterwards; a picture is never returned as "of the spot"
+  when the machine ended somewhere else.
+- The burning laser is never switched on here. (The scanner's dim line laser
+  may be, by the scan daemon, when measuring by scan is added.)
+- All three are asked about first; the two that move say so on the card.
+
+The sight holds at the head height it was found at. With a lens calibration
+(`camera.json`) the scale follows a change of height; without one the picture
+comes back with a caution and the assistant is told not to give numbers.
+
 ## When the machine itself had a problem
 
 The assistant only speaks when spoken to, so the engine puts what happens
@@ -176,8 +206,12 @@ is refused.
 
 ## Not done yet
 
-- Moving the camera over a spot by itself ("photograph the table at X,Y"): the
-  offset between camera and bit is not known to the tools.
+- The head-camera tools have run only against a pretend camera and machine
+  (`test/aiChatVision.test.js`, `scanner/test_sight.py`): not yet on a real
+  head.
+- More of the vision toolkit: a stitched picture of a region, finding parts
+  and stock edges, checking a cut against its toolpath (with the line laser
+  for depth), the sight from the puck (`mount.json`) instead of a mark.
 - Pictures from the person (a photo of a cut); pictures from tools are shown.
 - Translations.
 - Other AI programs. The seam is `buildArgs` and `handle` in `ai_chat.js`.

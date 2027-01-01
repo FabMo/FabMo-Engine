@@ -661,6 +661,37 @@ function describe(tool, input) {
                     title: "Take a picture with the machine's camera" + (input.camera === 2 ? " (camera 2)" : ""),
                     detail: "The picture is shown here and sent to your AI service, like the rest of this chat.",
                 };
+            case "picture_with_coordinates":
+                return {
+                    title: "Take a picture with the camera on the head",
+                    detail: "Nothing moves. The picture is shown here and sent to your AI service, like the rest of this chat.",
+                };
+            case "look_at":
+                return {
+                    title:
+                        "Move the camera over X " +
+                        input.x +
+                        ", Y " +
+                        input.y +
+                        (input.head === "laser" ? " (of the laser)" : "") +
+                        " and take a picture",
+                    detail:
+                        "The machine moves in X and Y only, at the height it is at now. The picture is shown here " +
+                        "and sent to your AI service, like the rest of this chat.",
+                    moves: true,
+                };
+            case "find_camera_sight":
+                return {
+                    title: "Find where the camera looks relative to the " + (input.head === "laser" ? "laser" : "bit"),
+                    detail:
+                        "About ten short moves in X and Y around where the machine is now, none in Z, with a picture " +
+                        "at each, from the mark made at X " +
+                        input.mark_x +
+                        ", Y " +
+                        input.mark_y +
+                        ". The pictures stay on the machine.",
+                    moves: true,
+                };
             case "send_report_to_support":
                 return {
                     title: "Send this machine's diagnostic logs to ShopBot support",

@@ -164,7 +164,12 @@ Toolpaths design is shown as a card to approve before it is queued. A Loom
 design with controls can be installed as a dashboard app (`ai_chat/loom_app/`
 is the shared page; `routes/loom_app.js`, `/loomapp/*`, is what it calls -
 open to operators, so it only rebuilds an installed design with new control
-values and hands back its program).
+values and hands back its program). On a machine with the scanner head the
+assistant can send the head camera to look at a spot and get a picture with
+coordinates (`look_at`, `picture_with_coordinates`, `find_camera_sight`; the
+geometry is `scanner/sight.py`, served by the scan daemon's `/camera/*`).
+Those tools move X and Y only through `POST /code`, never Z, and never switch
+the burning laser on.
 
 ## Status pipeline (G2 → browser) — the classic silent failure
 

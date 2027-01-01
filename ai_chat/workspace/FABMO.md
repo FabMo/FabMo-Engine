@@ -59,6 +59,8 @@ Your machine tools (named `fabmo`):
 | `pause` / `resume` / `stop` | Always there |
 | `get_log` | What the engine wrote, when something went wrong |
 | `look_through_camera` | One picture from a camera on the machine, for you and them to look at |
+| `picture_with_coordinates` / `look_at` | The camera on the head: a picture that knows where it is, and moving that camera over a spot |
+| `find_camera_sight` | Teach the head camera where it looks, once, from one mark |
 
 You can also write files in this folder (put cut files in `files/`), search the
 web, and use the recipes in `.claude/skills/`.
@@ -199,14 +201,70 @@ is, whether the plate is on).
   light. It does not show a fine surface finish, a few thousandths, or anything
   in shadow or behind the spindle. If the picture is dark, blurred or pointed
   at the wrong thing, say that rather than describing what you would expect.
-- **The camera sees where it is.** To look at a spot, the tool or the camera
-  has to be over it: that is a move (`run_code`, with its approval card), and
-  you do not know how far the camera sits from the bit unless they have told
-  you or it is in their notes. Ask once and offer to write it down.
+- **The camera sees where it is.** A fixed camera shows what is in front of
+  it. To look at a spot on the table, use the camera on the head (next
+  section) if the machine has one.
 - Ask for light when it matters: low light across a cut shows the surface.
 - One picture answers one question. Do not take a series unless they asked for
   one (a row of test slots, say), and then say how many first.
 - Never use it to watch people.
+
+## The camera on the head
+
+A machine with the 3D Scanner head has a camera next to the spindle. Once the
+machine knows where that camera looks, you can send it to see things and say
+where they are:
+
+- `look_at` x, y moves the camera over that spot and takes the picture. Use it
+  to inspect what was just cut or burned: give the place in the job's own
+  numbers, and `head: "laser"` when the laser made it.
+- `picture_with_coordinates` takes the picture where the camera is now.
+
+Both give the picture with the machine's X and Y marked in it, and the place
+of its middle in words. What you may claim from one:
+
+- **Where something is**, to about a fifth of the grid spacing when you read
+  it off the marks. For a number to set a zero or an offset from, do not read
+  it off: ask for `find_dots`, which measures round dark marks (a burned or
+  printed dot, a drilled hole), and use those coordinates.
+- **Sizes across the surface**, the same way. **Not depth, and not the height
+  of anything**: one picture is flat.
+- Only on the surface named. `surface_z` is the Z of what you are looking at
+  (0 when Z was zeroed on top of the material). Things standing above it show
+  in the wrong place. If the answer comes with a CAUTION about height, pass it
+  on; do not give numbers from that picture.
+
+`look_at` moves X and Y at the height the machine is at, never Z. Before the
+first one, look at `get_status`: if the bit is down near the material, raise
+it first (`run_code`, its own card). One card per look; say what you are going
+to look at rather than touring the table.
+
+If either says the camera's sight has not been found, that is the next
+section. If it says the scanner service is not running, this machine has no
+head camera: say so.
+
+### Finding where the camera looks
+
+Done once for the bit and once for the laser, and again when the camera has
+been off the machine or the working height changes. It needs one small round
+dark mark that head made, at a place you know:
+
+1. **The mark.** For the laser: a short burn without moving, on pale scrap
+   (their own laser job or the Laser app - you do not switch the laser on).
+   For the bit: a V-bit or drill touched just into the surface, then darkened
+   with a pencil or marker if it does not show. Note X and Y of the machine
+   when it was made (`get_status`), and the Z of the surface.
+2. **Into view.** The camera is a few inches from the spindle, so the person
+   moves the machine with the keypad until the mark shows in the 3D Scanner
+   app's view. Keep the head at the height they will work at.
+3. `find_camera_sight` with `mark_x`, `mark_y`, the head, and `surface_z`. It
+   makes about ten short moves and reports how far from the middle the mark
+   shows when the camera is aimed at it. Under 0.3 mm is good. More than
+   1 mm: something moved or it found a different mark; do it again rather
+   than use it.
+
+Only one thing in view should look like a round dark dot. If it fails, say
+what it said; do not try different numbers to make it pass.
 
 ## When the machine itself had a problem
 

@@ -108,6 +108,7 @@ import sweep
 import table_map
 import viewcache
 import vision
+import sight
 import cutcheck
 from scan_settings import DATA_DIR
 
@@ -208,6 +209,80 @@ def service_frame(q):
              all(before.get(a) == after.get(a) for a in "xyz"))
     return frame, {"width": w, "height": h, "undistorted": corrected,
                    "machine": after, "still": still, "time": time.time()}
+
+
+class NoSight(Exception):
+    pass
+
+
+def _sight_of(q):
+    name = q.get("head") or "bit"
+    if name not in sight.HEADS:
+        raise ValueError("no head called %r (bit or laser)" % name)
+    entry = sight.head(name)
+    if entry is None:
+        raise NoSight("where the camera looks relative to the %s has not been found yet" % name)
+    return name, entry
+
+
+def camera_aim(q):
+    """Where the head goes for the picture's centre to be on x, y. No motion."""
+    name, entry = _sight_of(q)
+    m = fabmo.status()
+    out = sight.aim(entry, float(q["x"]), float(q["y"]),
+                    {"z": m["posz"], "unit": m.get("unit")}, float(q.get("surface_z") or 0))
+    return dict(out, head=name, z=m["posz"])
+
+
+def camera_placed(q):
+    """A fresh picture with where it is (sight.place), the machine's grid
+    drawn in (grid=0 leaves it out) and, with dots=1, the round dark marks in
+    it as points on the table. The picture comes as base64 in the JSON so
+    that it and its placement are of the same frame."""
+    import base64
+    name, entry = _sight_of(q)
+    frame, info = service_frame(q)
+    m = info["machine"]
+    if "x" not in m:
+        raise RuntimeError("the machine's position could not be read")
+    shown_w = int(q.get("max") or 1280)
+    k = min(1.0, shown_w / float(info["width"]))
+    pl = sight.place(entry, m, (info["width"], info["height"]), float(q.get("surface_z") or 0), k)
+    out = {"head": name, "placement": pl, "frame": info,
+           "sight": {"when": entry.get("when"), "rms_mm": entry.get("rms_mm")}}
+    full = sight.place(entry, m, (info["width"], info["height"]), float(q.get("surface_z") or 0), 1.0)
+    if q.get("dots") == "1":
+        dia = float(q.get("dia") or 0)
+        found = vision.find_dots(frame, dia / full["per_pixel"] if dia > 0 else None)
+        out["dots"] = [dict(zip("xy", sight.to_machine(full, d["x"], d["y"])),
+                            diameter=d["diaPx"] * full["per_pixel"],
+                            px=d["x"] * k, py=d["y"] * k) for d in found["dots"][:20]]
+        frame = vision.mark(frame, found["dots"][:20])
+    if k < 1.0:
+        import cv2
+        frame = cv2.resize(frame, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+    if q.get("grid", "1") != "0":
+        frame, out["grid_step"] = sight.draw_grid(frame, pl)
+    data, _ = vision.jpeg(frame, None, int(q.get("q") or 82))
+    out["jpeg_base64"] = base64.b64encode(data).decode()
+    return out
+
+
+def camera_sight_solve(body):
+    """POST /camera/sight: work the sight of a head out from views of one
+    mark (sight.solve) and keep it. No motion, no camera."""
+    name = body.get("head") or "bit"
+    cal = vision.lens()
+    size = body.get("size") or []
+    focal = None
+    if cal is not None and len(size) == 2:
+        K = vision.matrix_for((int(size[0]), int(size[1])))
+        focal = float((K[0, 0] + K[1, 1]) / 2) if K is not None else None
+    entry = sight.solve(body.get("views") or [], body.get("mark") or {}, body.get("unit"),
+                        float(body.get("z_above") or 0), size, focal)
+    if body.get("keep", True):
+        sight.save(name, entry)
+    return dict(entry, head=name, kept=bool(body.get("keep", True)))
 
 
 def camera_info():
@@ -1511,6 +1586,19 @@ class Handler(BaseHTTPRequestHandler):
                      if "=" in kv) if "?" in self.path else {}
             if path == "/camera/info":
                 return self._send(200, camera_info())
+            if path == "/camera/sight":
+                return self._send(200, dict(sight.load(), lens_calibrated=vision.lens() is not None))
+            if path in ("/camera/aim", "/camera/placed"):
+                try:
+                    return self._send(200, camera_aim(q) if path == "/camera/aim" else camera_placed(q))
+                except CameraBusy as e:
+                    return self._send(409, {"error": str(e)})
+                except NoSight as e:
+                    return self._send(412, {"error": str(e), "no_sight": True})
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
+                except Exception as e:
+                    return self._send(503, {"error": "no picture from the camera: %s" % e})
             if path not in ("/camera/frame.jpg", "/camera/dot"):
                 return self._send(404, {"error": "unknown endpoint"})
             try:
@@ -1750,6 +1838,11 @@ class Handler(BaseHTTPRequestHandler):
         body = self._json_body()
         if path == "/settings":
             return self._send(200, scan_settings.update(body))
+        if path == "/camera/sight":
+            try:
+                return self._send(200, camera_sight_solve(body))
+            except (ValueError, KeyError, TypeError, IndexError) as e:
+                return self._send(400, {"error": str(e)})
         if path == "/abort":
             ABORT.set()
             return self._send(200, {"aborting": get_state()["state"] == "busy"})
