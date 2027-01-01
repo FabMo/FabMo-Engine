@@ -3,7 +3,7 @@
     "main": "./index.html",
     "icon": "icon.png",
     "icon_color": "#327c7e",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "author": "ShopBot Tools",
     "website": "http://shopbottools.com",
     "id": "ai-chat",
