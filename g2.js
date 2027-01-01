@@ -17,6 +17,9 @@ var process = require("process");
 var stream = require("stream");
 //const { last } = require("underscore");
 
+// How long setMachinePosition waits for the controller to finish before giving up
+var POSITION_RESTORE_DEADLINE_MS = 10000;
+
 // Values of the **stat** field that is returned from G2 status reports
 var STAT_INIT = 0;
 var STAT_READY = 1;
@@ -28,6 +31,7 @@ var STAT_HOLDING = 6;
 var STAT_PROBE = 7;
 var STAT_CYCLING = 8;
 var STAT_HOMING = 9;
+var STAT_JOG = 10; // velocity-jog (jgv) cycle
 var STAT_INTERLOCK = 11;
 var STAT_SHUTDOWN = 12;
 var STAT_PANIC = 13;
@@ -166,7 +170,14 @@ function G2() {
     this._currentData = [];
     this._currentGCodeData = [];
     this.g2_status = { stat: null, posx: 0, posy: 0, posz: 0 };
-    this.status = { stat: "idle", posx: 0, posy: 0, posz: 0 };
+    this.status = {
+        stat: "idle",
+        posx: 0,
+        posy: 0,
+        posz: 0,
+        qr: null, // G2 planner buffer remaining slots (0-48)
+        fabmo_gcode_queue: 0, // FabMo host gcode_queue length
+    };
     this._seen_ready = false;
     this.gcode_queue = new Queue();
     this.command_queue = new Queue();
@@ -203,6 +214,7 @@ function G2() {
     events.EventEmitter.call(this);
     this.setMaxListeners(50);
     this.lines_to_send = 4;
+    this._gcode_unacked = 0; // g-code lines written to G2 that it has not yet acknowledged (see allGcodeAcknowledged)
     this._ignored_responses = 0;
     this._primed = false;
     this._streamDone = false;
@@ -257,6 +269,7 @@ G2.prototype._resetInternalState = function () {
 
     // Streaming state
     this.lines_to_send = 4;
+    this._gcode_unacked = 0; // g-code lines written to G2 that it has not yet acknowledged (see allGcodeAcknowledged)
     this._ignored_responses = 0;
     this._primed = false;
     this._streamDone = false;
@@ -272,6 +285,11 @@ G2.prototype._resetInternalState = function () {
     this.holdComplete = false;
     this.manual_hold = false;
     this.pause_hold = false;
+
+    // Heartbeat bookkeeping (flight-log notes only)
+    this._probesAnswered = 0;
+    this._probeSentAt = 0;
+    this._probeWriteError = null;
 
     // Connection state — allow "SYSTEM READY" detection again
     this.connected = false;
@@ -314,6 +332,12 @@ G2.prototype._createCycleContext = function () {
     st.on(
         "data",
         function (chunk) {
+            // discardStreamBacklog() drains the paused stream with read(), which
+            // re-emits the buffered chunks here: drop them.
+            if (this._discardingStream) {
+                this.lineBuffer = [];
+                return;
+            }
             // console.log("=== STREAM DATA RECEIVED ===");
             // console.log("Chunk raw:", JSON.stringify(chunk.toString()));
             // console.log("Chunk length:", chunk.toString().length);
@@ -519,6 +543,9 @@ G2.prototype.connect = function (path, origCallback) {
                 function () {
                     this.requestStatusReport(
                         function () {
+                            // Heartbeat on (see startStatusPoll). It was switched off in May 2026
+                            // for log noise that the silent probe had already removed.
+                            this.startStatusPoll();
                             callback(null, this);
                         }.bind(this)
                     );
@@ -897,7 +924,7 @@ G2.prototype.reconnect = function (opts) {
                 that._write("\x04\n", function () {
                     that.requestStatusReport(function () {
                         log.info("G2 reconnection successful.");
-//                        that.startStatusPoll();
+                        that.startStatusPoll();
                         that.emit("reconnected");
                     });
                 });
@@ -1168,7 +1195,30 @@ G2.prototype._sendSilentProbe = function () {
     }
     this._silentProbePending = true;
     this._ignored_responses += 1;
-    this._serialPort.write(JSON.stringify({ sr: null }) + "\n", function () {});
+    // The probe and its reply stay out of the g2 log, but the flight log must
+    // show that a probe went out and whether it was answered: a heartbeat
+    // timeout is otherwise impossible to tell from a controller that was
+    // simply idle. The note is rewritten in place while the tool sits idle
+    // (see FlightRecorder.note), so it does not crowd out real traffic.
+    this._probeSentAt = Date.now();
+    this._noteHeartbeat("probe sent, no reply yet");
+    this._serialPort.write(
+        JSON.stringify({ sr: null }) + "\n",
+        function (err) {
+            if (err) {
+                this._probeWriteError = String(err);
+                this._noteHeartbeat("probe write failed: " + err);
+            }
+        }.bind(this)
+    );
+};
+
+// Keep the flight log's heartbeat note up to date.
+G2.prototype._noteHeartbeat = function (text) {
+    require("./log").flightNote(
+        "heartbeat",
+        "heartbeat: " + text + " (" + (this._probesAnswered || 0) + " probes answered since connect, stat=" + this.status.stat + ")"
+    );
 };
 
 // Stop the status poll timer and any pending response timeout
@@ -1202,7 +1252,26 @@ G2.prototype._onStatusPollTimeout = function () {
     log.error("║ G2 Status (stat):    " + (this.status.stat || 'unknown'));
     log.error("║ In Cycle Context:    " + (this.context ? "YES" : "NO"));
     log.error("║ Status Poll Pending: " + this._statusPollPending);
+    log.error(
+        "║ Probe sent:          " +
+            (this._probeSentAt ? Date.now() - this._probeSentAt + " ms ago" : "unknown") +
+            (this._probeWriteError ? " (write failed: " + this._probeWriteError + ")" : "")
+    );
+    log.error("║ Probes answered:     " + (this._probesAnswered || 0) + " since connect");
     log.error("╚════════════════════════════════════════════════════════════════");
+    // A separate tag, so this is added to the flight log rather than
+    // replacing the heartbeat note before it.
+    require("./log").flightNote(
+        "heartbeat-timeout",
+        "heartbeat TIMEOUT: no reply to the probe sent " +
+            (this._probeSentAt ? Date.now() - this._probeSentAt : "?") +
+            " ms ago; last data from G2 " +
+            timeSinceLastData +
+            " ms ago; stat=" +
+            this.status.stat +
+            (this._probeWriteError ? "; probe write failed: " + this._probeWriteError : "") +
+            "; the engine is closing the port"
+    );
 
     this.stopStatusPoll();
     try {
@@ -1250,6 +1319,79 @@ G2.prototype.clearAlarm = function () {
     this.command({ clear: null });
 };
 
+// Ask the controller for its state and, if it is in alarm, clear the alarm and
+// wait for it to report something else. For use before configuration is sent:
+// an alarmed G2 answers every setting and every g-code line with status 204
+// (command rejected by alarm), so nothing sent to it takes effect.
+//   callback(null, cleared) - cleared is true if an alarm was found and cleared.
+// Always calls back, after ALARM_CHECK_TIMEOUT_MS at the latest.
+var ALARM_CHECK_TIMEOUT_MS = 3000;
+var ALARM_RECHECK_MS = 100;
+G2.prototype.clearAlarmIfAlarmed = function (callback) {
+    // The state is read with an explicit {"stat":null} query. The "status"
+    // event is no use here: right after connecting it fires with whatever
+    // this.status holds before the controller's own report has arrived.
+    var done = false;
+    var sentClear = false;
+    var sentKill = false;
+    var timer = null;
+    var finish = function (cleared) {
+        if (done) {
+            return;
+        }
+        done = true;
+        clearTimeout(timer);
+        callback(null, cleared);
+    };
+    var check = function () {
+        this.get(
+            "stat",
+            function (err, stat) {
+                if (done) {
+                    return;
+                }
+                if (err) {
+                    log.warn("Could not read the G2 state while checking for an alarm: " + err.message);
+                    return finish(false);
+                }
+                if (stat === STAT_ALARM) {
+                    if (!sentClear) {
+                        sentClear = true;
+                        log.warn("G2 is in alarm - clearing it so that it will accept its configuration");
+                        this.clearAlarm();
+                    }
+                    return setTimeout(check, ALARM_RECHECK_MS);
+                }
+                if (!sentClear || stat === STAT_END) {
+                    return finish(sentClear);
+                }
+                // Out of alarm, but stopped (stat 3) rather than at program
+                // end. connect() sends job kills to leave the controller at
+                // program end (stat 4); it ignored those while alarmed, and
+                // the position restore that follows waits for a stat 4 it
+                // would never get. Send the kill again now that it will act.
+                if (!sentKill) {
+                    sentKill = true;
+                    this._write("\x04\n", function () {});
+                }
+                setTimeout(check, ALARM_RECHECK_MS);
+            }.bind(this)
+        );
+    }.bind(this);
+    timer = setTimeout(function () {
+        if (sentKill) {
+            log.warn("G2 alarm cleared, but it did not return to program end");
+            return finish(true);
+        } else if (sentClear) {
+            log.error("G2 did not leave the alarm state after a clear; its configuration will be rejected");
+        } else {
+            log.warn("No answer from G2 while checking for an alarm");
+        }
+        finish(false);
+    }, ALARM_CHECK_TIMEOUT_MS);
+    check();
+};
+
 // Units are sort of weird, and our fork of the g2 firmware hijacks the "gun" command
 // to set the system units.  (Conventionally, you have to use a G-code to do this)
 // stat is defined but never used
@@ -1266,6 +1408,56 @@ G2.prototype.requestStatusReport = function (callback) {
     // Register the callback to be called when the next status report comes in
     typeof callback === "function" && this.once("status", callback);
     this.command({ sr: null });
+};
+
+// Ask G2 for a FULL status report and call back once it has been applied to this.status.
+//
+// WHY: G2's automatic status reports carry only the values that changed. Each change (an input going
+// off, say) is sent once. If that one report never reaches this.status, our copy stays wrong until
+// the value changes again. Anything that is about to act on an input -- start a probe, test an input
+// in an IF, decide a stop was a limit hit -- should ask here first.
+//
+// Unlike requestStatusReport(), whose callback fires on the NEXT report of any kind (usually a partial
+// one that was already on its way), this waits for the reply to a {sr:null} request, which lists
+// every field. The reply to another {sr:null} sent a moment earlier (heartbeat, pending-gcode nudge)
+// also satisfies it: that is a full report too.
+//
+// callback(err): err is set if no full report arrived within timeout_ms. The caller decides whether
+// to go on with what it has. Called exactly once.
+var STATUS_REFRESH_TIMEOUT_MS = 500;
+G2.prototype.refreshStatus = function (callback, timeout_ms) {
+    var self = this;
+    var done = false;
+    var timer = null;
+    this._statusRefreshWaiters = this._statusRefreshWaiters || [];
+    var waiter = function (err) {
+        if (done) {
+            return;
+        }
+        done = true;
+        clearTimeout(timer);
+        var i = self._statusRefreshWaiters.indexOf(waiter);
+        if (i !== -1) {
+            self._statusRefreshWaiters.splice(i, 1);
+        }
+        callback(err || null);
+    };
+    this._statusRefreshWaiters.push(waiter);
+    timer = setTimeout(function () {
+        waiter(new Error("No full status report from G2 within " + (timeout_ms || STATUS_REFRESH_TIMEOUT_MS) + "ms"));
+    }, timeout_ms || STATUS_REFRESH_TIMEOUT_MS);
+    this.command({ sr: null });
+};
+
+// A full status report (the reply to {sr:null}) has just been applied: release refreshStatus() callers.
+G2.prototype._releaseStatusRefreshWaiters = function () {
+    var waiters = this._statusRefreshWaiters;
+    if (!waiters || waiters.length === 0) {
+        return;
+    }
+    waiters.slice().forEach(function (waiter) {
+        waiter();
+    });
 };
 
 // Called for every chunk of data returned from G2
@@ -1295,16 +1487,20 @@ G2.prototype.onData = function (data) {
                 var obj = JSON.parse(json_string);
                 // Suppress logging the SR response that came back from a silent
                 // heartbeat probe — keeps the g2 log free of idle noise.
-                var isSilentProbeResponse =
-                    this._silentProbePending &&
-                    obj &&
-                    ((obj.r && obj.r.sr) || obj.sr);
+                // Only a status report inside a response is a reply to {sr:null}. A report G2 sent by
+                // itself ({"sr":...} with no "r") is real news and is logged and handled as usual.
+                var isSilentProbeResponse = !!(this._silentProbePending && obj && obj.r && obj.r.sr);
                 if (isSilentProbeResponse) {
                     this._silentProbePending = false;
+                    this._probesAnswered = (this._probesAnswered || 0) + 1;
+                    this._probeWriteError = null;
+                    this._noteHeartbeat(
+                        "last probe answered in " + (this._probeSentAt ? Date.now() - this._probeSentAt : "?") + " ms"
+                    );
                 } else {
                     log.g2("S", "in", json_string);
                 }
-                this.onMessage(obj);
+                this.onMessage(obj, isSilentProbeResponse);
             } catch (e) {
                 // A single unparseable line must not take down the engine.
                 // This happens legitimately: a board reset (or Pi restart
@@ -1383,7 +1579,22 @@ G2.prototype.clearLastException = function () {
  * 8	machine is running (cycling)
  * 9	machine is homing
  */
-G2.prototype.handleStatusReport = function (response) {
+//
+// opts.solicited - this report is the reply to a {sr:null} request. It lists every field, so its
+//                  "stat" may be the stat we already had: a repeat, not news.
+// opts.heartbeat - the request was the driver's own heartbeat probe (startStatusPoll).
+//
+// A REPEATED stat is still acted on in general -- the OpenSBP runtime asks for a report precisely to
+// get a fresh stat:3 event when it suspects it missed one -- with two exceptions, both learned the
+// hard way (Dec 2026):
+//   1. The heartbeat. Nobody asked for its reply, so a repeated stat in it must change nothing:
+//      no kill command for a pending quit, no pause flag, no "stat" event re-running the
+//      runtimes' state machines every five seconds. Its job is to prove G2 is alive and to
+//      correct a status the engine got wrong. If its stat DIFFERS from ours, that is a missed
+//      report and it is handled in full.
+//   2. A repeated stat:4 (END) while a cycle is open and has not yet begun: see _createStatePromise.
+G2.prototype.handleStatusReport = function (response, opts) {
+    opts = opts || {};
     if (response.prb) {
         log.debug("GOT PROBE FINISH REPORT! Target at: " + response.prb.z);
         if (response.prb.e === 1) {
@@ -1399,6 +1610,12 @@ G2.prototype.handleStatusReport = function (response) {
         }
     }
     if (response.sr) {
+        var prevStat = this.status.stat;
+        var statRepeated = "stat" in response.sr && response.sr.stat === prevStat;
+        var quietStat = !!(opts.heartbeat && statRepeated);
+        // For listeners of the "stat" event that need to know what kind of report it came from
+        this._statFromSolicitedRepeat = !!(opts.solicited && statRepeated);
+
         // Update our copy of the system status
         for (var key in response.sr) {
             var value = response.sr[key];
@@ -1413,7 +1630,7 @@ G2.prototype.handleStatusReport = function (response) {
         }
 
         // "stat" is the system state (detailed in the list above)
-        if ("stat" in response.sr) {
+        if ("stat" in response.sr && !quietStat) {
             switch (response.sr.stat) {
                 // If we stopped and flushed, we might have provided a callback
                 // We call it once we get the confirmation that the tool has actually stopped and flushed.
@@ -1460,6 +1677,7 @@ G2.prototype.handleStatusReport = function (response) {
                     case STAT_END:
                         log.info("Clearing the quit pending state.");
                         this.lines_to_send = 4;
+                        this._gcode_unacked = 0;
                         this.quit_pending = false;
                         this.pause_flag = false;
                         this.status.inFeedHold = false;
@@ -1519,14 +1737,16 @@ G2.prototype.handleStatusReport = function (response) {
             this.context.emit("status", this.status);
         }
 
-        // Emit status no matter what
-        if ("stat" in response.sr) {
+        // Emit the stat (not for a heartbeat reply that only repeats it)
+        if ("stat" in response.sr && !quietStat) {
             this.emit("stat", response.sr.stat);
             if (this.context) {
                 this.context.emit("stat", response.sr.stat);
             }
         }
 
+        // Update FabMo queue length in status before emitting
+        this.status.fabmo_gcode_queue = this.gcode_queue.getLength();
         this.emit("status", this.status); // ##==> Primary low level 'g2.status' update; communicated to 'machine.status'
 
         //If an input induced feedhold is received during a resume then adjust so that
@@ -1541,7 +1761,8 @@ G2.prototype.handleStatusReport = function (response) {
 };
 
 // Called once a proper JSON response is decoded from the chunks of data that come back from G2
-G2.prototype.onMessage = function (response) {
+//   heartbeat - true when this message is the reply to the driver's own heartbeat probe
+G2.prototype.onMessage = function (response, heartbeat) {
     // TODO more elegant way of dealing with "response" data.
 
     if (response.r) {
@@ -1556,6 +1777,9 @@ G2.prototype.onMessage = function (response) {
             this._ignored_responses--;
         } else {
             this.lines_to_send += 1;
+            if (this._gcode_unacked > 0) {
+                this._gcode_unacked -= 1;
+            }
             this.sendMore();
         }
         var r = response.r;
@@ -1573,8 +1797,34 @@ G2.prototype.onMessage = function (response) {
         this.emit("jogv_exit");
     }
 
+    // Handle queue reports from G2 ({qv:1} enables them; off by default, see
+    // g2_config). A queue report is the number of free slots in G2's planner
+    // buffer (out of 48). This lets apps monitor queue depth for
+    // joystick-style control.
+    //
+    // Record it, but do NOT emit "status" here: a queue report arrives the
+    // moment the planner changes, often before the status report that carries
+    // the new stat. Emitting status with the stale stat re-runs every stat
+    // handler (manual driver nudge/goto/exit logic, once("status") waiters)
+    // on bad data. The value rides out on the next real status report;
+    // anything that needs it sooner can listen for "qr".
+    if (response.qr !== undefined) {
+        this.status.qr = response.qr;
+        this.status.fabmo_gcode_queue = this.gcode_queue.getLength();
+        this.emit("qr", response.qr);
+    }
+
     // Deal with G2 status (top priority)
-    this.handleStatusReport(r);
+    this.handleStatusReport(r, {
+        solicited: !!(response.r && response.r.sr), // the reply to a {sr:null} request: lists every field
+        heartbeat: !!heartbeat,
+    });
+
+    // A status report inside a response is the reply to a {sr:null} request: every field, not only
+    // the changed ones. this.status is now complete, so anyone waiting in refreshStatus() can go on.
+    if (response.r && response.r.sr) {
+        this._releaseStatusRefreshWaiters();
+    }
 
     // Deal with exceptions
     this.handleExceptionReport(r);
@@ -1641,8 +1891,40 @@ G2.prototype.queueFlush = function (callback) {
     log.debug("Sending FabMo Queue Clear");
     this.flushcallback = callback;
     this.lines_to_send = 4;
+    this._gcode_unacked = 0;
     this.gcode_queue.clear(); // clear FabMo
     this._write("%\n"); // clear G2, though redundant in case of quitting a file
+};
+
+// Throw away g-code a runtime wrote into the cycle stream while G2 was holding.
+// CycleContext.pause() pauses that stream on every feedhold (so a paused FILE
+// resumes where it left off), which means lines written during a hold sit in
+// the stream's own buffer -- not in gcode_queue, so queueFlush() never sees
+// them -- and replay the moment the hold ends and the stream resumes. For a
+// runtime that is abandoning its pending motion (manual keypad stop after a
+// limit-switch hold) that replay is unwanted motion, so it calls this right
+// after queueFlush(). Not called from the file quit path: quit() ends the
+// stream and drops the whole context, so nothing can replay there.
+G2.prototype.discardStreamBacklog = function () {
+    if (!this.context || !this.context._stream) {
+        return 0;
+    }
+    var st = this.context._stream;
+    var dropped = 0;
+    this._discardingStream = true;
+    try {
+        var chunk;
+        while ((chunk = st.read()) !== null) {
+            dropped += String(chunk).length;
+        }
+    } finally {
+        this._discardingStream = false;
+    }
+    this.lineBuffer = [];
+    if (dropped) {
+        log.debug("Discarded " + dropped + " bytes of g-code buffered in the cycle stream during hold");
+    }
+    return dropped;
 };
 
 // Bring the system out of feedhold
@@ -1708,6 +1990,47 @@ G2.prototype.quit = function () {
         this.context = null;
         this._primed = false;
     });
+};
+
+// Give up on a machining cycle whose ending stat:4 is not going to come.
+//
+// A cycle ends when G2 reports stat:4, and everything that waits for the end of
+// a cycle (the cycle context, and through it the runtime that opened it) waits
+// on that one report. If G2 never sends it, the runtime keeps its stream open
+// for good and every later request to start is refused until the engine is
+// restarted. Seen Dec 2026: a driver fault during a keypad jog, then a flush
+// and a kill, left G2 reporting stat:10 with nothing moving; no M30 ended it.
+//
+// This ends the cycle on the engine's side only. It tells the waiters the cycle
+// is over, exactly as a stat:4 would, and discards what was still queued for
+// it. It sends nothing to G2 and does not change this.status.stat, so the
+// status the dashboard shows is still what G2 last said.
+//
+// For a caller that has already tried to end the cycle properly and has
+// checked that G2 is not moving. Returns true if there was a cycle to abandon.
+G2.prototype.abandonCycle = function (reason) {
+    if (!this.context) {
+        return false;
+    }
+    log.error(
+        "Abandoning the machining cycle (" +
+            reason +
+            "): G2 is at stat:" +
+            this.status.stat +
+            " and never reported the end of the cycle"
+    );
+    this.gcode_queue.clear();
+    this.lineBuffer = [];
+    this.manual_hold = false;
+    this.pause_hold = false;
+    this.quit_pending = false;
+    this._statFromSolicitedRepeat = false;
+    this.emit("stat", STAT_END);
+    // The cycle context clears itself when its promise resolves; make sure of
+    // it here too, so a caller can start a new cycle straight away.
+    this.context = null;
+    this._primed = false;
+    return true;
 };
 
 // When the gcode runtime asks that an M30 be sent, send it. This is pulled out from the
@@ -1945,6 +2268,22 @@ G2.prototype._createStatePromise = function (states) {
     var that = this;
     return new Promise(function(resolve, reject) {
         var onStat = function (stat) {
+            // A stat:4 that is not news, while this cycle is still open, is not the end of it.
+            // At the start of a cycle G2 is still at stat:4 (END) from the cycle before, until the
+            // first g-codes take it to stat:3. A full status report requested in that gap says
+            // stat:4, and resolving on it ended a run that had just begun while its g-code was
+            // still sent to G2 and ran unwatched. Once the stream has ended (the M30 is on its
+            // way) or a quit is pending, any stat:4 counts again -- so an empty cycle still ends.
+            if (
+                stat === STAT_END &&
+                that._statFromSolicitedRepeat &&
+                that.context &&
+                !that._streamDone &&
+                !that.quit_pending
+            ) {
+                log.warn("Ignoring a repeated stat:4 in a requested status report - this cycle has not begun");
+                return;
+            }
             for (var i = 0; i < states.length; i++) {
                 if (stat === states[i] && !this.manual_hold && !this.pause_hold) {
                     that.removeListener("stat", onStat);
@@ -1980,6 +2319,30 @@ G2.prototype.runStream = function (s, manualPrime = false) {
     }
     s.pipe(this.context._stream);
     return this.context;
+};
+
+// True when G2 has acknowledged every g-code line handed to this driver: nothing is waiting in the cycle
+// stream, the line buffer or the g-code queue, and every line written has had its {"r":...} response.
+//
+// Why a runtime needs this: a stat:3 (stop) report does not say WHICH line it belongs to. G2 reports stat:3
+// for an M0, at the end of a probe cycle, and after any JSON command, so a stop can arrive just after a move
+// has been written but before G2 has taken it in. A runtime waiting for "everything before me has finished"
+// must not trust a stop while this is false. Once it is true, a {stat:null} query is reliable: G2 answers
+// stat:5 as soon as an acknowledged move is planned (bench-verified Nov 2026). Note that the query must be
+// sent AFTER the acknowledgements arrive; G2 answers JSON queries ahead of g-code sent in the same burst.
+//
+// This is read-only bookkeeping (_gcode_unacked shadows lines_to_send); it does not affect what is sent.
+G2.prototype.allGcodeAcknowledged = function () {
+    if (this.gcode_queue.getLength() > 0 || this._gcode_unacked > 0) {
+        return false;
+    }
+    if (this.lineBuffer && this.lineBuffer.length > 0) {
+        return false;
+    }
+    if (this.context && this.context._stream && this.context._stream.readableLength > 0) {
+        return false;
+    }
+    return true;
 };
 
 // G2 begins running G-Codes as soon as it recieves them, and in certain cases, it is possible for
@@ -2047,6 +2410,7 @@ G2.prototype.sendMore = function () {
                 codes.push("");
                 if (codes.length > 1) {
                     this.lines_to_send -= to_send /*-offset*/;
+                    this._gcode_unacked += to_send;
                     this._write(codes.join("\n"), function () {});
                 }
             }
@@ -2062,24 +2426,155 @@ G2.prototype.sendMore = function () {
     }
 };
 
+// Scale factor for sending one axis of a saved machine position back to G2 with G28.3.
+// The saved position is G2's "mpo": always mm for linear axes, degrees for rotary ones.
+// G2 reads a G28.3 value in the current units for X/Y/Z, so mm must become inches on an
+// inch machine. For A/B/C it takes the value as-is (degrees) unless the axis is in linear
+// mode (2) - see cm_set_absolute_origin in FabMo-G2-Core, v101.57.52 and later. Scaling a
+// rotary axis here shrank its table base position by 25.4 on every restart or reconnect.
+//       axis - "x".."c"
+//       unit - current units, "in" or "mm"
+//   axisMode - G2 axis mode for a/b/c (aam/bam/cam): 1 rotary, 2 linear, 3 radius
+function positionRestoreScale(axis, unit, axisMode) {
+    if (unit === "mm") {
+        return 1;
+    }
+    if ((axis === "a" || axis === "b" || axis === "c") && Number(axisMode) !== 2) {
+        return 1;
+    }
+    return 1 / 25.4;
+}
+
+// Current G2 axis modes for A/B/C, from the driver config (aam/bam/cam).
+// Required at call time: config loads this module.
+G2.prototype._axisModes = function () {
+    try {
+        var driverConfig = require("./config").driver;
+        return {
+            a: driverConfig.get("aam"),
+            b: driverConfig.get("bam"),
+            c: driverConfig.get("cam"),
+        };
+    } catch (e) {
+        log.warn("Axis modes unavailable for position restore; treating A/B/C as rotary. (" + e.message + ")");
+        return {};
+    }
+};
+
 // Set the position of the motion system using the G28.3 code (on start)
 // position - An object mapping axes to position values. Axes that are not included will not be updated.
+// For why a rotary axis's position is reduced to within one turn before it gets here, and
+// what G2's 32-bit floats do to a long rotary run, see doc/rotary_axis_precision.md.
 G2.prototype.setMachinePosition = function (position, callback) {
     var axes = ["x", "y", "z", "a", "b", "c"];
     var gcodes = new stream.Readable();
-    let mult = this.status.unit === "mm" ? 1 : 1 / 25.4; // Convert saved position from mm to current for restore
+    var unit = this.status.unit;
+    var modes = this._axisModes();
     // ** UPDATE INITIAL LOCATION (offsets + values) **
     gcodes.push("G55 \n"); // Set coordinate system to G55 to match FabMo
     axes.forEach(function (axis) {
         // For each axis, if it is in the position object, add a G28.3 command to the stream
         if (position[axis] != undefined) {
+            var mult = positionRestoreScale(axis, unit, modes[axis]);
             gcodes.push("G28.3 " + axis + (position[axis] * mult).toFixed(5) + "\n");
         }
     });
     gcodes.push(null);
-    this.runStream(gcodes, true).then(function () {
-        callback && callback();
-    });
+
+    // The cycle normally ends (stat:4) well inside a second. If the controller
+    // is sitting in a feedhold or in a jog cycle that never ended, it does not
+    // end at all, and engine startup (or the restore after a reconnect) waited
+    // here forever: the dashboard never loaded, so nobody could see why or
+    // quit the hold. Give up after a deadline and tell the caller, which
+    // carries on without a restored position.
+    //
+    // Nothing is written until the controller is idle. G2 does not act on (or
+    // even acknowledge) G28.3 while a cycle is running: it keeps the lines
+    // and applies them when the cycle ends, setting the saved position at
+    // wherever the axes have got to by then (bench, firmware 101.07: sent
+    // mid-jog, applied 3 s and 1.5 in later). A restore abandoned at the
+    // deadline must not leave that behind.
+    var finished = false;
+    var timer = null;
+    var context = null;
+    var onStat = null;
+    var isBusy = function (stat) {
+        // running, holding, probe, cycle, homing, jog (10)
+        return this.pause_flag || [STAT_RUNNING, STAT_HOLDING, STAT_PROBE, STAT_CYCLING, STAT_HOMING, 10].indexOf(stat) !== -1;
+    }.bind(this);
+    var finish = function (err) {
+        if (finished) {
+            return;
+        }
+        finished = true;
+        clearTimeout(timer);
+        if (onStat) {
+            this.removeListener("stat", onStat);
+            onStat = null;
+        }
+        callback && callback(err || null);
+    }.bind(this);
+    var start = function () {
+        context = this.runStream(gcodes, true);
+        context.then(function () {
+            finish();
+        });
+    }.bind(this);
+
+    timer = setTimeout(
+        function () {
+            if (finished) {
+                return;
+            }
+            var state = "stat=" + this.status.stat + " hold=" + this.status.hold;
+            if (!context) {
+                log.error(
+                    "Position restore not attempted: the controller was not idle for " +
+                        POSITION_RESTORE_DEADLINE_MS / 1000 +
+                        " s (" +
+                        state +
+                        "). Continuing without it."
+                );
+                return finish(new Error("Position not restored: the motion controller is not idle (" + state + ")"));
+            }
+            log.error(
+                "Position restore did not finish in " +
+                    POSITION_RESTORE_DEADLINE_MS / 1000 +
+                    " s (" +
+                    state +
+                    "). Continuing without waiting for it."
+            );
+            // Drop this cycle so it cannot block the next one: the lines not
+            // yet written, the context, and the line allowance used up by
+            // lines the controller never acknowledged (same reset as
+            // queueFlush - without it the next cycle has nothing to send
+            // with). Lines already written stay in the controller.
+            if (this.context === context) {
+                this.gcode_queue.clear();
+                this.context = null;
+                this._primed = false;
+                this.lines_to_send = 4;
+                this._gcode_unacked = 0;
+            }
+            finish(new Error("Position restore did not finish (" + state + "); the position may be wrong"));
+        }.bind(this),
+        POSITION_RESTORE_DEADLINE_MS
+    );
+
+    if (isBusy(this.status.stat)) {
+        log.warn("Position restore is waiting for the controller to be idle (stat=" + this.status.stat + ")");
+        onStat = function (stat) {
+            if (finished || context || isBusy(stat)) {
+                return;
+            }
+            this.removeListener("stat", onStat);
+            onStat = null;
+            start();
+        }.bind(this);
+        this.on("stat", onStat);
+    } else {
+        start();
+    }
 };
 
 G2.prototype.updateMachinePosition = function () {
@@ -2154,8 +2649,11 @@ var states = {
 
 // export the class
 exports.G2 = G2;
+exports.positionRestoreScale = positionRestoreScale;
+exports.POSITION_RESTORE_DEADLINE_MS = POSITION_RESTORE_DEADLINE_MS;
 
 // Convenient names for states
+exports.ALARM_CHECK_TIMEOUT_MS = ALARM_CHECK_TIMEOUT_MS;
 exports.STAT_INIT = STAT_INIT;
 exports.STAT_READY = STAT_READY;
 exports.STAT_ALARM = STAT_ALARM;
@@ -2166,6 +2664,7 @@ exports.STAT_HOLDING = STAT_HOLDING;
 exports.STAT_PROBE = STAT_PROBE;
 exports.STAT_CYCLING = STAT_CYCLING;
 exports.STAT_HOMING = STAT_HOMING;
+exports.STAT_JOG = STAT_JOG;
 exports.STAT_INTERLOCK = STAT_INTERLOCK;
 exports.STAT_SHUTDOWN = STAT_SHUTDOWN;
 exports.STAT_PANIC = STAT_PANIC;
@@ -2180,6 +2679,7 @@ G2.prototype.STAT_HOLDING = STAT_HOLDING;
 G2.prototype.STAT_PROBE = STAT_PROBE;
 G2.prototype.STAT_CYCLING = STAT_CYCLING;
 G2.prototype.STAT_HOMING = STAT_HOMING;
+G2.prototype.STAT_JOG = STAT_JOG;
 G2.prototype.STAT_INTERLOCK = STAT_INTERLOCK;
 G2.prototype.STAT_SHUTDOWN = STAT_SHUTDOWN;
 G2.prototype.STAT_PANIC = STAT_PANIC;

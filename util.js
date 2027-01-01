@@ -15,7 +15,11 @@ var exec = require("child_process").exec;
 var stream = require("stream");
 var util = require("util");
 var mime = require("mime");
-var errors = require("restify");
+// Error classes come from restify-errors: restify >= 7 no longer re-exports
+// them (these were silently undefined), and requiring the full restify server
+// pulls in spdy/http-deceiver, which crashes on Node >= 22 (and under jest)
+// via the removed process.binding('http_parser').
+var errors = require("restify-errors");
 
 // These are consulted by various upload functions
 const ALLOWED_APP_EXTENSIONS = [".zip", ".fma"];
@@ -502,6 +506,147 @@ var in2mm = function (inch) {
     return inch * 25.4;
 };
 
+// True when G2 treats an A/B/C axis as a length rather than an angle.
+// G2 converts values for those axes only in linear mode (2); disabled (0),
+// rotary (1) and radius (3) values are degrees and are never unit-converted.
+//   mode - the axis mode (aam/bam/cam); may arrive as a number or a string
+var isLinearAxisMode = function (mode) {
+    return Number(mode) === 2;
+};
+
+// True when an A/B/C axis is a plain rotary axis (mode 1), positioned in degrees.
+//   mode - the axis mode (aam/bam/cam); may arrive as a number or a string
+var isRotaryAxisMode = function (mode) {
+    return Number(mode) === 1;
+};
+
+// --- Keeping a rotary axis's machine position small -------------------------
+// G2 holds positions and step counts as 32-bit floats and plans in machine
+// coordinates. A rotary axis is never homed, so its machine position is the
+// net winding over the life of the tool (it is saved and restored across
+// restarts). Past 2^24 steps a float can no longer name every step: moves
+// start landing a few steps off, small Keypad moves round away to nothing and
+// motion turns rough. Machine position on a rotary axis only means something
+// within one turn, so it is reduced by whole turns at safe moments and the
+// work offset (g55) is shifted by the same amount: the work position and the
+// physical angle do not change.
+
+var ROTARY_TURN = 360;
+// Steps of machine position at which a 32-bit float is down to whole steps
+// (half-steps below this, 2 steps and worse above 2^24).
+var ROTARY_STEP_LIMIT = 8388608; // 2^23
+
+// Reduce a rotary machine position to within one turn, keeping its sign.
+//   mpo - machine position in degrees
+// Returns null when it is already within a turn (or is not a number), else
+//   { position: the reduced position, shift: the whole turns removed, in degrees }
+// so that mpo = position + shift.
+var rotaryRebase = function (mpo) {
+    var value = Number(mpo);
+    if (mpo === null || mpo === undefined || !isFinite(value)) {
+        return null;
+    }
+    var turns = value < 0 ? Math.ceil(value / ROTARY_TURN) : Math.floor(value / ROTARY_TURN);
+    if (turns === 0) {
+        return null;
+    }
+    var shift = turns * ROTARY_TURN;
+    return { position: Number((value - shift).toFixed(5)), shift: shift };
+};
+
+// Split a rotary position into whole turns and the angle within the turn.
+// The angle is always 0 up to (not including) 360, so -90 is turn -1, 270 degrees.
+// Rounded to 5 places first so that a value a hair under a whole turn does not
+// come out as "360" less a rounding error.
+//   position - degrees
+// Returns { turns: whole turns (may be negative), angle: 0 <= angle < 360 }, or null if not a number
+var rotaryAngleTurns = function (position) {
+    var value = Number(position);
+    if (position === null || position === undefined || !isFinite(value)) {
+        return null;
+    }
+    value = Number(value.toFixed(5));
+    var turns = Math.floor(value / ROTARY_TURN);
+    var angle = Number((value - turns * ROTARY_TURN).toFixed(5));
+    if (angle >= ROTARY_TURN) {
+        angle = 0;
+        turns += 1;
+    }
+    return { turns: turns || 0, angle: angle || 0 }; // "|| 0" turns a negative zero into plain 0
+};
+
+// The first G2 firmware that rolls a rotary axis over inside the controller and keeps its
+// step counts small, so a long way turned no longer costs precision (see
+// doc/rotary_axis_precision.md).
+var ROTARY_ROLLOVER_FIRMWARE = [101, 57, 69];
+
+// True if this firmware version has rotary roll-over.
+//   version - firmware version string, eg: "101.57.69", "v101.57.69" or "101.57.70-3-g1a2b3c"
+// An unknown or unreadable version counts as not having it.
+var firmwareHasRotaryRollover = function (version) {
+    var match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(version || "").trim());
+    if (!match) {
+        return false;
+    }
+    for (var i = 0; i < 3; i++) {
+        var part = Number(match[i + 1]);
+        if (part !== ROTARY_ROLLOVER_FIRMWARE[i]) {
+            return part > ROTARY_ROLLOVER_FIRMWARE[i];
+        }
+    }
+    return true;
+};
+
+// Rotary axes whose machine position is beyond what G2 can hold to the step.
+//         mpo - machine position object from G2, eg: {a:0, b:-131600, c:0}
+//   g2Config  - the driver config values (axis modes "aam".., motor maps "1ma".., steps per unit "1su"..)
+// Returns a list (usually empty) of { axis: "B", turns: 365, steps: 35093000 }
+var rotaryAxesPastStepLimit = function (mpo, g2Config) {
+    var found = [];
+    if (!mpo || !g2Config) {
+        return found;
+    }
+    ["a", "b", "c"].forEach(function (axis, i) {
+        var position = Number(mpo[axis]);
+        if (!isRotaryAxisMode(g2Config[axis + "am"]) || !isFinite(position)) {
+            return;
+        }
+        // The finest motor on the axis sets how many steps a degree is.
+        var stepsPerDegree = 0;
+        for (var motor = 1; motor <= 6; motor++) {
+            var su = Number(g2Config[motor + "su"]);
+            if (Number(g2Config[motor + "ma"]) === i + 3 && isFinite(su) && su > stepsPerDegree) {
+                stepsPerDegree = su;
+            }
+        }
+        var steps = Math.abs(position) * stepsPerDegree;
+        if (steps >= ROTARY_STEP_LIMIT) {
+            found.push({
+                axis: axis.toUpperCase(),
+                turns: Math.round(Math.abs(position) / ROTARY_TURN),
+                steps: Math.round(steps),
+            });
+        }
+    });
+    return found;
+};
+
+// Scale factor for sending a length held in the machine config to G2 as a
+// setting it converts itself (travel limits, for instance). G2 reads such a
+// value in whatever unit mode it is in at that moment, so the value has to be
+// expressed in G2's units, not converted to mm: sending mm to a G2 that is in
+// inches gets multiplied by 25.4 a second time.
+//   configUnits - units the config value is in, "in" or "mm"
+//   driverUnits - G2's current units, "in" or "mm"; anything else (no status
+//                 report seen yet) is taken as mm, which is how G2 powers up
+var driverLengthScale = function (configUnits, driverUnits) {
+    var target = driverUnits === "in" ? "in" : "mm";
+    if (configUnits === target) {
+        return 1;
+    }
+    return configUnits === "in" ? 25.4 : 1 / 25.4;
+};
+
 // Unit type normalizer
 var unitType = function (u) {
     u = String(u).trim().toLowerCase();
@@ -754,6 +899,14 @@ exports.mm2in = mm2in;
 exports.in2mmR = in2mmR;
 exports.mm2inR = mm2inR;
 exports.unitType = unitType;
+exports.isLinearAxisMode = isLinearAxisMode;
+exports.isRotaryAxisMode = isRotaryAxisMode;
+exports.rotaryRebase = rotaryRebase;
+exports.rotaryAngleTurns = rotaryAngleTurns;
+exports.rotaryAxesPastStepLimit = rotaryAxesPastStepLimit;
+exports.firmwareHasRotaryRollover = firmwareHasRotaryRollover;
+exports.ROTARY_STEP_LIMIT = ROTARY_STEP_LIMIT;
+exports.driverLengthScale = driverLengthScale;
 exports.diskSync = diskSync;
 
 //For unit testing, anything labeled private is for unit testing only

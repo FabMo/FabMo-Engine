@@ -1,5 +1,5 @@
 /*
- * Chop saw (Tool Status app): order text → kerf-aware shelf nest →
+ * Chop saw (Console app, Shop Tools card): order text → kerf-aware shelf nest →
  * per-piece outside-profile SBP. The parser must survive human order
  * grammar (pc./wide/long/x, fractions), the nest must keep one kerf
  * between pieces so neighboring bit-center paths coincide (no wasted
@@ -16,12 +16,12 @@ const config = require("../config");
 const { SBPRuntime } = require("../runtime/opensbp/opensbp");
 
 const appSrc = fs.readFileSync(
-    path.join(__dirname, "../dashboard/apps/tool_status.fma/js/app.js"),
+    path.join(__dirname, "../dashboard/apps/sb4.fma/js/cards.js"),
     "utf8"
 );
 function extractFn(name) {
     const m = appSrc.indexOf("function " + name + "(");
-    if (m < 0) throw new Error(name + " not found in app.js");
+    if (m < 0) throw new Error(name + " not found in cards.js");
     let depth = 0;
     for (let j = appSrc.indexOf("{", m); j < appSrc.length; j++) {
         if (appSrc[j] === "{") depth++;

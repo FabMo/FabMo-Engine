@@ -1,0 +1,11 @@
+{
+    "name": "Assistant",
+    "main": "./index.html",
+    "icon": "icon.png",
+    "icon_color": "#327c7e",
+    "version": "0.2.0",
+    "author": "ShopBot Tools",
+    "website": "http://shopbottools.com",
+    "id": "ai-chat",
+    "description": "Talk to the machine. A chat window for the AI assistant you install and sign in to yourself (Claude Code); it runs the machine through FabMo for you."
+}

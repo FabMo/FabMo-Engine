@@ -57,14 +57,37 @@ var proxyConfig = function (req, res, next) {
         });
 };
 
-// POST /updater/update/download {version} → updater downloads that package
-// from the registry using the TOOL's connection (online tools only)
+// POST /updater/update/download {version, wait} → updater downloads that
+// package from the registry using the TOOL's connection (online tools only).
+// With wait:false an updater that supports it answers at once and the
+// download is followed with GET /updater/update/download. An older updater
+// ignores `wait` and answers when the download is done, so the long timeout
+// stays.
 var proxyDownload = function (req, res, next) {
+    var body = { version: req.params.version };
+    if (req.params.wait === false || req.params.wait === "false") {
+        body.wait = false;
+    }
     got.post(updaterBase() + "/update/download", {
-        json: { version: req.params.version },
+        json: body,
         responseType: "json",
         timeout: 10 * 60 * 1000, // package download can be slow in the shop
     })
+        .then(function (r) {
+            res.json(r.body);
+            next();
+        })
+        .catch(function (err) {
+            relayError(res, err);
+            next();
+        });
+};
+
+// GET /updater/update/download → how the updater's package download is
+// going: { state: idle|downloading|ready|error, version, message, received,
+// total }. Updaters that predate this answer 404, relayed as an error.
+var proxyDownloadStatus = function (req, res, next) {
+    got(updaterBase() + "/update/download", { responseType: "json", timeout: 5000 })
         .then(function (r) {
             res.json(r.body);
             next();
@@ -431,6 +454,7 @@ module.exports = function (server) {
     server.get("/updater/status", proxyStatus);
     server.get("/updater/config", proxyConfig);
     server.post("/updater/update/download", proxyDownload);
+    server.get("/updater/update/download", proxyDownloadStatus);
     server.post("/updater/update/apply", proxyApply);
     server.post("/updater/update/manual", proxyManual);
     server.get("/updater/usb/packages", usbPackages);

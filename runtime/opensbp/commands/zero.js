@@ -92,6 +92,15 @@ exports.Z6 = function (args, callback) {
     offsets.call(this, args, callback);
 };
 
+// Zero Rotations: drop the whole turns from every rotary axis (A, B, C in rotary mode).
+// Each keeps its angle within the turn, read as 0 up to 360; nothing moves. See dropTurns
+// in location.js. An axis already within its first turn is left alone.
+exports.ZR = function (args, callback) {
+    args = [];
+    args.dropTurns = true;
+    offsets.call(this, args, callback);
+};
+
 exports.ZT = async function (args, callback) {
     args = [];
     args[0] = 0;

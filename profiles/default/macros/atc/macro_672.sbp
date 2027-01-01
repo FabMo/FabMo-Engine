@@ -1,0 +1,109 @@
+'!FABMO!name:ATC Measure Tool
+'!FABMO!description:Tool Measurement for PRS5 ATC
+'!FABMO!enabled:true
+' ATC Measure Tool; for recording the bit lengths of tools used by the ATC system
+' Brian Owen
+
+' Main =========================================================================================
+START:
+	&ALL_TOOLS = 0																				' >> This variable will be set to "1" if the user elects to measure all tools in the toolbar
+	&MANUAL_MEASUREMENT = 0																		' >> This variable will be set to "1" when the Console's Tools card is set to manual tool change
+	$ATC.Manual := 0																			' >> 1 = change tools by hand on an ATC machine (Console Tools card)
+	&VALID_TOOL = 0																				' >> This variable will be set to "1" if the user selects a valid tool number
+	GOSUB CHOOSE_TOOL																			' >> Send to subroutine to prompt for tool selection
+	IF &VALID_TOOL = 0 THEN PAUSE "Tool selection invalid. Please choose a valid tool number"	' >> If selection is invalid, warn user...
+	IF &VALID_TOOL = 0 THEN GOSUB CHOOSE_TOOL													' >> ...and let them try again
+	IF &VALID_TOOL = 0 THEN GOSUB INVALID_TOOL													' >> If selection is still invalid; exit routine
+	IF $ATC.Manual != 1 THEN GOTO PREPARE_FOR_MEASUREMENT
+	IF &ALL_TOOLS == 1 THEN GOTO ALL_TOOLS_IN_MANUAL											' >> Measuring every tool means fetching each from the tool bar, which manual mode does not use
+
+PREPARE_FOR_MEASUREMENT:
+	IF &ALL_TOOLS > $ATC.NumClips THEN GOTO FINISHED											' >> The &ALL_TOOLS variable is incremented by 1 each time we go through this routine. Once we have measured all tools in toolbar, we're done.
+	IF &ALL_TOOLS > 0 THEN &tool = &ALL_TOOLS													' >> If we're measuring all tools, we assign the incremeted value of &ALL_TOOLS to the &tool variable before calling a tool change.
+	IF &ALL_TOOLS > 0 THEN &ALL_TOOLS = &ALL_TOOLS + 1											' >> If we're measuring all tools, increment the value of &ALL_TOOLS for the next go-round.						'
+	IF $ATC.Manual == 1 THEN GOSUB MANUAL_TOOL													' >> Manual mode: the tool is put in by hand; the tool bar is not used
+	IF $ATC.Manual != 1 THEN CN,671																' >> Call toolchange
+	MS,,$zSlowUU[&u]																					' >> Set Z speed low so as to not damage the bit
+    SF, 0  																						' >> Deactivate software limits
+	VN, 0       																				' >> Turn off limit switches
+	&check = %(106) + %(3)																		' >> Determine maximum range of Z motion to set target for probe
+	PZ, &check, $zFastUU[&u], $sb_proxNum.z																' >> Probe Z limit
+	IF %(3) >= &check THEN GOSUB Z_PROX_FAILURE													' >> If we got to our check value without triggering limit, then we've failed -- exit with error.
+	VA,,,$sb_homeOffUU[&u].z																					' >> After successful probe, reset z values
+   	JZ, 0																		' >> Back off limit switch
+	' Manual measurement (a movable Z Zero plate, placed by the user) is used only when the
+	' Console's Tools card is set to manual tool change. Otherwise every tool, on the tool bar
+	' or not, is measured on the fixed Z Zero plate. The tool bar sensor is not consulted.
+	IF $ATC.Manual == 1 THEN GOSUB MANUAL_POSITION												' >> Manual mode: the user places the tool over a movable plate
+	IF $ATC.Manual != 1 THEN GOSUB AUTO_POSITION												' >> Otherwise go to the fixed Z Zero plate
+
+	'MEASURE_BIT
+	&check = %(3) - %(106)																		' >> Determine maxium range of Z motion for probe of z zero plate
+	PZ, &check, $zSlowUU[&u], $sb_zZeroNum 															' >> Probe Z Zero plate
+	IF %(3) <= &check THEN GOTO CONTACT_ERROR													' >> If we reached target value then we've failed. Exit with error.
+
+	'RECORD_LENGTH
+	IF &MANUAL_MEASUREMENT  == 1 THEN GOSUB MANUAL_BACKOFF 										' >> If this was a manual measurement, we need to move up to the height of the fixed Z Plate before recording length of bit.
+    $toolsUU[&tool][].h = %(3)                                        ' Record length of bit.
+    VA,,,-1 * $atcUU[&u].PlateOffset,,,,,                             ' Set Z height of bit (using plate offset value)
+    JZ,$smallBackOffUU[&u] - $atcUU[&u].PlateOffset                   ' Lift up off of plate																' >> Lift up off of plate
+
+	IF &ALL_TOOLS > 0 THEN GOTO PREPARE_FOR_MEASUREMENT											' >> If we're measuring all the bits, go back to the start of measurement and run again
+	PAUSE "Do you wish to zero another cutter <Y or N>: " &AGAIN								' >> If we're measuring one at a time, ask user if they want to measure another
+	IF &AGAIN = "Y" THEN GOTO START																' >> If user replied "Y" then go again
+	IF &AGAIN = "y" THEN GOTO START																' >> If user replied "Y" then go again
+    
+FINISHED:
+	JZ, -1 * %(9) - $sb_homeOffUU[&u].z 																' >> We're done, lift to maximum safe height
+	J2, %(1) - 5 * (25.4 * %(25))																' >> Move forward to clear rear limit switch
+	END				
+
+' Subroutines ==================================================================================
+MANUAL_POSITION:
+	&MANUAL_MEASUREMENT = 1																		' >> Set manual measurement flag so that we know we're doing a manual bit measurement
+	PAUSE "The keypad will now open. Move to an open space on your work area."
+	SK, "Close Keypad when finished positioning."                                               ' >> Open keypad to allow user to move to their desired location
+    PAUSE "Plug in your Z Zero plate and position it under your bit. Attach the grounding clip to your tool holder"
+	RETURN
+
+AUTO_POSITION:
+    JZ, -1 * %(9) - $sb_homeOffUU[&u].z															' >> Lift to maximum safe height
+    JY, $atcUU[&u].zZero_Y - %(8) - $sb_homeOffUU[&u].y               ' For safety, do the Y move first; location data is for permanent physical location, 
+                                                                      ' ... so current TableBase 0 from prox needs to be subtracted
+    JX, $atcUU[&u].zZero_X - %(7) - $sb_homeOffUU[&u].x               ' Then the X move to the Z Zero plate
+	RETURN
+
+MANUAL_TOOL:
+	PAUSE "Manual tool change: put Tool #" + &tool + " in the spindle, then click OK."
+	RETURN
+
+CHOOSE_TOOL:
+	PAUSE "Bit number to Zero:" &tool															' >> Prompt user for desired tool
+	IF &tool >= 0 THEN &VALID_TOOL = 1															' >> If the tool is greater than or equal to 0 then it is valid
+	IF &tool == 0 THEN &ALL_TOOLS = 1															' >> If the tool is 0 then we're measuring all tools
+	RETURN
+    
+MANUAL_BACKOFF:
+	JZ,%(3) - $atcUU[&u].PlateOffset - $sb_zPlateThickUU[&u]
+    RETURN
+    
+'Error Handlers ================================================================================
+CONTACT_ERROR:
+	MZ,%(3) + $smallBackOff																	
+	PAUSE "Failed to make contact with Z Zero plate. (M-0153)"
+	END
+	RETURN
+
+Z_PROX_FAILURE:
+	PAUSE "Failed to locate Z Limit Switch. Home tool and retry. (M-0152)"
+	END
+	RETURN
+
+INVALID_TOOL:
+	PAUSE "Invalid tool number or no tool number, exiting routine."
+	END
+	RETURN
+
+ALL_TOOLS_IN_MANUAL:
+	PAUSE "Measuring all tools uses the tool bar. Set the Tools card back to automatic tool change, or measure one tool at a time."
+	END

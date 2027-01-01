@@ -59,7 +59,7 @@
    },
    "MX": {
       "cmd": "MX",
-      "name": "move X axis",
+      "name": "Move X axis",
       "params": [
          {
             "name": "New X location",
@@ -72,13 +72,13 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          }
       ]
    },
    "MY": {
       "cmd": "MY",
-      "name": "move Y axis",
+      "name": "Move Y axis",
       "params": [
          {
             "name": "New Y location",
@@ -91,13 +91,13 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          }
       ]
    },
    "MZ": {
       "cmd": "MZ",
-      "name": "move Z axis",
+      "name": "Move Z axis",
       "params": [
          {
             "name": "New Z location",
@@ -116,7 +116,7 @@
    },
    "MA": {
       "cmd": "MA",
-      "name": "move A axis",
+      "name": "Move A axis",
       "params": [
          {
             "name": "New A location",
@@ -129,13 +129,13 @@
                null,
                "Table limits A"
             ],
-            "type": "dist"
+            "type": "distma"
          }
       ]
    },
    "MB": {
       "cmd": "MB",
-      "name": "move B axis",
+      "name": "Move B axis",
       "params": [
          {
             "name": "New B location",
@@ -148,13 +148,13 @@
                null,
                "Table limits B"
             ],
-            "type": "dist"
+            "type": "distmb"
          }
       ]
    },
    "MC": {
       "cmd": "MC",
-      "name": "move C axis",
+      "name": "Move C axis",
       "params": [
          {
             "name": "New C location",
@@ -167,13 +167,13 @@
                null,
                "Table limits C"
             ],
-            "type": "dist"
+            "type": "distmc"
          }
       ]
    },
    "M2": {
       "cmd": "M2",
-      "name": "move in 2 axes (X and Y)",
+      "name": "Move in 2 axes (X and Y)",
       "params": [
          {
             "name": "New X location",
@@ -186,7 +186,7 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -199,13 +199,13 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          }
       ]
    },
    "M3": {
       "cmd": "M3",
-      "name": "move in 3 axes",
+      "name": "Move in 3 axes",
       "params": [
          {
             "name": "New X location",
@@ -216,9 +216,9 @@
             "sysvar": 0,
             "range": [
                null,
-               "Table limits Z"
+               "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -231,7 +231,7 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Z location",
@@ -244,13 +244,13 @@
                null,
                "Table limits Z"
             ],
-            "type": "dist"
+            "type": "distm"
          }
       ]
    },
    "M4": {
       "cmd": "M4",
-      "name": "move in 4 axes",
+      "name": "Move in 4 axes",
       "params": [
          {
             "name": "New X location",
@@ -263,7 +263,7 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -276,7 +276,7 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Z location",
@@ -289,7 +289,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New A location",
@@ -302,13 +302,13 @@
                null,
                "Table limits A"
             ],
-            "type": "dist"
+            "type": "distma"
          }
       ]
    },
    "M5": {
       "cmd": "M5",
-      "name": "move in 5 axes",
+      "name": "Move in 5 axes",
       "params": [
          {
             "name": "New X location",
@@ -321,7 +321,7 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -334,7 +334,7 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Z location",
@@ -347,7 +347,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New A location",
@@ -360,7 +360,7 @@
                null,
                "Table limits A"
             ],
-            "type": "dist"
+            "type": "distma"
          },
          {
             "name": "New B location",
@@ -373,13 +373,13 @@
                null,
                "Table limits B"
             ],
-            "type": "ops"
+            "type": "distmb"
          }
       ]
    },
    "M6": {
       "cmd": "M6",
-      "name": "move in 6 axes",
+      "name": "Move in 6 axes",
       "params": [
          {
             "name": "New X location",
@@ -392,7 +392,7 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -405,7 +405,7 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Z location",
@@ -418,7 +418,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New A location",
@@ -431,7 +431,7 @@
                null,
                "Table limits A"
             ],
-            "type": "dist"
+            "type": "distma"
          },
          {
             "name": "New B location",
@@ -444,7 +444,7 @@
                null,
                "Table limits B"
             ],
-            "type": "ops"
+            "type": "distmb"
          },
          {
             "name": "New C location",
@@ -457,81 +457,17 @@
                null,
                "Table limits C"
             ],
-            "type": "ops"
-         }
-      ]
-   },
-   "MD": {
-      "cmd": "MD",
-      "name": "move Distance at Angle",
-      "params": [
-         {
-            "name": "Distance to Move",
-            "desc": "Distance to go at the specified angle",
-            "abrev": "mvDst",
-            "typeext": 0,
-            "default": "",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "str"
-         },
-         {
-            "name": "Angle",
-            "desc": "Direction to go in degrees, relative degrees (use R or L), clock (4:30), or compass (WSW)",
-            "abrev": "mvDir",
-            "typeext": 0,
-            "default": "",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "dist"
-         },
-         {
-            "name": "Z Move",
-            "desc": "New Z location at end or move, or Relative Z change during move (use U or D)",
-            "abrev": "mvZr",
-            "typeext": 0,
-            "default": "",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "dist"
+            "type": "distmc"
          }
       ]
    },
    "MH": {
       "cmd": "MH",
-      "name": "move Home (X and Y; Z Safe Height)"
-   },
-   "MO": {
-      "cmd": "MO",
-      "name": "move speed Override (5% - 200% Change)",
-      "params": [
-         {
-            "name": "% Change",
-            "desc": "Override the current feed-rate (move speed)",
-            "abrev": "mvOvr",
-            "typeext": 0,
-            "default": "100",
-            "sysvar": 0,
-            "range": [
-               5,
-               200
-            ],
-            "type": "str"
-         }
-      ]
+      "name": "Move Home (X and Y; Z Safe Height)"
    },
    "MS": {
       "cmd": "MS",
-      "name": "move Speeds",
+      "name": "Move Speeds",
       "params": [
          {
             "name": "Move XY Speed",
@@ -539,7 +475,7 @@
             "abrev": "msXY",
             "typeext": 0,
             "default": "3",
-            "sysvar": 72,
+            "sysvar": 121,
             "range": [
                ".05",
                "12"
@@ -552,12 +488,12 @@
             "abrev": "msZ",
             "typeext": 0,
             "default": "1",
-            "sysvar": 73,
+            "sysvar": 123,
             "range": [
                ".05",
                "10"
             ],
-            "type": "distma"
+            "type": "distm"
          },
          {
             "name": "A Move Speed",
@@ -565,12 +501,12 @@
             "abrev": "msA",
             "typeext": 0,
             "default": "",
-            "sysvar": 74,
+            "sysvar": 124,
             "range": [
                null,
                null
             ],
-            "type": "distmb"
+            "type": "distma"
          },
          {
             "name": "B Move Speed",
@@ -578,12 +514,12 @@
             "abrev": "msB",
             "typeext": 0,
             "default": "",
-            "sysvar": 75,
+            "sysvar": 125,
             "range": [
                null,
                null
             ],
-            "type": "dist"
+            "type": "distmb"
          },
          {
             "name": "C Move Speed",
@@ -591,18 +527,18 @@
             "abrev": "msC",
             "typeext": 0,
             "default": "",
-            "sysvar": 146,
+            "sysvar": 126,
             "range": [
                null,
                null
             ],
-            "type": "dist"
+            "type": "distmc"
          }
       ]
    },
    "JX": {
       "cmd": "JX",
-      "name": "jog X axis",
+      "name": "Jog X axis",
       "params": [
          {
             "name": "New X location",
@@ -615,13 +551,13 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          }
       ]
    },
    "JY": {
       "cmd": "JY",
-      "name": "jog Y axis",
+      "name": "Jog Y axis",
       "params": [
          {
             "name": "New Y location",
@@ -634,13 +570,13 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          }
       ]
    },
    "JZ": {
       "cmd": "JZ",
-      "name": "jog Z axis",
+      "name": "Jog Z axis",
       "params": [
          {
             "name": "New Z location",
@@ -653,13 +589,13 @@
                null,
                "Table limits Z"
             ],
-            "type": "dist"
+            "type": "distm"
          }
       ]
    },
    "JA": {
       "cmd": "JA",
-      "name": "jog A axis",
+      "name": "Jog A axis",
       "params": [
          {
             "name": "New A location",
@@ -672,13 +608,13 @@
                null,
                "Table limits A"
             ],
-            "type": "dist"
+            "type": "distma"
          }
       ]
    },
    "JB": {
       "cmd": "JB",
-      "name": "jog B axis",
+      "name": "Jog B axis",
       "params": [
          {
             "name": "New B location",
@@ -691,13 +627,13 @@
                null,
                "Table limits B"
             ],
-            "type": "dist"
+            "type": "distmb"
          }
       ]
    },
    "JC": {
       "cmd": "JC",
-      "name": "jog C axis",
+      "name": "Jog C axis",
       "params": [
          {
             "name": "New C location",
@@ -710,13 +646,13 @@
                null,
                "Table limits C"
             ],
-            "type": "dist"
+            "type": "distmc"
          }
       ]
    },
    "J2": {
       "cmd": "J2",
-      "name": "jog in 2 axes(X and Y)",
+      "name": "Jog in 2 axes(X and Y)",
       "params": [
          {
             "name": "New X location",
@@ -729,7 +665,7 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -742,13 +678,13 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          }
       ]
    },
    "J3": {
       "cmd": "J3",
-      "name": "jog in 3 axes",
+      "name": "Jog in 3 axes",
       "params": [
          {
             "name": "New X location",
@@ -761,7 +697,7 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -774,7 +710,7 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Z location",
@@ -787,17 +723,17 @@
                null,
                "Table limits Z"
             ],
-            "type": "dist"
+            "type": "distm"
          }
       ]
    },
    "JH": {
       "cmd": "JH",
-      "name": "jog Home (X and Y; Z Safe Height)"
+      "name": "Jog Home (X and Y; Z Safe Height)"
    },
    "J4": {
       "cmd": "J4",
-      "name": "jog in 4 axes",
+      "name": "Jog in 4 axes",
       "params": [
          {
             "name": "New X location",
@@ -810,7 +746,7 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -823,7 +759,7 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Z location",
@@ -836,7 +772,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New A location",
@@ -849,13 +785,13 @@
                null,
                "Table limits A"
             ],
-            "type": "dist"
+            "type": "distma"
          }
       ]
    },
    "J5": {
       "cmd": "J5",
-      "name": "jog in 5 axes",
+      "name": "Jog in 5 axes",
       "params": [
          {
             "name": "New X location",
@@ -868,7 +804,7 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -881,7 +817,7 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Z location",
@@ -894,7 +830,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New A location",
@@ -907,7 +843,7 @@
                null,
                "Table limits A"
             ],
-            "type": "dist"
+            "type": "distma"
          },
          {
             "name": "New B location",
@@ -920,13 +856,13 @@
                null,
                "Table limits B"
             ],
-            "type": "distm"
+            "type": "distmb"
          }
       ]
    },
    "J6": {
       "cmd": "J6",
-      "name": "jog in 6 axes",
+      "name": "Jog in 6 axes",
       "params": [
          {
             "name": "New X location",
@@ -939,7 +875,7 @@
                null,
                "Table limits X"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Y location",
@@ -952,7 +888,7 @@
                null,
                "Table limits Y"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New Z location",
@@ -965,7 +901,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "dist"
+            "type": "distm"
          },
          {
             "name": "New A location",
@@ -978,7 +914,7 @@
                null,
                "Table limits A"
             ],
-            "type": "dist"
+            "type": "distma"
          },
          {
             "name": "New B location",
@@ -991,7 +927,7 @@
                null,
                "Table limits B"
             ],
-            "type": "distm"
+            "type": "distmb"
          },
          {
             "name": "New C location",
@@ -1004,13 +940,13 @@
                null,
                "Table limits C"
             ],
-            "type": "distm"
+            "type": "distmc"
          }
       ]
    },
    "JS": {
       "cmd": "JS",
-      "name": "jog Speeds",
+      "name": "Jog Speeds",
       "params": [
          {
             "name": "XY Jog Speed",
@@ -1018,7 +954,7 @@
             "abrev": "jsXY",
             "typeext": 0,
             "default": "12",
-            "sysvar": 77,
+            "sysvar": 127,
             "range": [
                ".05",
                "30"
@@ -1031,7 +967,7 @@
             "abrev": "jsZ",
             "typeext": 0,
             "default": "3",
-            "sysvar": 78,
+            "sysvar": 129,
             "range": [
                ".05",
                "20"
@@ -1044,12 +980,12 @@
             "abrev": "jsA",
             "typeext": 0,
             "default": "",
-            "sysvar": 79,
+            "sysvar": 130,
             "range": [
                null,
                null
             ],
-            "type": "distm"
+            "type": "distma"
          },
          {
             "name": "B Jog Speed",
@@ -1057,12 +993,12 @@
             "abrev": "jsB",
             "typeext": 0,
             "default": "",
-            "sysvar": 80,
+            "sysvar": 131,
             "range": [
                null,
                null
             ],
-            "type": "dist"
+            "type": "distmb"
          },
          {
             "name": "C Jog Speed",
@@ -1070,18 +1006,18 @@
             "abrev": "jsC",
             "typeext": 0,
             "default": "",
-            "sysvar": 147,
+            "sysvar": 132,
             "range": [
                null,
                null
             ],
-            "type": "dist"
+            "type": "distmc"
          }
       ]
    },
    "CC": {
       "cmd": "CC",
-      "name": "cut Circle",
+      "name": "Cut Circle",
       "params": [
          {
             "name": "Diameter",
@@ -1095,7 +1031,7 @@
                null,
                "Table limits"
             ],
-            "type": "ops"
+            "type": "dist"
          },
          {
             "name": "Outside-Inside-True",
@@ -1161,7 +1097,7 @@
                null,
                null
             ],
-            "type": "dist"
+            "type": "sng"
          },
          {
             "name": "Plunge (per repetition)",
@@ -1175,7 +1111,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "int"
+            "type": "dist"
          },
          {
             "name": "Repetitions",
@@ -1189,7 +1125,7 @@
                null,
                null
             ],
-            "type": "sng"
+            "type": "int"
          },
          {
             "name": "Proportion X",
@@ -1217,21 +1153,17 @@
                null,
                null
             ],
-            "type": "opt"
+            "type": "sng"
          },
          {
-            "name": "Tab, Pocket, Spiral",
-            "desc": "Activate a special feature: automatic tabbing, pocketing out, plunging with a spiral each rep, optionally with a bottom pass; select only1",
+            "name": "Pocket, Spiral",
+            "desc": "Activate a special feature: pocketing out, plunging with a spiral each rep, optionally with a bottom pass; select only1",
             "abrev": "tf",
             "typeext": 0,
             "disptype": "1",
             "default": "0",
             "default_desc": "No feature",
             "opts": [
-               {
-                  "value": "1",
-                  "desc": "Tabbing On"
-               },
                {
                   "value": "2",
                   "desc": "Pocketing"
@@ -1270,13 +1202,13 @@
             "default_desc": "Off",
             "opts": [],
             "sysvar": "0",
-            "type": "dist"
+            "type": "ck"
          }
       ]
    },
    "CP": {
       "cmd": "CP",
-      "name": "cut center Point circle",
+      "name": "Cut Center Point circle",
       "params": [
          {
             "name": "Diameter",
@@ -1284,7 +1216,7 @@
             "abrev": "Dia",
             "typeext": 1,
             "disptype": "2",
-            "default": "0",
+            "default": "",
             "sysvar": 0,
             "range": [
                null,
@@ -1297,7 +1229,7 @@
             "desc": "Center point X value",
             "abrev": "cX",
             "typeext": 1,
-            "disptype": "1",
+            "disptype": "2",
             "default": "",
             "sysvar": 0,
             "range": [
@@ -1311,14 +1243,14 @@
             "desc": "Center point Y value",
             "abrev": "cY",
             "typeext": 1,
-            "disptype": "1",
+            "disptype": "2",
             "default": "",
             "sysvar": 0,
             "range": [
                null,
                "Table limits "
             ],
-            "type": "ops"
+            "type": "dist"
          },
          {
             "name": "Outside-Inside-True",
@@ -1384,7 +1316,7 @@
                null,
                null
             ],
-            "type": "dist"
+            "type": "sng"
          },
          {
             "name": "Plunge (per repetition)",
@@ -1398,7 +1330,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "int"
+            "type": "dist"
          },
          {
             "name": "Repetitions",
@@ -1412,7 +1344,7 @@
                null,
                null
             ],
-            "type": "sng"
+            "type": "int"
          },
          {
             "name": "Proportion X",
@@ -1440,21 +1372,17 @@
                null,
                null
             ],
-            "type": "opt"
+            "type": "sng"
          },
          {
-            "name": "Tab, Pocket, Spiral",
-            "desc": "Activate a special feature: automatic tabbing, pocketing out, plunging with a spiral each rep, optionally with a bottom pass; select only 1",
+            "name": "Pocket, Spiral",
+            "desc": "Activate a special feature: pocketing out, plunging with a spiral each rep, optionally with a bottom pass; select only 1",
             "abrev": "tf",
             "typeext": 0,
             "disptype": "1",
             "default": "0",
             "default_desc": "No feature",
             "opts": [
-               {
-                  "value": "1",
-                  "desc": "Tabbing On"
-               },
                {
                   "value": "2",
                   "desc": "Pocketing"
@@ -1493,13 +1421,13 @@
             "default_desc": "Off",
             "opts": [],
             "sysvar": "0",
-            "type": "dist"
+            "type": "ck"
          }
       ]
    },
    "CA": {
       "cmd": "CA",
-      "name": "cut Arch",
+      "name": "Cut Arch",
       "params": [
          {
             "name": "Arch Length",
@@ -1507,7 +1435,7 @@
             "abrev": "Len",
             "typeext": 1,
             "disptype": "2",
-            "default": "0",
+            "default": "",
             "sysvar": 0,
             "range": [
                null,
@@ -1521,13 +1449,13 @@
             "abrev": "Ht",
             "typeext": 1,
             "disptype": "2",
-            "default": "0",
+            "default": "",
             "sysvar": 0,
             "range": [
                null,
                "Table limits"
             ],
-            "type": "ops"
+            "type": "dist"
          },
          {
             "name": "Outside-Inside-True",
@@ -1579,7 +1507,7 @@
                "0",
                "360"
             ],
-            "type": "dist"
+            "type": "sng"
          },
          {
             "name": "Plunge (per repetition)",
@@ -1593,7 +1521,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "int"
+            "type": "dist"
          },
          {
             "name": "Repetitions",
@@ -1607,7 +1535,7 @@
                null,
                null
             ],
-            "type": "sng"
+            "type": "int"
          },
          {
             "name": "Proportion X",
@@ -1635,14 +1563,14 @@
                null,
                null
             ],
-            "type": "opt"
+            "type": "sng"
          },
          {
             "name": "Tab",
             "desc": "Activate automatic tabbing",
             "abrev": "tf",
             "typeext": 0,
-            "disptype": "1",
+            "disptype": "0",
             "default": "0",
             "default_desc": "No feature",
             "opts": [
@@ -1652,7 +1580,7 @@
                }
             ],
             "sysvar": "0",
-            "type": "ck"
+            "type": "obs"
          },
          {
             "name": "No Pull-Up",
@@ -1676,20 +1604,20 @@
             "default_desc": "Off",
             "opts": [],
             "sysvar": "0",
-            "type": "dist"
+            "type": "ck"
          }
       ]
    },
    "CG": {
       "cmd": "CG",
-      "name": "cut G-code circle",
+      "name": "Cut G-code circle",
       "params": [
          {
             "name": "Diameter",
             "desc": "Circle or Arc diameter [use diameter OR XY-centerpoints, not both]",
             "abrev": "Dia",
             "typeext": 1,
-            "disptype": "1",
+            "disptype": "2",
             "default": "",
             "sysvar": 0,
             "range": [
@@ -1704,7 +1632,7 @@
             "abrev": "eX",
             "typeext": 1,
             "disptype": "2",
-            "default": "0",
+            "default": "",
             "sysvar": 0,
             "range": [
                null,
@@ -1718,7 +1646,7 @@
             "abrev": "eY",
             "typeext": 1,
             "disptype": "2",
-            "default": "0",
+            "default": "",
             "sysvar": 0,
             "range": [
                null,
@@ -1752,7 +1680,7 @@
                null,
                "Table limits"
             ],
-            "type": "ops"
+            "type": "dist"
          },
          {
             "name": "Outside-Inside-True",
@@ -1790,7 +1718,7 @@
                }
             ],
             "sysvar": "0",
-            "type": "dist"
+            "type": "int"
          },
          {
             "name": "Plunge (per repetition)",
@@ -1804,7 +1732,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "int"
+            "type": "dist"
          },
          {
             "name": "Repetitions",
@@ -1818,7 +1746,7 @@
                null,
                null
             ],
-            "type": "sng"
+            "type": "int"
          },
          {
             "name": "Proportion X",
@@ -1846,21 +1774,17 @@
                null,
                null
             ],
-            "type": "opt"
+            "type": "sng"
          },
          {
-            "name": "Tab, Pocket, Spiral",
-            "desc": "Activate a special feature: automatic tabbing, pocketing out, plunging with a spiral each rep, optionally with a bottom pass; select only 1",
+            "name": "Pocket, Spiral",
+            "desc": "Activate a special feature: pocketing out, plunging with a spiral each rep, optionally with a bottom pass; select only 1",
             "abrev": "tf",
             "typeext": 0,
             "disptype": "1",
             "default": "0",
             "default_desc": "No feature",
             "opts": [
-               {
-                  "value": "1",
-                  "desc": "Tabbing On"
-               },
                {
                   "value": "2",
                   "desc": "Pocketing"
@@ -1899,13 +1823,13 @@
             "default_desc": "Off",
             "opts": [],
             "sysvar": "0",
-            "type": "dist"
+            "type": "ck"
          }
       ]
    },
    "CR": {
       "cmd": "CR",
-      "name": "cut Rectangle",
+      "name": "Cut Rectangle",
       "params": [
          {
             "name": "Length in X",
@@ -1913,7 +1837,7 @@
             "abrev": "lenX",
             "typeext": 1,
             "disptype": "2",
-            "default": "0",
+            "default": "",
             "sysvar": 0,
             "range": [
                null,
@@ -1926,14 +1850,14 @@
             "desc": "Length of the Y side of the rectangle",
             "abrev": "lenY",
             "typeext": 1,
-            "disptype": "2",
-            "default": "0",
+            "disptype": "1",
+            "default": "",
             "sysvar": 0,
             "range": [
                null,
                "Table limits Y"
             ],
-            "type": "ops"
+            "type": "dist"
          },
          {
             "name": "Outside-Inside-True",
@@ -1985,7 +1909,7 @@
                "1",
                "4"
             ],
-            "type": "dist"
+            "type": "int"
          },
          {
             "name": "Plunge (per repetition)",
@@ -1999,7 +1923,7 @@
                null,
                "Table limits Z"
             ],
-            "type": "int"
+            "type": "dist"
          },
          {
             "name": "Repetitions",
@@ -2013,21 +1937,17 @@
                null,
                null
             ],
-            "type": "opt"
+            "type": "int"
          },
          {
-            "name": "Tab, Pocket",
-            "desc": "Activate a special feature: automatic tabbing, pocketing out; select only 1",
+            "name": "Pocket",
+            "desc": "Pocket out the rectangle: 2 = outside-in, 3 = inside-out (0 or blank = cut the outline only). Tabbing is not available in FabMo.",
             "abrev": "tf",
             "typeext": 0,
             "disptype": "1",
             "default": "0",
-            "default_desc": "No feature",
+            "default_desc": "No pocket",
             "opts": [
-               {
-                  "value": "1",
-                  "desc": "Tabbing On"
-               },
                {
                   "value": "2",
                   "desc": "Pocketing (outside in)"
@@ -2050,94 +1970,25 @@
             "default_desc": "Off",
             "opts": [],
             "sysvar": "0",
-            "type": "sng"
-         },
-         {
-            "name": "Rotation Angle",
-            "desc": "Orientation around Z in degrees; 0 horizontal",
-            "abrev": "Rang",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "0.00",
-            "sysvar": 0,
-            "range": [
-               "0",
-               "360"
-            ],
-            "type": "opt"
-         },
-         {
-            "name": "Plunge Axis",
-            "desc": "Axis that will be used to Plunge",
-            "abrev": "ax",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "3",
-            "default_desc": "Z axis",
-            "opts": [
-               {
-                  "value": "4",
-                  "desc": "A axis"
-               }
-            ],
-            "sysvar": "0",
-            "type": "int"
-         },
-         {
-            "name": "Spiral Plunge (reserved)",
-            "desc": "Reserved for spiral plunge on the first pass; not yet supported in FabMo, leave 0 (spiral/ramped entries are done in CAM for now)",
-            "abrev": "spPl",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "0",
-            "default_desc": "Off",
-            "opts": [],
-            "sysvar": "0",
             "type": "ck"
-         },
-         {
-            "name": "X Center",
-            "desc": "X coordinate of the rectangle center (used when Start Corner is 0 = Center)",
-            "abrev": "cX",
-            "typeext": 2,
-            "default": "",
-            "sysvar": 0,
-            "range": [
-               null,
-               "Table limits X"
-            ],
-            "type": "dist"
-         },
-         {
-            "name": "Y Center",
-            "desc": "Y coordinate of the rectangle center (used when Start Corner is 0 = Center)",
-            "abrev": "cY",
-            "typeext": 2,
-            "default": "",
-            "sysvar": 0,
-            "range": [
-               null,
-               "Table limits Y"
-            ],
-            "type": "dist"
          }
       ]
    },
    "CN": {
       "cmd": "CN",
-      "name": "Custom Macro Number",
+      "name": "Custom macro Number",
       "params": [
          {
-            "name": "Custom Macro Number (Cn if n < 10)",
+            "name": "Custom Macro Number",
             "desc": "Number of this Custom Macro; In PartFile use [CN, number] or [C#, number], if n < 10 can be just [Cn]",
             "abrev": "num",
             "typeext": 0,
             "disptype": "1",
-            "default": "1",
+            "default": "",
             "sysvar": 0,
             "range": [
                "1",
-               "99"
+               "1000"
             ],
             "type": "int"
          }
@@ -2145,79 +1996,83 @@
    },
    "C#": {
       "cmd": "C#",
-      "name": "Custom Macro # (Number)",
+      "name": "Custom macro # (Number)",
       "params": [
          {
             "name": "Custom Macro Number",
             "desc": "Number of this Custom Macro; In PartFile use [CN, number] or [C#, number], if n < 10 can be just [Cn]",
             "abrev": "num",
             "typeext": 0,
-            "disptype": "0",
-            "default": "1",
+            "disptype": "1",
+            "default": "",
             "sysvar": 0,
             "range": [
                "1",
-               "99"
+               "1000"
             ],
-            "type": "opt"
+            "type": "int"
          }
       ]
    },
    "ZX": {
       "cmd": "ZX",
-      "name": "zero X axis"
+      "name": "Zero X axis"
    },
    "ZY": {
       "cmd": "ZY",
-      "name": "zero Y axis"
+      "name": "Zero Y axis"
    },
    "ZZ": {
       "cmd": "ZZ",
-      "name": "zero Z axis"
+      "name": "Zero Z axis"
    },
    "ZA": {
       "cmd": "ZA",
-      "name": "zero A axis"
+      "name": "Zero A axis"
    },
    "ZB": {
       "cmd": "ZB",
-      "name": "zero B axis"
+      "name": "Zero B axis"
    },
    "ZC": {
       "cmd": "ZC",
-      "name": "zero C axis"
+      "name": "Zero C axis"
    },
    "Z2": {
       "cmd": "Z2",
-      "name": "zero 2 axes (X and Y)"
+      "name": "Zero 2 axes (X and Y)"
    },
    "Z3": {
       "cmd": "Z3",
-      "name": "zero 3 axes (X, Y and Z)"
+      "name": "Zero 3 axes (X, Y and Z)"
    },
    "Z4": {
       "cmd": "Z4",
-      "name": "zero 4 axes"
+      "name": "Zero 4 axes"
    },
    "Z5": {
       "cmd": "Z5",
-      "name": "zero 5 axes"
+      "name": "Zero 5 axes"
    },
    "Z6": {
       "cmd": "Z6",
-      "name": "zero 6 axes"
+      "name": "Zero 6 axes"
    },
    "ZT": {
       "cmd": "ZT",
-      "name": "zero Table base coordinates"
+      "name": "Zero Table base coordinates"
+   },
+   "ZR": {
+      "cmd": "ZR",
+      "name": "Zero Rotations (drop whole turns from rotary axes, keeping the angle)"
    },
    "SA": {
       "cmd": "SA",
-      "name": "set to Absolute mode"
+      "name": "Set to Absolute mode"
    },
    "SF": {
       "cmd": "SF",
-      "name": "set File limit checking",
+      "name": "Set File limit checking",
       "params": [
          {
             "name": "File Limit Checking",
@@ -2225,17 +2080,17 @@
             "abrev": "lim",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "Off",
+            "default": "1",
+            "default_desc": "On",
             "opts": [],
-            "sysvar": "0",
-            "type": "str"
+            "sysvar": "48",
+            "type": "int"
          }
       ]
    },
    "SK": {
       "cmd": "SK",
-      "name": "set to KeyPad control w/ arrow keys { K }",
+      "name": "Set to KeyPad control w/ arrow keys { K }",
       "params": [
          {
             "name": "Message",
@@ -2248,11 +2103,11 @@
    },
    "SL": {
       "cmd": "SL",
-      "name": "cLear User Variables"
+      "name": "cLear all User (&) Variables"
    },
    "SO": {
       "cmd": "SO",
-      "name": "set Output",
+      "name": "Set Output",
       "params": [
          {
             "name": "Output Number",
@@ -2263,14 +2118,14 @@
             "default": "",
             "sysvar": 0,
             "range": [
-               "0",
+               "1",
                "12"
             ],
-            "type": "ck"
+            "type": "int"
          },
          {
             "name": "Setting ",
-            "desc": "Set Output ON or OFF (#4 a special case, may also be -1 to -4 to set Mode, See Help Command Ref)",
+            "desc": "Set the Output ON (1) or OFF (0)",
             "abrev": "cond",
             "typeext": 0,
             "disptype": "1",
@@ -2284,7 +2139,7 @@
    },
    "SP": {
       "cmd": "SP",
-      "name": "set PWM output (0 - 1)",
+      "name": "Set PWM output (0 - 1)",
       "params": [
          {
             "name": "PWM Number",
@@ -2316,40 +2171,91 @@
    },
    "SR": {
       "cmd": "SR",
-      "name": "set to Relative mode"
+      "name": "Set to Relative mode"
    },
    "ST": {
       "cmd": "ST",
-      "name": "set to Table base coordinates"
+      "name": "Set to Table base coordinates"
    },
    "SV": {
       "cmd": "SV",
-      "name": "save Values (persist current speeds and settings)",
+      "name": "Save Values (persist current settings){FOR USE IN FILES ONLY!}",
       "params": []
    },
    "SU": {
       "cmd": "SU",
-      "name": "Set Units",
+      "name": "Set Units {ONLY FOR USE WITHIN FILES!}",
       "params": [
          {
             "name": "Units",
-            "desc": "Set the units for the current file (inch/mm)",
+            "desc": "Set the units for the current file (0 = inch, 1 = mm)",
             "abrev": "in/mm",
             "typeext": 0,
-            "default": "in",
-            "default_desc": "inch",
+            "default": "0",
+            "default_desc": "Inches",
             "opts": [
                {
-                  "value": "in",
+                  "value": "0",
                   "desc": "Inches"
                },
                {
-                  "value": "mm",
+                  "value": "1",
                   "desc": "Millimeters"
                }
             ],
-            "sysvar": "0",
+            "sysvar": "25",
             "type": "opt"
+         }
+      ]
+   },
+   "TR": {
+      "cmd": "TR",
+      "name": "Tool for spindle RPM Control",
+      "params": [
+         {
+            "name": "New RPM",
+            "desc": "New Spindle Speed in RPM",
+            "abrev": "spS",
+            "typeext": 2,
+            "default": "",
+            "sysvar": "31",
+            "range": [
+               "500",
+               "24000"
+            ],
+            "type": "sng"
+         },
+         {
+            "name": "Spindle Number",
+            "desc": "If more than one spindle, specify spindle number",
+            "abrev": "sNum",
+            "typeext": 2,
+            "default": "1",
+            "sysvar": "0",
+            "range": [
+               "1"
+            ],
+            "type": "sng"
+         },
+         {
+            "name": "Spindle Option 1",
+            "desc": "Unused",
+            "abrev": "",
+            "typeext": 2,
+            "default": "",
+            "sysvar": "0",
+            "type": "opt",
+            "disptype": "0"
+         },
+         {
+            "name": "Spindle Option 2",
+            "desc": "Unused",
+            "abrev": "sOpt",
+            "typeext": 2,
+            "default": "",
+            "sysvar": "0",
+            "type": "opt",
+            "disptype": "0"
          }
       ]
    },
@@ -2358,11 +2264,12 @@
       "name": "Probe X",
       "params": [
          {
-            "name": "Search Distance",
-            "desc": "Distance to search while probing",
-            "abrev": "pxDist",
+            "name": "Search Target",
+            "desc": "Target for probing",
+            "abrev": "pxTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2374,6 +2281,7 @@
             "desc": "Travel Speed for Probe Search ",
             "abrev": "pxSpd",
             "typeext": 0,
+            "disptype": "2",
             "default": "",
             "range": [
                null,
@@ -2386,12 +2294,13 @@
             "desc": "Input channel to use as the probe.",
             "abrev": "pxI",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                "1",
                "16"
             ],
-            "type": "ck"
+            "type": "int"
          }
       ]
    },
@@ -2400,11 +2309,12 @@
       "name": "Probe Y",
       "params": [
          {
-            "name": "Search Distance",
-            "desc": "Distance to search while probing",
-            "abrev": "pxDist",
+            "name": "Search Target",
+            "desc": "Target for probing",
+            "abrev": "pyTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2414,8 +2324,9 @@
          {
             "name": "Search Speed",
             "desc": "Travel Speed for Probe Search ",
-            "abrev": "pxSpd",
+            "abrev": "pySpd",
             "typeext": 0,
+            "disptype": "2",
             "default": "",
             "range": [
                null,
@@ -2426,14 +2337,15 @@
          {
             "name": "Input",
             "desc": "Input channel to use as the probe.",
-            "abrev": "pxI",
+            "abrev": "pyI",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                "1",
                "16"
             ],
-            "type": "ck"
+            "type": "int"
          }
       ]
    },
@@ -2442,11 +2354,12 @@
       "name": "Probe Z",
       "params": [
          {
-            "name": "Search Distance",
-            "desc": "Distance to search while probing",
-            "abrev": "pxDist",
+            "name": "Search Target",
+            "desc": "Target for probing",
+            "abrev": "pzTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2456,8 +2369,9 @@
          {
             "name": "Search Speed",
             "desc": "Travel Speed for Probe Search ",
-            "abrev": "pxSpd",
+            "abrev": "pzSpd",
             "typeext": 0,
+            "disptype": "2",
             "default": "",
             "range": [
                null,
@@ -2468,14 +2382,15 @@
          {
             "name": "Input",
             "desc": "Input channel to use as the probe.",
-            "abrev": "pxI",
+            "abrev": "pzI",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                "1",
                "16"
             ],
-            "type": "ck"
+            "type": "int"
          }
       ]
    },
@@ -2484,40 +2399,43 @@
       "name": "Probe A",
       "params": [
          {
-            "name": "Search Distance",
-            "desc": "Distance to search while probing",
-            "abrev": "pxDist",
+            "name": "Search Target",
+            "desc": "Target for probing",
+            "abrev": "paTarget",
             "typeext": 0,
-            "default": "1",
-            "range": [
-               null,
-               null
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Search Speed",
-            "desc": "Travel Speed for Probe Search ",
-            "abrev": "pxSpd",
-            "typeext": 0,
+            "disptype": "2",
             "default": "",
             "range": [
                null,
                null
             ],
-            "type": "distm"
+            "type": "distma"
+         },
+         {
+            "name": "Search Speed",
+            "desc": "Travel Speed for Probe Search ",
+            "abrev": "paSpd",
+            "typeext": 0,
+            "disptype": "2",
+            "default": "",
+            "range": [
+               null,
+               null
+            ],
+            "type": "distma"
          },
          {
             "name": "Input",
             "desc": "Input channel to use as the probe.",
-            "abrev": "pxI",
+            "abrev": "paI",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                "1",
                "16"
             ],
-            "type": "ck"
+            "type": "int"
          }
       ]
    },
@@ -2526,40 +2444,43 @@
       "name": "Probe B",
       "params": [
          {
-            "name": "Search Distance",
-            "desc": "Distance to search while probing",
-            "abrev": "pxDist",
+            "name": "Search Target",
+            "desc": "Target for probing",
+            "abrev": "pbTarget",
             "typeext": 0,
-            "default": "1",
-            "range": [
-               null,
-               null
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Search Speed",
-            "desc": "Travel Speed for Probe Search ",
-            "abrev": "pxSpd",
-            "typeext": 0,
+            "disptype": "2",
             "default": "",
             "range": [
                null,
                null
             ],
-            "type": "distm"
+            "type": "distmb"
+         },
+         {
+            "name": "Search Speed",
+            "desc": "Travel Speed for Probe Search ",
+            "abrev": "pbSpd",
+            "typeext": 0,
+            "disptype": "2",
+            "default": "",
+            "range": [
+               null,
+               null
+            ],
+            "type": "distmb"
          },
          {
             "name": "Input",
             "desc": "Input channel to use as the probe.",
-            "abrev": "pxI",
+            "abrev": "pbI",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                "1",
                "16"
             ],
-            "type": "ck"
+            "type": "int"
          }
       ]
    },
@@ -2568,11 +2489,70 @@
       "name": "Probe C",
       "params": [
          {
-            "name": "Search Distance",
-            "desc": "Distance to search while probing",
-            "abrev": "pxDist",
+            "name": "Search Target",
+            "desc": "Target for probing",
+            "abrev": "pcTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
+            "range": [
+               null,
+               null
+            ],
+            "type": "distmc"
+         },
+         {
+            "name": "Search Speed",
+            "desc": "Travel Speed for Probe Search ",
+            "abrev": "pcSpd",
+            "typeext": 0,
+            "disptype": "2",
+            "default": "",
+            "range": [
+               null,
+               null
+            ],
+            "type": "distmc"
+         },
+         {
+            "name": "Input",
+            "desc": "Input channel to use as the probe.",
+            "abrev": "pcI",
+            "typeext": 0,
+            "disptype": "2",
+            "default": "",
+            "range": [
+               "1",
+               "16"
+            ],
+            "type": "int"
+         }
+      ]
+   },
+   "P2": {
+      "cmd": "P2",
+      "name": "Probe XY",
+      "params": [
+         {
+            "name": "X Search Target",
+            "desc": "X target for probe search",
+            "abrev": "p2XTarget",
+            "typeext": 0,
+            "disptype": "2",
+            "default": "",
+            "range": [
+               null,
+               null
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Y Search Target",
+            "desc": "Y target for probe search",
+            "abrev": "p2YTarget",
+            "typeext": 0,
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2582,62 +2562,9 @@
          {
             "name": "Search Speed",
             "desc": "Travel Speed for Probe Search ",
-            "abrev": "pxSpd",
-            "typeext": 0,
-            "default": "",
-            "range": [
-               null,
-               null
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Input",
-            "desc": "Input channel to use as the probe.",
-            "abrev": "pxI",
-            "typeext": 0,
-            "default": "1",
-            "range": [
-               "1",
-               "16"
-            ],
-            "type": "ck"
-         }
-      ]
-   },
-   "P2": {
-      "cmd": "P2",
-      "name": "Probe XY",
-      "params": [
-         {
-            "name": "X Search Distance",
-            "desc": "X target position for probe search",
-            "abrev": "p2XDist",
-            "typeext": 0,
-            "default": "1",
-            "range": [
-               null,
-               null
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Y Search Distance",
-            "desc": "Y target position for probe search",
-            "abrev": "p2YDist",
-            "typeext": 0,
-            "default": "1",
-            "range": [
-               null,
-               null
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Search Speed",
-            "desc": "Travel Speed for Probe Search",
             "abrev": "p2Spd",
             "typeext": 0,
+            "disptype": "2",
             "default": "",
             "range": [
                null,
@@ -2650,12 +2577,13 @@
             "desc": "Input channel to use as the probe.",
             "abrev": "p2I",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                "1",
                "16"
             ],
-            "type": "ck"
+            "type": "int"
          }
       ]
    },
@@ -2664,11 +2592,12 @@
       "name": "Probe XYZ",
       "params": [
          {
-            "name": "X Search Distance",
-            "desc": "X target position for probe search",
-            "abrev": "p3XDist",
+            "name": "X Search Target",
+            "desc": "X target  for probe search",
+            "abrev": "p3XTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2676,11 +2605,12 @@
             "type": "distm"
          },
          {
-            "name": "Y Search Distance",
-            "desc": "Y target position for probe search",
-            "abrev": "p3YDist",
+            "name": "Y Search Target",
+            "desc": "Y target for probe search",
+            "abrev": "p3YTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2688,11 +2618,12 @@
             "type": "distm"
          },
          {
-            "name": "Z Search Distance",
-            "desc": "Z target position for probe search",
-            "abrev": "p3ZDist",
+            "name": "Z Search Target",
+            "desc": "Z target for probe search",
+            "abrev": "p3ZTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2704,6 +2635,7 @@
             "desc": "Travel Speed for Probe Search",
             "abrev": "p3Spd",
             "typeext": 0,
+            "disptype": "2",
             "default": "",
             "range": [
                null,
@@ -2716,12 +2648,13 @@
             "desc": "Input channel to use as the probe.",
             "abrev": "p3I",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                "1",
                "16"
             ],
-            "type": "ck"
+            "type": "int"
          }
       ]
    },
@@ -2730,11 +2663,12 @@
       "name": "Probe XYZA",
       "params": [
          {
-            "name": "X Search Distance",
-            "desc": "X target position for probe search",
-            "abrev": "p4XDist",
+            "name": "X Search Target",
+            "desc": "X target for probe search",
+            "abrev": "p4XTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2742,11 +2676,12 @@
             "type": "distm"
          },
          {
-            "name": "Y Search Distance",
-            "desc": "Y target position for probe search",
-            "abrev": "p4YDist",
+            "name": "Y Search Target",
+            "desc": "Y target for probe search",
+            "abrev": "p4YTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2754,11 +2689,12 @@
             "type": "distm"
          },
          {
-            "name": "Z Search Distance",
-            "desc": "Z target position for probe search",
-            "abrev": "p4ZDist",
+            "name": "Z Search Target",
+            "desc": "Z target for probe search",
+            "abrev": "p4ZTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2766,22 +2702,24 @@
             "type": "distm"
          },
          {
-            "name": "A Search Distance",
-            "desc": "A target position for probe search",
-            "abrev": "p4ADist",
+            "name": "A Search Target",
+            "desc": "A target for probe search",
+            "abrev": "p4ATarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
             ],
-            "type": "distm"
+            "type": "distma"
          },
          {
             "name": "Search Speed",
             "desc": "Travel Speed for Probe Search",
             "abrev": "p4Spd",
             "typeext": 0,
+            "disptype": "2",
             "default": "",
             "range": [
                null,
@@ -2794,12 +2732,13 @@
             "desc": "Input channel to use as the probe.",
             "abrev": "p4I",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                "1",
                "16"
             ],
-            "type": "ck"
+            "type": "int"
          }
       ]
    },
@@ -2808,11 +2747,12 @@
       "name": "Probe XYZAB",
       "params": [
          {
-            "name": "X Search Distance",
-            "desc": "X target position for probe search",
-            "abrev": "p5XDist",
+            "name": "X Search Target",
+            "desc": "X target for probe search",
+            "abrev": "p5XTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2820,11 +2760,12 @@
             "type": "distm"
          },
          {
-            "name": "Y Search Distance",
-            "desc": "Y target position for probe search",
-            "abrev": "p5YDist",
+            "name": "Y Search Target",
+            "desc": "Y target for probe search",
+            "abrev": "p5YTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2832,11 +2773,12 @@
             "type": "distm"
          },
          {
-            "name": "Z Search Distance",
-            "desc": "Z target position for probe search",
-            "abrev": "p5ZDist",
+            "name": "Z Search Target",
+            "desc": "Z target for probe search",
+            "abrev": "p5ZTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
@@ -2844,34 +2786,37 @@
             "type": "distm"
          },
          {
-            "name": "A Search Distance",
-            "desc": "A target position for probe search",
-            "abrev": "p5ADist",
+            "name": "A Search Target",
+            "desc": "A target for probe search",
+            "abrev": "p5ATarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
             ],
-            "type": "distm"
+            "type": "distma"
          },
          {
-            "name": "B Search Distance",
-            "desc": "B target position for probe search",
-            "abrev": "p5BDist",
+            "name": "B Search Target",
+            "desc": "B target for probe search",
+            "abrev": "p5BTarget",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                null,
                null
             ],
-            "type": "distm"
+            "type": "distmb"
          },
          {
             "name": "Search Speed",
             "desc": "Travel Speed for Probe Search",
             "abrev": "p5Spd",
             "typeext": 0,
+            "disptype": "2",
             "default": "",
             "range": [
                null,
@@ -2884,18 +2829,181 @@
             "desc": "Input channel to use as the probe.",
             "abrev": "p5I",
             "typeext": 0,
-            "default": "1",
+            "disptype": "2",
+            "default": "",
             "range": [
                "1",
                "16"
             ],
-            "type": "ck"
+            "type": "int"
+         }
+      ]
+   },
+   "VA": {
+      "cmd": "VA",
+      "name": "Values for changing Axis locations",
+      "params": [
+         {
+            "name": "Change X working location to",
+            "desc": "Reset the Value of the Current X Location",
+            "abrev": "locX",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits X"
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Change Y working location to",
+            "desc": "Reset the Value of the Current Y Location",
+            "abrev": "locY",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits Y"
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Change Z working location to",
+            "desc": "Reset the Value of the Current Z Location",
+            "abrev": "locZ",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits Z"
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Change A working location to",
+            "desc": "Reset the Value of the Current A Location",
+            "abrev": "locA",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits A"
+            ],
+            "type": "distma"
+         },
+         {
+            "name": "Change B working location to",
+            "desc": "Reset the Value of the Current B Location",
+            "abrev": "locB",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits B"
+            ],
+            "type": "distmb"
+         },
+         {
+            "name": "Change C working location to",
+            "desc": "Reset the Value of the Current C Location",
+            "abrev": "locC",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits C"
+            ],
+            "type": "distmc"
+         },
+         {
+            "name": "Change X Table Base Zero to",
+            "desc": "Change the Table Base Home for X",
+            "abrev": "baseX",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits X"
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Change Y Table Base Zero to",
+            "desc": "Change the Table Base Home for Y",
+            "abrev": "baseY",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits Y"
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Change Z Table Base Zero to",
+            "desc": "Change the Table Base Home for Z",
+            "abrev": "baseZ",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits Z"
+            ],
+            "type": "distm"
+         },
+         {
+            "name": "Change A Table Base Zero to",
+            "desc": "Change the Table Base Home for A",
+            "abrev": "baseA",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits A"
+            ],
+            "type": "distma"
+         },
+         {
+            "name": "Change B Table Base Zero to",
+            "desc": "Change the Table Base Home for B",
+            "abrev": "baseB",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits B"
+            ],
+            "type": "distmb"
+         },
+         {
+            "name": "Change C Table Base Zero to",
+            "desc": "Change the Table Base Home for C",
+            "abrev": "baseC",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "",
+            "range": [
+               null,
+               "Table limits C"
+            ],
+            "type": "distmc"
          }
       ]
    },
    "VC": {
       "cmd": "VC",
-      "name": "Cutter values",
+      "name": "Values for Cutter-related parameters",
       "params": [
          {
             "name": "Cutter Diameter",
@@ -2909,7 +3017,7 @@
                null,
                null
             ],
-            "type": "obs"
+            "type": "distm"
          },
          {
             "name": "Kick Correction X",
@@ -2937,7 +3045,7 @@
                null,
                null
             ],
-            "type": "distm"
+            "type": "obs"
          },
          {
             "name": "Safe-Z Pull-Up",
@@ -2945,20 +3053,20 @@
             "abrev": "sfZ",
             "typeext": 0,
             "disptype": "1",
-            "default": "",
+            "default": ".5",
             "sysvar": 28,
             "range": [
                null,
                null
             ],
-            "type": "opt"
+            "type": "distm"
          },
          {
             "name": "Plunge Direction",
             "desc": "Whether plunging is a negative (-) or positive (+) value; only use + for special situations     ",
             "abrev": "dirP",
             "typeext": 0,
-            "disptype": "1",
+            "disptype": "0",
             "default": "0",
             "default_desc": "plunge negative",
             "opts": [
@@ -2968,7 +3076,7 @@
                }
             ],
             "sysvar": "0",
-            "type": "sng"
+            "type": "obs"
          },
          {
             "name": "Pocket Overlap",
@@ -2976,13 +3084,13 @@
             "abrev": "pktLp",
             "typeext": 0,
             "disptype": "1",
-            "default": "10",
-            "sysvar": 0,
+            "default": "20",
+            "sysvar": 26,
             "range": [
                "0",
                "100"
             ],
-            "type": "distma"
+            "type": "sng"
          },
          {
             "name": "Safe-A Pull-Up",
@@ -2996,28 +3104,28 @@
                null,
                null
             ],
-            "type": "ck"
+            "type": "distma"
          },
          {
             "name": "Triggered OutPut Switch",
-            "desc": "Enable Contignet Output Switch that is triggered by vertical move; e.g. for automatic Air Drill activation",
+            "desc": "Enable Contingent Output Switch that is triggered by vertical move; e.g. for automatic Air Drill activation",
             "abrev": "ctACT",
             "typeext": 0,
-            "disptype": "1",
+            "disptype": "0",
             "default": "0",
             "default_desc": "Off",
             "opts": [],
             "sysvar": "0",
-            "type": "distm"
+            "type": "sng"
          },
          {
             "name": "Trigger ON Threshold",
             "desc": "Sets the ON Threshold; Height below which the designated Output Switch turns ON in plunge of designated axis",
             "abrev": "ctLO",
             "typeext": 0,
-            "disptype": "1",
+            "disptype": "0",
             "default": "",
-            "sysvar": 141,
+            "sysvar": 0,
             "range": [
                null,
                null
@@ -3029,21 +3137,21 @@
             "desc": "Sets the OFF Threshold; Height above which the designated Output Switch turns OFF in pull up of designated axis",
             "abrev": "ctHI",
             "typeext": 0,
-            "disptype": "1",
+            "disptype": "0",
             "default": "",
-            "sysvar": 142,
+            "sysvar": 0,
             "range": [
                null,
                null
             ],
-            "type": "str"
+            "type": "distm"
          },
          {
             "name": "Vertical Axis Monitored",
             "desc": "Trigger on Z axis or A axis motion",
             "abrev": "ctAX",
             "typeext": 0,
-            "disptype": "1",
+            "disptype": "0",
             "default": "Z",
             "sysvar": 0,
             "range": [
@@ -3057,1099 +3165,20 @@
             "desc": "Number of the OutPut Switch that is used; #1,2 & 4 Reserved",
             "abrev": "sw",
             "typeext": 0,
-            "disptype": "1",
+            "disptype": "0",
             "default": "8",
             "sysvar": 0,
             "range": [
                "1",
                "12"
             ],
-            "type": "distm"
-         }
-      ]
-   },
-   "VS": {
-      "cmd": "VS",
-      "name": "Speed values",
-      "params": [
-         {
-            "name": "XY Move Speed",
-            "desc": "Move (Cutting) Speed in Current Units for XY Table Movements ",
-            "abrev": "msXY",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "3",
-            "sysvar": 71,
-            "range": [
-               ".05",
-               "12"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Z Move Speed",
-            "desc": "Move (Cutting) Speed in Current Units for Z Axis Movements ",
-            "abrev": "msZ",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "1",
-            "sysvar": 73,
-            "range": [
-               ".05",
-               "10"
-            ],
-            "type": "distma"
-         },
-         {
-            "name": "A Move Speed",
-            "desc": "Move (Cutting) Speed in Current Units for A Axis Movements ",
-            "abrev": "msA",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "1",
-            "sysvar": 74,
-            "range": [
-               "0.01",
-               "5000"
-            ],
-            "type": "distmb"
-         },
-         {
-            "name": "B Move Speed",
-            "desc": "Move (Cutting) Speed in Current Units for B Axis [default for Indexer]",
-            "abrev": "msB",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "50",
-            "sysvar": 75,
-            "range": [
-               "0.01",
-               "5000"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "C Move Speed",
-            "desc": "Move (Cutting) Speed in Current Units for C Axis",
-            "abrev": "msC",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "50",
-            "sysvar": 146,
-            "range": [
-               "0.01",
-               "5000"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "XY Jog Speed",
-            "desc": "Jog (Rapid) Speed in Current Units for X & Y Axis Movements; Do Not Set Above Default Without Safety Precautions!",
-            "abrev": "jsXY",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "12",
-            "sysvar": 76,
-            "range": [
-               ".05",
-               "30"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Z Jog Speed",
-            "desc": "Jog (Rapid) Speed in Current Units for Z Axis Movements ",
-            "abrev": "jsZ",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "3",
-            "sysvar": 78,
-            "range": [
-               ".05",
-               "20"
-            ],
-            "type": "distma"
-         },
-         {
-            "name": "A Jog Speed",
-            "desc": "Jog (Rapid) Speed in Current Units for A Axis Movements ",
-            "abrev": "jsA",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "3",
-            "sysvar": 79,
-            "range": [
-               "0.01",
-               "5000"
-            ],
-            "type": "distmb"
-         },
-         {
-            "name": "B Jog Speed",
-            "desc": "Jog (Rapid) Speed in Current Units for B Axis Movements [default for Indexer] ",
-            "abrev": "jsB",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "100",
-            "sysvar": 80,
-            "range": [
-               "0.01",
-               "5000"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "C Jog Speed",
-            "desc": "Jog (Rapid) Speed in Current Units for C Axis Movements ",
-            "abrev": "jsC",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "100",
-            "sysvar": 147,
-            "range": [
-               "0.01",
-               "5000"
-            ],
-            "type": "distm"
-         }
-      ]
-   },
-   "VR": {
-      "cmd": "VR",
-      "name": "Ramp values",
-      "params": [
-         {
-            "name": "XY Move Ramp Speed",
-            "desc": "Ramp Starting Speed in Current Units for XY Moves ",
-            "abrev": "mrXY",
-            "typeext": 0,
-            "disptype": "1",
-            "default": ".4",
-            "sysvar": 81,
-            "range": [
-               ".05",
-               "2"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Z Move Ramp Speed",
-            "desc": "Ramp Starting Speed in Current Units for Z Moves ",
-            "abrev": "mrZ",
-            "typeext": 0,
-            "disptype": "1",
-            "default": ".4",
-            "sysvar": 83,
-            "range": [
-               ".05",
-               "2"
-            ],
-            "type": "distma"
-         },
-         {
-            "name": "A Move Ramp Speed",
-            "desc": "Ramp Starting Speed in Current Units for A Moves ",
-            "abrev": "mrA",
-            "typeext": 0,
-            "disptype": "1",
-            "default": ".4",
-            "sysvar": 84,
-            "range": [
-               ".05",
-               "100"
-            ],
-            "type": "distmb"
-         },
-         {
-            "name": "B Move Ramp Speed",
-            "desc": "Ramp Starting Speed in Current Units for B Moves ",
-            "abrev": "mrB",
-            "typeext": 0,
-            "disptype": "1",
-            "default": ".4",
-            "sysvar": 85,
-            "range": [
-               ".05",
-               "100"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "XY Jog Ramp Speed",
-            "desc": "Ramp Starting Speed in Current Units for XY Jogs ",
-            "abrev": "jrXY",
-            "typeext": 0,
-            "default": ".4",
-            "sysvar": 86,
-            "range": [
-               ".05",
-               "2"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Z Jog Ramp Speed",
-            "desc": "Ramp Starting Speed in Current Units for Z Jogs ",
-            "abrev": "jrZ",
-            "typeext": 0,
-            "disptype": "1",
-            "default": ".4",
-            "sysvar": 88,
-            "range": [
-               ".05",
-               "2"
-            ],
-            "type": "distma"
-         },
-         {
-            "name": "A Jog Ramp Speed",
-            "desc": "Ramp Starting Speed in Current Units for A Jogs ",
-            "abrev": "jrA",
-            "typeext": 0,
-            "disptype": "1",
-            "default": ".4",
-            "sysvar": 89,
-            "range": [
-               ".05",
-               "100"
-            ],
-            "type": "distmb"
-         },
-         {
-            "name": "B Jog Ramp Speed",
-            "desc": "Ramp Starting Speed in Current Units for B Jogs ",
-            "abrev": "jrB",
-            "typeext": 0,
-            "disptype": "1",
-            "default": ".4",
-            "sysvar": 90,
-            "range": [
-               ".05",
-               "100"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Move Ramp Rate",
-            "desc": "(Acceleration/Deceleration) Distance over which Speed Increases/Decreases by 2 Units, for Move Ramps",
-            "abrev": "rateM",
-            "typeext": 0,
-            "disptype": "1",
-            "default": ".2",
-            "sysvar": 0,
-            "range": [
-               ".025",
-               "10"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Jog Ramp Rate",
-            "desc": "(Acceleration/Deceleration) Distance over which Speed Increases/Decreases by 2 Units, for Jog Ramps",
-            "abrev": "rateJ",
-            "typeext": 0,
-            "disptype": "1",
-            "default": ".2",
-            "sysvar": 0,
-            "range": [
-               ".025",
-               "10"
-            ],
             "type": "sng"
-         },
-         {
-            "name": "3D Ramp Threshold",
-            "desc": "Sensitize (by decreasing) or desensitize 3D (vertical) ramping",
-            "abrev": "3dT",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "100",
-            "sysvar": 0,
-            "range": [
-               "1",
-               "1000"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Minimum Dist to Check",
-            "desc": "Segment size required to test for ramp (should not need changing)",
-            "abrev": "minD",
-            "typeext": 0,
-            "disptype": "1",
-            "default": ".10",
-            "sysvar": 0,
-            "range": [
-               ".001",
-               "1"
-            ],
-            "type": "sng"
-         },
-         {
-            "name": "Slow Corner Speed",
-            "desc": "Percentage to slow from full speed on gentle corners",
-            "abrev": "crnr",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "65",
-            "sysvar": 0,
-            "range": [
-               "20",
-               "99"
-            ],
-            "type": "obs"
-         },
-         {
-            "name": "Fast Stop Threshold",
-            "desc": "",
-            "abrev": "fStop",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "0",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "obs"
-         },
-         {
-            "name": "KeyPad Stop Threshold",
-            "desc": "",
-            "abrev": "thStop",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "0",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "KeyPad Ramp Rate",
-            "desc": "(Acceleration/Deceleration) Distance over which Speed Increases/Decreases by 2 Units, for Move Ramps",
-            "abrev": "rateK",
-            "typeext": 0,
-            "disptype": "1",
-            "default": ".2",
-            "sysvar": 0,
-            "range": [
-               ".1",
-               "2"
-            ],
-            "type": "distm"
-         }
-      ]
-   },
-   "VA": {
-      "cmd": "VA",
-      "name": "Axis location values",
-      "params": [
-         {
-            "name": "New X location",
-            "desc": "Reset the Value of the Current X Location",
-            "abrev": "locX",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits X"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New Y location",
-            "desc": "Reset the Value of the Current Y Location",
-            "abrev": "locY",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits Y"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New Z location",
-            "desc": "Reset the Value of the Current Z Location",
-            "abrev": "locZ",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits Z"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New A location",
-            "desc": "Reset the Value of the Current A Location",
-            "abrev": "locA",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits A"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New B location",
-            "desc": "Reset the Value of the Current B Location",
-            "abrev": "locB",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits B"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New C location",
-            "desc": "Reset the Value of the Current C Location",
-            "abrev": "locC",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits C"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New X Table Base",
-            "desc": "Reset the Table Base Coordinate for X",
-            "abrev": "baseX",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits X"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New Y Table Base",
-            "desc": "Reset the Table Base Coordinate for Y",
-            "abrev": "baseY",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits Y"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New Z Table Base",
-            "desc": "Reset the Table Base Coordinate for Z",
-            "abrev": "baseZ",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits Z"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New A Table Base",
-            "desc": "Reset the Table Base Coordinate for A",
-            "abrev": "baseA",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits A"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New B Table Base",
-            "desc": "Reset the Table Base Coordinate for B",
-            "abrev": "baseB",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits B"
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "New C Table Base",
-            "desc": "Reset the Table Base Coordinate for C",
-            "abrev": "baseC",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "range": [
-               null,
-               "Table limits C"
-            ],
-            "type": "distmb"
-         }
-      ]
-   },
-   "VU": {
-      "cmd": "VU",
-      "name": "Unit values",
-      "params": [
-         {
-            "name": "X Unit Value",
-            "desc": "Sets number of steps per measurement Unit (inches or mm)",
-            "abrev": "unX",
-            "typeext": 0,
-            "disptype": "2",
-            "default": "",
-            "sysvar": 31,
-            "range": [
-               null,
-               null
-            ],
-            "type": "distr"
-         },
-         {
-            "name": "Y Unit Value",
-            "desc": "Sets number of steps per measurement Unit (inches or mm)",
-            "abrev": "unY",
-            "typeext": 0,
-            "disptype": "2",
-            "default": "",
-            "sysvar": 32,
-            "range": [
-               null,
-               null
-            ],
-            "type": "distr"
-         },
-         {
-            "name": "Z Unit Value",
-            "desc": "Sets number of steps per measurement Unit (inches or mm)",
-            "abrev": "unZ",
-            "typeext": 0,
-            "disptype": "2",
-            "default": "",
-            "sysvar": 33,
-            "range": [
-               null,
-               null
-            ],
-            "type": "distra"
-         },
-         {
-            "name": "A Unit Value",
-            "desc": "Sets number of steps per measurement Unit (inches or mm or deg)",
-            "abrev": "unA",
-            "typeext": 0,
-            "disptype": "2",
-            "default": "",
-            "sysvar": 34,
-            "range": [
-               null,
-               null
-            ],
-            "type": "distm"
-         },
-         {
-            "name": "Circle Resolution",
-            "desc": "Sets the size for each segment in a Circle/arc",
-            "abrev": "CirRes",
-            "typeext": 0,
-            "disptype": "1",
-            "default": ".05",
-            "sysvar": 0,
-            "range": [
-               ".005",
-               "1.00"
-            ],
-            "type": "obs"
-         },
-         {
-            "name": "sCyX",
-            "desc": "",
-            "abrev": "",
-            "typeext": 0,
-            "disptype": "0",
-            "default": "",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "obs"
-         },
-         {
-            "name": "sCyY",
-            "desc": "",
-            "abrev": "",
-            "typeext": 0,
-            "disptype": "0",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "obs"
-         },
-         {
-            "name": "Small Circle Def (OBS)",
-            "desc": "Obsolete",
-            "abrev": "SmCir",
-            "typeext": 1,
-            "disptype": "0",
-            "default": ".25",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "dobs"
-         },
-         {
-            "name": "B Unit Value",
-            "desc": "Sets number of steps per measurement Unit (inches or mm or deg)",
-            "abrev": "unB",
-            "typeext": 0,
-            "disptype": "2",
-            "default": "",
-            "sysvar": 35,
-            "range": [
-               null,
-               null
-            ],
-            "type": "int"
-         },
-         {
-            "name": "X Resolution Multiple",
-            "desc": "Should not be modified from default except for special applications;PRSalpha=5",
-            "abrev": "rmX",
-            "typeext": 0,
-            "disptype": "2",
-            "default": "1",
-            "sysvar": 151,
-            "range": [
-               "1",
-               "15"
-            ],
-            "type": "int"
-         },
-         {
-            "name": "Y Resolution Multiple",
-            "desc": "Should not be modified from default except for special applications;PRSalpha=5",
-            "abrev": "rmY",
-            "typeext": 0,
-            "disptype": "2",
-            "default": "1",
-            "sysvar": 152,
-            "range": [
-               "1",
-               "15"
-            ],
-            "type": "int"
-         },
-         {
-            "name": "Z Resolution Multiple",
-            "desc": "Should not be modified from default except for special applications;PRSalpha=5",
-            "abrev": "rmZ",
-            "typeext": 0,
-            "disptype": "2",
-            "default": "1",
-            "sysvar": 153,
-            "range": [
-               "1",
-               "15"
-            ],
-            "type": "int"
-         },
-         {
-            "name": "A Resolution Multiple",
-            "desc": "Should not be modified from default except for special applications",
-            "abrev": "rmA",
-            "typeext": 0,
-            "disptype": "2",
-            "default": "1",
-            "sysvar": 154,
-            "range": [
-               "1",
-               "15"
-            ],
-            "type": "int"
-         },
-         {
-            "name": "B Resolution Multiple",
-            "desc": "Should not be modified from default except for special applications",
-            "abrev": "rmB",
-            "typeext": 0,
-            "disptype": "2",
-            "default": "1",
-            "sysvar": 155,
-            "range": [
-               "1",
-               "15"
-            ],
-            "type": "int"
-         },
-         {
-            "name": "Step Interval Divider",
-            "desc": "Use to generate extremely low speeds; # Inserted Intervals (integer) [ie. 3 will be about 3 times slower than displayed speed]",
-            "abrev": "sDiv",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "1",
-            "sysvar": 150,
-            "range": [
-               "1",
-               "100"
-            ],
-            "type": "obs"
-         },
-         {
-            "name": "C Unit Value",
-            "desc": "Sets number of steps per measurement Unit (inches or mm or deg)",
-            "abrev": "unC",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "",
-            "sysvar": 148,
-            "range": [
-               null,
-               null
-            ],
-            "type": "int"
-         }
-      ]
-   },
-   "VD": {
-      "cmd": "VD",
-      "name": "Display values",
-      "params": [
-         {
-            "name": "Auto-Entry",
-            "desc": "Automatically enter the Command from Fill-In; Or, only paste to Command Line (as in DOS version)",
-            "abrev": "autoE",
-            "typeext": 0,
-            "disptype": "0",
-            "default": "1 - ON",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "obs"
-         },
-         {
-            "name": "",
-            "desc": "",
-            "abrev": "",
-            "typeext": 0,
-            "disptype": "0",
-            "default": "0 - Off",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "int"
-         },
-         {
-            "name": "Number of Axes",
-            "desc": "Number of Axes in Use and Displayed",
-            "abrev": "nAxes",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "3",
-            "sysvar": 27,
-            "range": [
-               "0",
-               "6"
-            ],
-            "type": "opt"
-         },
-         {
-            "name": "Linear Units",
-            "desc": "Set ShopBot to inches or millimeters",
-            "abrev": "unXYZ",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "0",
-            "default_desc": "inches",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "millimeters"
-               }
-            ],
-            "sysvar": "25",
-            "type": "opt"
-         },
-         {
-            "name": "Units Type A Axis",
-            "desc": "Set A Axis to Current Linear Units [in/mm] or Rotary [degrees]",
-            "abrev": "unA",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "0",
-            "default_desc": "Linear",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "Linear"
-               },
-               {
-                  "value": "2",
-                  "desc": "Rotary (deg)"
-               }
-            ],
-            "sysvar": "0",
-            "type": "opt"
-         },
-         {
-            "name": "Units type B Axis",
-            "desc": "Set B Axis to Current Linear Units [in/mm] or Rotary [degrees]",
-            "abrev": "unB",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "2",
-            "default_desc": "Rotary (deg)",
-            "opts": [
-               {
-                  "value": "0",
-                  "desc": "Linear"
-               },
-               {
-                  "value": "1",
-                  "desc": "Linear"
-               }
-            ],
-            "sysvar": "0",
-            "type": "obs"
-         },
-         {
-            "name": "Show Control Console",
-            "desc": "Set whether Control Console window is Hidden or Displayed",
-            "abrev": "cnsl",
-            "typeext": 0,
-            "disptype": "0",
-            "default": "1 - Show",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "obs"
-         },
-         {
-            "name": "",
-            "desc": "",
-            "abrev": "",
-            "typeext": 0,
-            "disptype": "0",
-            "default": "0 - Hide",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "ck"
-         },
-         {
-            "name": "Display File Comments",
-            "desc": "Display Comment lines in Message Screen in addition to Input and Print lines when file is running",
-            "abrev": "com",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "0",
-            "default_desc": "Off",
-            "opts": [],
-            "sysvar": "0",
-            "type": "distm"
-         },
-         {
-            "name": "KeyPad Fixed Distance",
-            "desc": "The distance to go with a 'Fixed Distance' move in KeyPad (distance * 1/10 by holding SHIFT)",
-            "abrev": "fDist",
-            "typeext": 0,
-            "disptype": "1",
-            "default": ".01",
-            "sysvar": 0,
-            "range": [
-               ".001",
-               "10"
-            ],
-            "type": "opt"
-         },
-         {
-            "name": "KeyPad Remote",
-            "desc": "Set the type or remote pendant used when the KeyPad is active",
-            "abrev": "rem",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "0",
-            "default_desc": "Mouse",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "ShopBot/Inputs"
-               },
-               {
-                  "value": "2",
-                  "desc": "other"
-               }
-            ],
-            "sysvar": "0",
-            "type": "ck"
-         },
-         {
-            "name": "KeyPad Switch AutoOff",
-            "desc": "Automatically Turn Off Output Switches on KeyPad Close",
-            "abrev": "sOff",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "0",
-            "default_desc": "Off",
-            "opts": [],
-            "sysvar": "0",
-            "type": "opt"
-         },
-         {
-            "name": "Write Part File Logs",
-            "desc": "Sets whether Log files are written. These are used for info about last time file was cut.",
-            "abrev": "lgF",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "1",
-            "default_desc": "Write",
-            "opts": [
-               {
-                  "value": "0",
-                  "desc": "Don't Write"
-               }
-            ],
-            "sysvar": "0",
-            "type": "opt"
-         },
-         {
-            "name": "Write System Log",
-            "desc": "Sets whether ShopBot system log is generated. Useful for diagnostics and tool use records.",
-            "abrev": "lgS",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "1",
-            "default_desc": "Write",
-            "opts": [
-               {
-                  "value": "0",
-                  "desc": "Don't Write"
-               }
-            ],
-            "sysvar": "0",
-            "type": "int"
-         },
-         {
-            "name": "Message Screen Loc X",
-            "desc": "Sets message screen horizontal location when displayed (twips from top left console)",
-            "abrev": "mlocX",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "-2500",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "int"
-         },
-         {
-            "name": "Message Screen Loc Y",
-            "desc": "Sets message screen vertical location when displayed (twips from top left console)",
-            "abrev": "mlocY",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "-7500",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "int"
-         },
-         {
-            "name": "Message Screen Size X",
-            "desc": "Sets message screen horizontal size when displayed (in twips)",
-            "abrev": "mszX",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "8800",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "int"
-         },
-         {
-            "name": "Message Screen Size Y",
-            "desc": "Sets message screen vertical size when displayed (in twips)",
-            "abrev": "mszY",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "4600",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "ck"
-         },
-         {
-            "name": "Show File Progress",
-            "desc": "Set whether image of File Progress Indicator Panel is displayed during cutting (Console must be adjusted large enough)",
-            "abrev": "showP",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "0",
-            "default_desc": "Off",
-            "opts": [],
-            "sysvar": "0",
-            "type": "opt"
-         },
-         {
-            "name": "Main Display Type",
-            "desc": "Sets appearance type of the ShopBot Control Display ",
-            "abrev": "dsp",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "1",
-            "default_desc": "ShopBotEASY",
-            "opts": [
-               {
-                  "value": "0",
-                  "desc": "Standard/FULL"
-               }
-            ],
-            "sysvar": "0",
-            "type": "distm"
          }
       ]
    },
    "VL": {
       "cmd": "VL",
-      "name": "Limits for table",
+      "name": "Values for software Limits",
       "params": [
          {
             "name": "Low X Limit",
@@ -4233,7 +3262,7 @@
                null,
                null
             ],
-            "type": "distma"
+            "type": "distm"
          },
          {
             "name": "Low A Limit",
@@ -4261,24 +3290,7 @@
                null,
                null
             ],
-            "type": "opt"
-         },
-         {
-            "name": "File Limit Checking",
-            "desc": "Turn ON or OFF software-based limit checking",
-            "abrev": "ON",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "1",
-            "default_desc": "ON",
-            "opts": [
-               {
-                  "value": "0",
-                  "desc": "0ff"
-               }
-            ],
-            "sysvar": 0,
-            "type": "distmb"
+            "type": "distma"
          },
          {
             "name": "Low B Limit",
@@ -4306,20 +3318,7 @@
                null,
                null
             ],
-            "type": "int"
-         },
-         {
-            "name": "Number of Axes to Check",
-            "desc": "Define how many axes to check",
-            "abrev": "lmNm",
-            "typeext": 0,
-            "default": "5",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "int"
+            "type": "distmb"
          },
          {
             "name": "Low C Limit",
@@ -4333,7 +3332,7 @@
                null,
                null
             ],
-            "type": "distmb"
+            "type": "distmc"
          },
          {
             "name": "High C Limit",
@@ -4347,191 +3346,48 @@
                null,
                null
             ],
-            "type": "int"
-         }
-      ]
-   },
-   "VI": {
-      "cmd": "VI",
-      "name": "Inputs/driver definitions",
-      "params": [
-         {
-            "name": "Comm Port Number",
-            "desc": "The Communications Port used to connect to the ShopBot Control Box (1-16)",
-            "abrev": "comN",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "4",
-            "sysvar": 0,
-            "range": [
-               "1",
-               "16"
-            ],
-            "type": "obs"
+            "type": "distmc"
          },
          {
-            "name": "iniSeg",
-            "desc": "for cable tools",
-            "abrev": "iniSeg",
-            "typeext": 0,
-            "disptype": "0",
-            "default": "0",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "obs"
-         },
-         {
-            "name": "regSeg",
-            "desc": "for cable tools",
-            "abrev": "regSeg",
-            "typeext": 0,
-            "disptype": "0",
-            "default": "0",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "obs"
-         },
-         {
-            "name": "corRate",
-            "desc": "for cable tools",
-            "abrev": "corRt",
-            "typeext": 0,
-            "disptype": "0",
-            "default": "0",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "str"
-         },
-         {
-            "name": "Driver Channel 1",
-            "desc": "Axis Definition for this Driver Channel (X,Y,Z,A, or B)",
-            "abrev": "drv1",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "X",
-            "sysvar": 36,
-            "range": [
-               null,
-               null
-            ],
-            "type": "str"
-         },
-         {
-            "name": "Driver Channel 2",
-            "desc": "Axis Definition for this Driver Channel (X,Y,Z,A, or B)",
-            "abrev": "drv2",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "Y",
-            "sysvar": 37,
-            "range": [
-               null,
-               null
-            ],
-            "type": "str"
-         },
-         {
-            "name": "Driver Channel 3",
-            "desc": "Axis Definition for this Driver Channel (X,Y,Z,A, or B)",
-            "abrev": "drv3",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "Z",
-            "sysvar": 38,
-            "range": [
-               null,
-               null
-            ],
-            "type": "str"
-         },
-         {
-            "name": "Driver Channel 4",
-            "desc": "Axis Definition for this Driver Channel (X,Y,Z,A, or B)",
-            "abrev": "drv4",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "A",
-            "sysvar": 39,
-            "range": [
-               null,
-               null
-            ],
-            "type": "opt"
-         },
-         {
-            "name": "Comm Speed",
-            "desc": "Serial Port Communication Speed [RESET on next connection to Control Box].",
-            "abrev": "spd",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "5",
-            "default_desc": "921.6",
-            "opts": [
-               {
-                  "value": "2",
-                  "desc": "115.2"
-               },
-               {
-                  "value": "3",
-                  "desc": "230.4"
-               },
-               {
-                  "value": "4",
-                  "desc": "460.8"
-               }
-            ],
-            "sysvar": "0",
-            "type": "str"
-         },
-         {
-            "name": "Driver Channel 5",
-            "desc": "Axis Definition for this Driver Channel (X,Y,Z,A, or B)",
-            "abrev": "drv5",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "B",
-            "sysvar": 40,
-            "range": [
-               null,
-               null
-            ],
-            "type": "opt"
-         },
-         {
-            "name": "Enabled Steps & Outputs",
-            "desc": "Allows disabling of all step and output signals for diagnostic purposes.",
-            "abrev": "out0",
+            "name": "File Limit Checking",
+            "desc": "Turn ON or OFF software-based limit checking",
+            "abrev": "ON",
             "typeext": 0,
             "disptype": "1",
             "default": "1",
-            "default_desc": "On",
+            "default_desc": "ON",
             "opts": [
                {
                   "value": "0",
                   "desc": "Off"
                }
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "sysvar": 48,
+            "type": "int"
+         },
+         {
+            "name": "Number of Axes to Check",
+            "desc": "Define how many axes to check",
+            "abrev": "lmNm",
+            "typeext": 0,
+            "disptype": "0",
+            "default": "3",
+            "sysvar": 49,
+            "range": [
+               null,
+               null
+            ],
+            "type": "int"
          }
       ]
    },
    "VN": {
       "cmd": "VN",
-      "name": "iNput/output switch modes",
+      "name": "Values for limit switch Notification and control",
       "params": [
          {
             "name": "Limit Switches ON or OFF",
-            "desc": "Turn LIMIT Switches (all those designated in number to check) ON or OFF",
+            "desc": "Turn LIMIT Switches ON or OFF (for the file only, unless stored with SV)",
             "abrev": "limON",
             "typeext": 0,
             "disptype": "1",
@@ -4543,750 +3399,334 @@
                   "desc": "Limits OFF"
                }
             ],
-            "sysvar": "46",
-            "type": "opt"
-         },
+            "sysvar": 46,
+            "type": "sng"
+         }
+      ]
+   },
+   "VR": {
+      "cmd": "VR",
+      "name": "Values for acceleration/deceleration Ramps",
+      "params": [
          {
-            "name": "Switch#4 STOP Type ",
-            "desc": "Fixed STOP/E-STOP Input; PRS tools and PRTalpha tools must be set to 0; Nomally Closed remote Stop Button",
-            "abrev": "Stop",
+            "name": "X Jerk Limit",
+            "desc": "Sets Jerk Limit in Current Units for X motion (snappiness of accel/decel) ",
+            "abrev": "mjX",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "Nrm Closed Stop",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "Nrm Open Stop"
-               },
-               {
-                  "value": "2",
-                  "desc": "not used"
-               }
+            "default": "75",
+            "sysvar": 141,
+            "range": [
+               "25",
+               "2000"
             ],
-            "sysvar": "48",
-            "type": "opt"
+            "type": "distm"
          },
          {
-            "name": "Torch Laser or Control",
-            "desc": "Enables Control for Plasma Cutters (Inputs #1 & #2); Laser (Input #2); or Analog Controllers; [VH] activates Control",
-            "abrev": "th",
+            "name": "Y Jerk Limit",
+            "desc": "Y Jerk Limit follows the X value (setting X sets both); kept as a separate value for future use ",
+            "abrev": "mjY",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "Off",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "Torch"
-               },
-               {
-                  "value": "2",
-                  "desc": "Laser"
-               },
-               {
-                  "value": "3",
-                  "desc": "An1 Control"
-               },
-               {
-                  "value": "4",
-                  "desc": "An2 Control"
-               },
-               {
-                  "value": "5",
-                  "desc": "An1 & An2 Cont"
-               }
+            "default": "75",
+            "sysvar": 142,
+            "range": [
+               "25",
+               "2000"
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "distm"
          },
          {
-            "name": "Input Switch #1 Mode",
-            "desc": "Set Input Switch #1 as: Standard Input, Normally-Open Limit, Normally-Closed Limit, Normally-Open Stop, or Normally-Closed Stop Switch",
-            "abrev": "sw1",
+            "name": "Z Jerk Limit",
+            "desc": "Sets Jerk Limit in Current Units for Z motion (snappiness of accel/decel) ",
+            "abrev": "mjZ",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "Standard Switch",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "Nrm Open Limit"
-               },
-               {
-                  "value": "2",
-                  "desc": "Nrm Closed Limit"
-               },
-               {
-                  "value": "3",
-                  "desc": "Nrm Open Stop"
-               },
-               {
-                  "value": "4",
-                  "desc": "Nrm Closed Stop"
-               }
+            "default": "50",
+            "sysvar": 143,
+            "range": [
+               "25",
+               "2000"
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "distmz"
          },
          {
-            "name": "Input Switch #2 Mode",
-            "desc": "Set Input Switch #2 as: Standard Input, Normally-Open Limit, Normally-Closed Limit, Normally-Open Stop, or Normally-Closed Stop Switch",
-            "abrev": "sw2",
+            "name": "A Jerk Limit",
+            "desc": "Sets Jerk Limit in Current Units for A motion (snappiness of accel/decel) ",
+            "abrev": "mjA",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "Standard Switch",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "Nrm Open Limit"
-               },
-               {
-                  "value": "2",
-                  "desc": "Nrm Closed Limit"
-               },
-               {
-                  "value": "3",
-                  "desc": "Nrm Open Stop"
-               },
-               {
-                  "value": "4",
-                  "desc": "Nrm Closed Stop"
-               }
+            "default": "50",
+            "sysvar": 144,
+            "range": [
+               "25",
+               "3000"
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "distma"
          },
          {
-            "name": "Input Switch #3 Mode",
-            "desc": "Set Input Switch #3 as: Standard Input, Normally-Open Limit, Normally-Closed Limit, Normally-Open Stop, or Normally-Closed Stop Switch",
-            "abrev": "sw3",
+            "name": "B Jerk Limit",
+            "desc": "Sets Jerk Limit in Current Units for B motion (snappiness of accel/decel) ",
+            "abrev": "mjB",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "Standard Switch",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "Nrm Open Limit"
-               },
-               {
-                  "value": "2",
-                  "desc": "Nrm Closed Limit"
-               },
-               {
-                  "value": "3",
-                  "desc": "Nrm Open Stop"
-               },
-               {
-                  "value": "4",
-                  "desc": "Nrm Closed Stop"
-               }
+            "default": "1000",
+            "sysvar": 145,
+            "range": [
+               "25",
+               "3000"
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "distmb"
          },
          {
-            "name": "Input Switch #5 Mode",
-            "desc": "Set Input Switch #5 as: Standard Input, Normally-Open Limit, Normally-Closed Limit, Normally-Open Stop, or Normally-Closed Stop Switch",
-            "abrev": "sw5",
+            "name": "C Jerk Limit",
+            "desc": "Sets Jerk Limit in Current Units for C motion (snappiness of accel/decel) ",
+            "abrev": "mjC",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "Standard Switch",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "Nrm Open Limit"
-               },
-               {
-                  "value": "2",
-                  "desc": "Nrm Closed Limit"
-               },
-               {
-                  "value": "3",
-                  "desc": "Nrm Open Stop"
-               },
-               {
-                  "value": "4",
-                  "desc": "Nrm Closed Stop"
-               }
+            "default": "1000",
+            "sysvar": 146,
+            "range": [
+               "25",
+               "3000"
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "distmc"
          },
          {
-            "name": "Input Switch #6 Mode",
-            "desc": "Set Input Switch #6 as: Standard Input, Normally-Open Limit, Normally-Closed Limit, Normally-Open Stop, or Normally-Closed Stop Switch",
-            "abrev": "sw6",
+            "name": "Manual Keypad XY Jerk Limit",
+            "desc": "Sets the XY Jerk Limit for manual keypad movements",
+            "abrev": "mjKPXY",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "Standard Switch",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "Nrm Open Limit"
-               },
-               {
-                  "value": "2",
-                  "desc": "Nrm Closed Limit"
-               },
-               {
-                  "value": "3",
-                  "desc": "Nrm Open Stop"
-               },
-               {
-                  "value": "4",
-                  "desc": "Nrm Closed Stop"
-               }
+            "default": "75",
+            "sysvar": 148,
+            "range": [
+               25,
+               3000
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "distm"
          },
          {
-            "name": "Input Switch #7 Mode",
-            "desc": "Set Input Switch #7 as: Standard Input, Normally-Open Limit, Normally-Closed Limit, Normally-Open Stop, or Normally-Closed Stop Switch",
-            "abrev": "sw7",
+            "name": "Manual Keypad Z Jerk Limit",
+            "desc": "Sets the Z Jerk Limit for manual keypad movements",
+            "abrev": "mjKPZ",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "Standard Switch",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "Nrm Open Limit"
-               },
-               {
-                  "value": "2",
-                  "desc": "Nrm Closed Limit"
-               },
-               {
-                  "value": "3",
-                  "desc": "Nrm Open Stop"
-               },
-               {
-                  "value": "4",
-                  "desc": "Nrm Closed Stop"
-               }
+            "default": "50",
+            "sysvar": 149,
+            "range": [
+               25,
+               3000
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "distm"
          },
          {
-            "name": "Input Switch #8 Mode",
-            "desc": "Set Input Switch #8 as: Standard Input, Normally-Open Limit, Normally-Closed Limit, Normally-Open Stop, or Normally-Closed Stop Switch",
-            "abrev": "sw8",
+            "name": "Junction Integration Time",
+            "desc": "Sets aggressiveness of cornering - higher values make corners more aggresive",
+            "abrev": "jt",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "Standard Switch",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "Nrm Open Limit"
-               },
-               {
-                  "value": "2",
-                  "desc": "Nrm Closed Limit"
-               },
-               {
-                  "value": "3",
-                  "desc": "Nrm Open Stop"
-               },
-               {
-                  "value": "4",
-                  "desc": "Nrm Closed Stop"
-               }
+            "default": "1.5",
+            "sysvar": 151,
+            "range": [
+               ".5",
+               "3"
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "sng"
          },
          {
-            "name": "Input Switch #9 Mode",
-            "desc": "Set Input Switch #9 as: Standard Input, Normally-Open Limit, Normally-Closed Limit, Normally-Open Stop, or Normally-Closed Stop Switch",
-            "abrev": "sw9",
+            "name": "Chordal Tolerance",
+            "desc": "Sets the chordal tolerance for cornering - higher values allow more deviation from the path",
+            "abrev": "ct",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "Standard Switch",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "Nrm Open Limit"
-               },
-               {
-                  "value": "2",
-                  "desc": "Nrm Closed Limit"
-               },
-               {
-                  "value": "3",
-                  "desc": "Nrm Open Stop"
-               },
-               {
-                  "value": "4",
-                  "desc": "Nrm Closed Stop"
-               }
+            "default": "0.001",
+            "sysvar": 152,
+            "range": [
+               "0.0005",
+               "0.1"
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "sng"
+         }
+      ]
+   },
+   "VS": {
+      "cmd": "VS",
+      "name": "Values for Speeds",
+      "params": [
+         {
+            "name": "XY Move Speed",
+            "desc": "Move (Cutting) Speed in Current Units for XY Table Movements ",
+            "abrev": "msXY",
+            "typeext": 0,
+            "disptype": "1",
+            "default": "3",
+            "sysvar": 121,
+            "range": [
+               ".05",
+               "12"
+            ],
+            "type": "distm"
          },
          {
-            "name": "Input Switch #10 Mode",
-            "desc": "Set Input Switch #10 as: Standard Input, Normally-Open Limit, Normally-Closed Limit, Normally-Open Stop, or Normally-Closed Stop Switch",
-            "abrev": "sw10",
+            "name": "Y Move Speed",
+            "desc": "[LINKED TO XY Move Speed; automatically set to XY Move Speed]",
+            "abrev": "msY",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "Standard Switch",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "Nrm Open Limit"
-               },
-               {
-                  "value": "2",
-                  "desc": "Nrm Closed Limit"
-               },
-               {
-                  "value": "3",
-                  "desc": "Nrm Open Stop"
-               },
-               {
-                  "value": "4",
-                  "desc": "Nrm Closed Stop"
-               }
+            "default": "3",
+            "sysvar": 122,
+            "range": [
+               ".05",
+               "12"
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "distm"
          },
          {
-            "name": "Input Switch #11 Mode",
-            "desc": "Set Input Switch #11 as: Standard Input, Normally-Open Limit, Normally-Closed Limit, Normally-Open Stop, or Normally-Closed Stop Switch",
-            "abrev": "sw11",
+            "name": "Z Move Speed",
+            "desc": "Move (Cutting) Speed in Current Units for Z Axis Movements ",
+            "abrev": "msZ",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "Standard Switch",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "Nrm Open Limit"
-               },
-               {
-                  "value": "2",
-                  "desc": "Nrm Closed Limit"
-               },
-               {
-                  "value": "3",
-                  "desc": "Nrm Open Stop"
-               },
-               {
-                  "value": "4",
-                  "desc": "Nrm Closed Stop"
-               }
+            "default": "1",
+            "sysvar": 123,
+            "range": [
+               ".05",
+               "10"
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "distm"
          },
          {
-            "name": "Input Switch #12 Mode",
-            "desc": "Set Input Switch #12 as: Standard Input, Normally-Open Limit, Normally-Closed Limit, Normally-Open Stop, or Normally-Closed Stop Switch",
-            "abrev": "sw12",
+            "name": "A Move Speed",
+            "desc": "Move (Cutting) Speed in Current Units for A Axis Movements ",
+            "abrev": "msA",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "Standard Switch",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "Nrm Open Limit"
-               },
-               {
-                  "value": "2",
-                  "desc": "Nrm Closed Limit"
-               },
-               {
-                  "value": "3",
-                  "desc": "Nrm Open Stop"
-               },
-               {
-                  "value": "4",
-                  "desc": "Nrm Closed Stop"
-               }
+            "default": "1",
+            "sysvar": 124,
+            "range": [
+               "0.01",
+               "5000"
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "distma"
          },
          {
-            "name": "*Output Switch #1 Mode",
-            "desc": "*Spindle or Router #1; leave 0",
-            "abrev": "os1",
+            "name": "B Move Speed",
+            "desc": "Move (Cutting) Speed in Current Units for B Axis [default for Indexer]",
+            "abrev": "msB",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "StdON/FileOFF",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "StdON/NoOFF"
-               },
-               {
-                  "value": "2",
-                  "desc": "StdON/FlStpOFF"
-               },
-               {
-                  "value": "3",
-                  "desc": "AutoON/FileOFF"
-               },
-               {
-                  "value": "4",
-                  "desc": "AutoON/NoOFF"
-               },
-               {
-                  "value": "5",
-                  "desc": "AutoON/FlStpOFF"
-               }
+            "default": "50",
+            "sysvar": 125,
+            "range": [
+               "0.01",
+               "5000"
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "distmb"
          },
          {
-            "name": "*Output Switch #2 Mode",
-            "desc": "*Spindle or Router #2; leave 0",
-            "abrev": "os2",
+            "name": "C Move Speed",
+            "desc": "Move (Cutting) Speed in Current Units for C Axis",
+            "abrev": "msC",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "StdON/FileOFF",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "StdON/NoOFF"
-               },
-               {
-                  "value": "2",
-                  "desc": "StdON/FlStpOFF"
-               },
-               {
-                  "value": "3",
-                  "desc": "AutoON/FileOFF"
-               },
-               {
-                  "value": "4",
-                  "desc": "AutoON/NoOFF"
-               },
-               {
-                  "value": "5",
-                  "desc": "AutoON/FlStpOFF"
-               }
+            "default": "50",
+            "sysvar": 126,
+            "range": [
+               "0.01",
+               "5000"
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "distmc"
          },
          {
-            "name": "Output Switch #3 Mode",
-            "desc": "Setup Output Switch #3: Specify activation: Standard ON (Cmd) or Auto ON (with File or Move); Specify termination: OFF on File End, No OFF, or OFF on File End and Stop Button",
-            "abrev": "os3",
+            "name": "XY Jog Speed",
+            "desc": "Jog (Rapid) Speed in Current Units for X & Y Axis Movements; Do Not Set Above Default Without Safety Precautions!",
+            "abrev": "jsXY",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "StdON/FileOFF",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "StdON/NoOFF"
-               },
-               {
-                  "value": "2",
-                  "desc": "StdON/FlStpOFF"
-               },
-               {
-                  "value": "3",
-                  "desc": "AutoON/FileOFF"
-               },
-               {
-                  "value": "4",
-                  "desc": "AutoON/NoOFF"
-               },
-               {
-                  "value": "5",
-                  "desc": "AutoON/FlStpOFF"
-               }
+            "default": "12",
+            "sysvar": 127,
+            "range": [
+               ".05",
+               "30"
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "distm"
          },
          {
-            "name": "Output Switch #5 Mode",
-            "desc": "Setup Output Switch #5: Specify activation: Standard ON (Cmd) or Auto ON (with File or Move); Specify termination: OFF on File End, No OFF, or OFF on File End and Stop Button",
-            "abrev": "os5",
+            "name": "Y Jog Speed",
+            "desc": "[LINKED TO XY Jog Speed; automatically set to XY Jog Speed].",
+            "abrev": "jsY",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "StdON/FileOFF",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "StdON/NoOFF"
-               },
-               {
-                  "value": "2",
-                  "desc": "StdON/FlStpOFF"
-               },
-               {
-                  "value": "3",
-                  "desc": "AutoON/FileOFF"
-               },
-               {
-                  "value": "4",
-                  "desc": "AutoON/NoOFF"
-               },
-               {
-                  "value": "5",
-                  "desc": "AutoON/FlStpOFF"
-               }
+            "default": "12",
+            "sysvar": 128,
+            "range": [
+               ".05",
+               "30"
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "distm"
          },
          {
-            "name": "Output Switch #6 Mode",
-            "desc": "Setup Output Switch #6: Specify activation: Standard ON (Cmd) or Auto ON (with File or Move); Specify termination: OFF on File End, No OFF, or OFF on File End and Stop Button",
-            "abrev": "os6",
+            "name": "Z Jog Speed",
+            "desc": "Jog (Rapid) Speed in Current Units for Z Axis Movements ",
+            "abrev": "jsZ",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "StdON/FileOFF",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "StdON/NoOFF"
-               },
-               {
-                  "value": "2",
-                  "desc": "StdON/FlStpOFF"
-               },
-               {
-                  "value": "3",
-                  "desc": "AutoON/FileOFF"
-               },
-               {
-                  "value": "4",
-                  "desc": "AutoON/NoOFF"
-               },
-               {
-                  "value": "5",
-                  "desc": "AutoON/FlStpOFF"
-               }
+            "default": "3",
+            "sysvar": 129,
+            "range": [
+               ".05",
+               "20"
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "distm"
          },
          {
-            "name": "Output Switch #7 Mode",
-            "desc": "Setup Output Switch #7: Specify activation: Standard ON (Cmd) or Auto ON (with File or Move); Specify termination: OFF on File End, No OFF, or OFF on File End and Stop Button",
-            "abrev": "os7",
+            "name": "A Jog Speed",
+            "desc": "Jog (Rapid) Speed in Current Units for A Axis Movements ",
+            "abrev": "jsA",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "StdON/FileOFF",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "StdON/NoOFF"
-               },
-               {
-                  "value": "2",
-                  "desc": "StdON/FlStpOFF"
-               },
-               {
-                  "value": "3",
-                  "desc": "AutoON/FileOFF"
-               },
-               {
-                  "value": "4",
-                  "desc": "AutoON/NoOFF"
-               },
-               {
-                  "value": "5",
-                  "desc": "AutoON/FlStpOFF"
-               }
+            "default": "3",
+            "sysvar": 130,
+            "range": [
+               "0.01",
+               "5000"
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "distma"
          },
          {
-            "name": "Output Switch #8 Mode",
-            "desc": "Setup Output Switch #8: Specify activation: Standard ON (Cmd) or Auto ON (with File or Move); Specify termination: OFF on File End, No OFF, or OFF on File End and Stop Button",
-            "abrev": "os8",
+            "name": "B Jog Speed",
+            "desc": "Jog (Rapid) Speed in Current Units for B Axis Movements [default for Indexer] ",
+            "abrev": "jsB",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "StdON/FileOFF",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "StdON/NoOFF"
-               },
-               {
-                  "value": "2",
-                  "desc": "StdON/FlStpOFF"
-               },
-               {
-                  "value": "3",
-                  "desc": "AutoON/FileOFF"
-               },
-               {
-                  "value": "4",
-                  "desc": "AutoON/NoOFF"
-               },
-               {
-                  "value": "5",
-                  "desc": "AutoON/FlStpOFF"
-               }
+            "default": "100",
+            "sysvar": 131,
+            "range": [
+               "0.01",
+               "5000"
             ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "distmb"
          },
          {
-            "name": "Output Switch #9 Mode",
-            "desc": "Setup Output Switch #9: Specify activation: Standard ON (Cmd) or Auto ON (with File or Move); Specify termination: OFF on File End, No OFF, or OFF on File End and Stop Button",
-            "abrev": "os9",
+            "name": "C Jog Speed",
+            "desc": "Jog (Rapid) Speed in Current Units for C Axis Movements ",
+            "abrev": "jsC",
             "typeext": 0,
             "disptype": "1",
-            "default": "0",
-            "default_desc": "StdON/FileOFF",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "StdON/NoOFF"
-               },
-               {
-                  "value": "2",
-                  "desc": "StdON/FlStpOFF"
-               },
-               {
-                  "value": "3",
-                  "desc": "AutoON/FileOFF"
-               },
-               {
-                  "value": "4",
-                  "desc": "AutoON/NoOFF"
-               },
-               {
-                  "value": "5",
-                  "desc": "AutoON/FlStpOFF"
-               }
+            "default": "100",
+            "sysvar": 132,
+            "range": [
+               "0.01",
+               "5000"
             ],
-            "sysvar": "0",
-            "type": "opt"
-         },
-         {
-            "name": "Output Switch #10 Mode",
-            "desc": "Setup Output Switch #10: Specify activation: Standard ON (Cmd) or Auto ON (with File or Move); Specify termination: OFF on File End, No OFF, or OFF on File End and Stop Button",
-            "abrev": "os10",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "0",
-            "default_desc": "StdON/FileOFF",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "StdON/NoOFF"
-               },
-               {
-                  "value": "2",
-                  "desc": "StdON/FlStpOFF"
-               },
-               {
-                  "value": "3",
-                  "desc": "AutoON/FileOFF"
-               },
-               {
-                  "value": "4",
-                  "desc": "AutoON/NoOFF"
-               },
-               {
-                  "value": "5",
-                  "desc": "AutoON/FlStpOFF"
-               }
-            ],
-            "sysvar": "0",
-            "type": "opt"
-         },
-         {
-            "name": "Output Switch #11 Mode",
-            "desc": "Setup Output Switch #11: Specify activation: Standard ON (Cmd) or Auto ON (with File or Move); Specify termination: OFF on File End, No OFF, or OFF on File End and Stop Button",
-            "abrev": "os11",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "0",
-            "default_desc": "StdON/FileOFF",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "StdON/NoOFF"
-               },
-               {
-                  "value": "2",
-                  "desc": "StdON/FlStpOFF"
-               },
-               {
-                  "value": "3",
-                  "desc": "AutoON/FileOFF"
-               },
-               {
-                  "value": "4",
-                  "desc": "AutoON/NoOFF"
-               },
-               {
-                  "value": "5",
-                  "desc": "AutoON/FlStpOFF"
-               }
-            ],
-            "sysvar": "0",
-            "type": "opt"
-         },
-         {
-            "name": "Output Switch #12 Mode",
-            "desc": "Setup Output Switch #12: Specify activation: Standard ON (Cmd) or Auto ON (with File or Move); Specify termination: OFF on File End, No OFF, or OFF on File End and Stop Button",
-            "abrev": "os12",
-            "typeext": 0,
-            "disptype": "1",
-            "default": "0",
-            "default_desc": "StdON/FileOFF",
-            "opts": [
-               {
-                  "value": "1",
-                  "desc": "StdON/NoOFF"
-               },
-               {
-                  "value": "2",
-                  "desc": "StdON/FlStpOFF"
-               },
-               {
-                  "value": "3",
-                  "desc": "AutoON/FileOFF"
-               },
-               {
-                  "value": "4",
-                  "desc": "AutoON/NoOFF"
-               },
-               {
-                  "value": "5",
-                  "desc": "AutoON/FlStpOFF"
-               }
-            ],
-            "sysvar": "0",
-            "type": "opt"
+            "type": "distmc"
          }
       ]
    },
    "VO": {
       "cmd": "VO",
-      "name": "temporary tool Offset",
+      "name": "Values for temporary tool Offset",
       "params": [
          {
             "name": "Activate Tool Offset",
@@ -5303,7 +3743,7 @@
                }
             ],
             "sysvar": "0",
-            "type": "distm"
+            "type": "ck"
          },
          {
             "name": "Offset Distance X",
@@ -5345,7 +3785,7 @@
                null,
                null
             ],
-            "type": "dista"
+            "type": "distm"
          },
          {
             "name": "Offset Distance A",
@@ -5359,7 +3799,7 @@
                null,
                null
             ],
-            "type": "distb"
+            "type": "distma"
          },
          {
             "name": "Offset Distance B",
@@ -5373,7 +3813,7 @@
                null,
                null
             ],
-            "type": "distb"
+            "type": "distmb"
          },
          {
             "name": "Offset Distance C",
@@ -5387,122 +3827,9 @@
                null,
                null
             ],
-            "type": "int"
+            "type": "distmc"
          }
       ]
-   },
-   "UL": {
-      "cmd": "UL",
-      "name": "List current variables"
-   },
-   "UV": {
-      "cmd": "UV",
-      "name": "view Values and settings"
-   },
-   "UR": {
-      "cmd": "UR",
-      "name": "Reset default Settings, load a Custom Setting File, or clear System Log"
-   },
-   "US": {
-      "cmd": "US",
-      "name": "Save current Settings to a Custom Settings File ",
-      "params": [
-         {
-            "name": "New settings file",
-            "desc": "Create a custom file with all current settings; can be run like Part File to re-establish current settings",
-            "abrev": "fNm",
-            "typeext": 0,
-            "default": "CustomSettings.sbd",
-            "sysvar": 0,
-            "range": [
-               null,
-               null
-            ],
-            "type": "partfile"
-         }
-      ]
-   },
-   "UZ": {
-      "cmd": "UZ",
-      "name": "Zero ALL Current Locations and Table Base Coordinates"
-   },
-   "UD": {
-      "cmd": "UD",
-      "name": "Diagnostic information"
-   },
-   "UT": {
-      "cmd": "UT",
-      "name": "notes on diagnosTic information"
-   },
-   "UI": {
-      "cmd": "UI",
-      "name": "Install Control Box Firmware"
-   },
-   "TR": {
-      "cmd": "TR",
-      "name": "Tool for Spindle RPM Control",
-      "params": [
-         {
-            "name": "New RPM",
-            "desc": "New Spindle Speed in RPM",
-            "abrev": "spS",
-            "typeext": 2,
-            "default": "",
-            "sysvar": "0",
-            "range": [
-               "500",
-               "30,000"
-            ],
-            "type": "sng"
-         },
-         {
-            "name": "Spindle Number",
-            "desc": "If more than one spindle, specify spindle number",
-            "abrev": "sNum",
-            "typeext": 2,
-            "default": "1",
-            "sysvar": "0",
-            "range": [
-               "1",
-               "2"
-            ],
-            "type": "sng"
-         },
-         {
-            "name": "Spindle Option 1",
-            "desc": "Unused",
-            "abrev": "",
-            "typeext": 2,
-            "default": "",
-            "sysvar": "0",
-            "type": "opt"
-         },
-         {
-            "name": "Spindle Option 2",
-            "desc": "Unused",
-            "abrev": "sOpt",
-            "typeext": 2,
-            "default": "",
-            "sysvar": "0",
-            "type": "opt"
-         }
-      ]
-   },
-   "DE": {
-      "cmd": "DE",
-      "name": "Design with Inventables' EASEL"
-   },
-   "DA": {
-      "cmd": "DA",
-      "name": "... get info on EASEL and Inventables; using with Fabmo ...?"
-   },
-   "DT": {
-      "cmd": "DT",
-      "name": "Design with Autodesk's TinkerCAD"
-   },
-   "HS": {
-      "cmd": "HS",
-      "name": "SAFETY !"
    },
    "HQ": {
       "cmd": "HQ",

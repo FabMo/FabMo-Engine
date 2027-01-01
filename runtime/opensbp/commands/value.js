@@ -31,8 +31,7 @@ exports.VC = function (args, callback) {
         //Safe Z Pull Up
         sbp_values.safeZpullUp = args[3];
     }
-    //	if (args[4] !== undefined) { 	// Plunge Direction
-    //	}
+    // args[4] = Plunge Direction (obsolete)
     if (args[5] !== undefined) {
         // % Pocket Overlap for CR and CG commands
         sbp_values.pocketOverlap = args[5];
@@ -41,11 +40,12 @@ exports.VC = function (args, callback) {
         // Safe A Pull Up
         sbp_values.safeApullUp = args[6];
     }
-    // args[7] = triggeredOutput		// triggered output switch
-    // args[8] = triggerONthreshold		// trigger ON threshold
-    // args[9] = triggerOFFthreshold	// trigger OFF threshold
-    // args[10] = vertAxisMonitor		// vertical axis monitored
-    // args[11] = triggerOutputNum		// triggered output switch #
+    // Not implemented (these are notes, not code -- as code they throw and VC fails):
+    //   args[7]  triggered output switch
+    //   args[8]  trigger ON threshold
+    //   args[9]  trigger OFF threshold
+    //   args[10] vertical axis monitored
+    //   args[11] triggered output switch #
 
     // eslint-disable-next-line no-unused-vars
     config.opensbp.setMany(sbp_values, function (err, values) {
@@ -54,274 +54,208 @@ exports.VC = function (args, callback) {
     });
 };
 
-exports.VD = function (args, callback) {
-    // For all axes - the values are:
-    //    0=Disable; 1=Standard Mode; 2=Inhibited; 3=Radius Mode
-    // XYZ Unit type
-    if (args[2] !== undefined) {
-        log.debug("VD:Current X = " + this.cmd_posx);
-        log.debug("VD:Current Y = " + this.cmd_posy);
-        log.debug("VD:Current Z = " + this.cmd_posz);
+exports.VL = function (args, callback) {
+    // Parameters, and where each value lives (sysvar number in parentheses):
+    //   1-12  table limits, low then high, for X, Y, Z, A, B, C   (101-112)  machine config "envelope"
+    //   13    software limit checking, 1 = on, 0 = off            (48)       machine config "softlimits_on"
+    //   14    number of axes to check                             (49)       machine config "num_axes_to_check"
+    // A parameter left out is left alone.
+    //
+    // The limits are machine settings (the same ones as on the configuration page), not G2
+    // settings: they are stored right away, and config.machine.update passes the X, Y and Z
+    // limits on to G2 as its travel limits (sendEnvelopeToDriver). Nothing here is for the file
+    // only, so there is nothing for SV to store and nothing put back when the file ends.
+    //
+    // Headless simulation (gcode preview, bounds check) has no machine: nothing is stored.
+    var keys = ["xmin", "xmax", "ymin", "ymax", "zmin", "zmax", "amin", "amax", "bmin", "bmax", "cmin", "cmax"];
+    var envelope = {};
+    var machine_values = {};
 
-        var setting = require("./setting");
-        // VD uses 0=inches, 1=mm — SU accepts "0" and "1" for the same mapping
-        setting.SU.call(this, [String(args[2])], function (err) {
+    keys.forEach(function (key, i) {
+        if (args[i] !== undefined) {
+            envelope[key] = args[i];
+        }
+    });
+    if (Object.keys(envelope).length > 0) {
+        machine_values.envelope = envelope;
+    }
+    // Software Limit Checking ON/OFF
+    if (args[12] !== undefined) {
+        machine_values.softlimits_on = parseFloat(args[12]) !== 0;
+    }
+    // Number of Axes to Check
+    if (args[13] !== undefined) {
+        machine_values.num_axes_to_check = args[13];
+    }
+
+    if (!this.machine || Object.keys(machine_values).length === 0) {
+        return callback();
+    }
+    // "force" (last argument): a tool set up before the A, B, C limits and the number of axes
+    // were kept here has no place for them yet; without it they would be silently dropped.
+    config.machine.update(
+        machine_values,
+        function (err) {
             if (err) {
-                log.error("VD: Error changing units: " + err);
+                log.error("VL: could not store limits: " + err);
                 return callback(err);
             }
-            log.debug("VD:Converted X = " + this.cmd_posx);
-            log.debug("VD:Converted Y = " + this.cmd_posy);
-            log.debug("VD:Converted Z = " + this.cmd_posz);
+            log.debug("VL-machine_values = " + JSON.stringify(machine_values));
             callback();
-        }.bind(this));
-    } else {
-        callback();
-    }
+        },
+        true,
+    );
 };
 
-exports.VI = async function (args, callback) {
-    var g2_VI = {};
-
-    // Driver 1 Channel
-    if (args[0] !== undefined) {
-        var res1 = "xyzabcXYZABC".indexOf(String(args[0]));
-        if (res1 >= 0 && res1 <= 5) {
-            g2_VI["1ma"] = res1;
-        } else if (res1 >= 6 && res1 <= 11) {
-            g2_VI["1ma"] = res1 - 6;
-        } else {
-            throw new Error("VI-CH1: parameter " + args[0] + " out of range!");
-        }
-    }
-    // Driver 2 Channel
-    if (args[1] !== undefined) {
-        var res2 = "xyzabcXYZABC".indexOf(String(args[1]));
-        if (res2 >= 0 && res2 <= 5) {
-            g2_VI["2ma"] = res2;
-        } else if (res2 >= 6 && res2 <= 11) {
-            g2_VI["2ma"] = res2 - 6;
-        } else {
-            throw new Error("VI-CH1: parameter " + args[1] + " out of range!");
-        }
-    }
-    // Driver 3 Channel
-    if (args[2] !== undefined) {
-        var res3 = "xyzabcXYZABC".indexOf(String(args[2]));
-        if (res3 >= 0 && res3 <= 5) {
-            g2_VI["3ma"] = res3;
-        } else if (res3 >= 6 && res3 <= 11) {
-            g2_VI["3ma"] = res3 - 6;
-        } else {
-            throw new Error("VI-CH1: parameter " + args[2] + " out of range!");
-        }
-    }
-    // Driver 4 Channel
-    if (args[3] !== undefined) {
-        var res4 = "xyzabcXYZABC".indexOf(String(args[3]));
-        if (res4 >= 0 && res4 <= 5) {
-            g2_VI["4ma"] = res4;
-        } else if (res4 >= 6 && res4 <= 11) {
-            g2_VI["4ma"] = res4 - 6;
-        } else {
-            throw new Error("VI-CH1: parameter " + args[3] + " out of range!");
-        }
-    }
-    // Driver 5 Channel
-    if (args[4] !== undefined) {
-        var res5 = "xyzabcXYZABC".indexOf(String(args[4]));
-        if (res5 >= 0 && res5 <= 5) {
-            g2_VI["5ma"] = res5;
-        } else if (res5 >= 6 && res5 <= 11) {
-            g2_VI["5ma"] = res5 - 6;
-        } else {
-            throw new Error("VI-CH1: parameter " + args[4] + " out of range!");
-        }
-    }
-    // Driver 6 Channel
-    if (args[5] !== undefined) {
-        var res6 = "xyzabcXYZABC".indexOf(String(args[5]));
-        if (res6 >= 0 && res6 <= 5) {
-            g2_VI["6ma"] = res6;
-        } else if (res6 >= 6 && res6 <= 11) {
-            g2_VI["6ma"] = res6 - 6;
-        } else {
-            throw new Error("VI-CH1: parameter " + args[5] + " out of range!");
-        }
-    }
-    try {
-        await config.driver.setManyWrapper(g2_VI);
-        callback();
-    } catch (error) {
-        callback(error);
-    }
-};
-
-exports.VL = async function (args, callback) {
-    var g2_VL = {};
-
-    // X - Low Limit
-    if (args[0] !== undefined) {
-        g2_VL.xtn = args[0];
-    }
-    // X - High Limit
-    if (args[1] !== undefined) {
-        g2_VL.xtm = args[1];
-    }
-    // Y - Low Limit
-    if (args[2] !== undefined) {
-        g2_VL.ytn = args[2];
-    }
-    // Y - High Limit
-    if (args[3] !== undefined) {
-        g2_VL.ytm = args[3];
-    }
-    // Z - Low Limit
-    if (args[4] !== undefined) {
-        g2_VL.ztn = args[4];
-    }
-    // Z - High Limit
-    if (args[5] !== undefined) {
-        g2_VL.ztm = args[5];
-    }
-    // A - Low Limit
-    if (args[6] !== undefined) {
-        g2_VL.atn = args[6];
-    }
-    // A - High Limit
-    if (args[7] !== undefined) {
-        g2_VL.atm = args[7];
-    }
-    // B - Low Limit
-    if (args[9] !== undefined) {
-        g2_VL.btn = args[9];
-    }
-    // B - High Limit
-    if (args[10] !== undefined) {
-        g2_VL.btm = args[10];
-    }
-    // C - Low Limit
-    if (args[12] !== undefined) {
-        g2_VL.ctn = args[12];
-    }
-    // C - High Limit
-    if (args[13] !== undefined) {
-        g2_VL.ctm = args[13];
-    }
-
-    try {
-        await config.driver.setManyWrapper(g2_VL);
-        callback();
-    } catch (error) {
-        callback(error);
-    }
-};
 exports.VN = function (args, callback) {
-    // args[0]: Limits on/off — 1=on, 0=off
+    // args[0]: Hardware Limits on/off — 1=on, 0=off
     // Transient change: stored on runtime for SV to persist later (like movespeed_xy/VS)
     if (args[0] !== undefined) {
         var limits_on = parseFloat(args[0]) !== 0;
         this.limits_on = limits_on;
-        // Send live to G2 (transient — restoreDriverState will reset unless SV is called)
-        this.machine.driver.command({ lim: limits_on ? 1 : 0 });
+        // G2's "lim" flag does nothing in our firmware; the real on/off is the input action
+        // (feedhold vs none) on every input assigned "limit". Transient: restoreDriverState
+        // reverts it at file end unless SV persists limits_on to machine.json.
+        if (this.machine) {
+            this.machine.limitsOverride = limits_on;
+        }
+        config.machine.applyLimitInputActions(limits_on);
     }
     // REST OF INPUT DEFINITION for OpenSBP
+    // args[1]: potential Switch 4 Type
+    // args[2]: potential Laser Control
+    // args[3]: BEGINNING OF INPUT DEFS
+    // args[4]: unused for now
+    // args[5]: unused for now
+    // args[6]: unused for now
+    // args[7]: unused for now
+    // args[8]: unused for now
+    // args[9]: unused for now
+    // args[10]: unused for now
+    // args[11]: unused for now
+    // args[12]: unused for now
+    // args[13]: unused for now
+    // args[14]: unused for now
+    // args[15]: BEGINNING OF OUTPUT DEFS
+    // continue ...
+    // end unused args
     callback();
 };
 
 exports.VR = function (args, callback) {
-    // XY Move Ramp Speed
+    // Parameters, and where each value lives (sysvar number in parentheses):
+    //   1-6   max jerk X(Y), Y, Z, A, B, C   (141-146)  runtime fields -> G2 now; SV saves to opensbp config
+    //   7-8   keypad (manual) jerk XY, Z     (148-149)  machine config "manual" (read on entering the keypad)
+    //   9-10  junction time, chordal tol.    (151-152)  runtime fields -> G2 now; SV saves to driver config
+    // A parameter left out is left alone.
+    //
+    // Like the speeds (MS/VS), the jerk, jt and ct values are changed for the file only: when the
+    // file ends machine.restoreDriverState puts the stored values back in G2, unless SV has stored
+    // the new ones. (The Console adds SV to a VR entered at the command line.)
+    // The keypad jerks are not used while a file runs, so they are stored right away.
+    //
+    // Headless simulation (gcode preview, bounds check) has no machine: nothing is sent or stored.
+    var driver = this.machine && this.machine.driver;
+
+    // X(Y) Jerk Limit
+    // For present purposes the X value is the XY value: an X assignment sets Y as well.
     if (args[0] !== undefined) {
         this.maxjerk_xy = args[0];
-        this.machine.driver.command({ xjm: this.maxjerk_xy });
-        this.machine.driver.command({ yjm: this.maxjerk_xy });
+        this.maxjerk_y = args[0];
+        if (driver) {
+            driver.command({ xjm: this.maxjerk_xy });
+            driver.command({ yjm: this.maxjerk_xy });
+        }
     }
-    // Z Move Ramp Speed = args[0];
+    // Y Jerk Limit -- kept as a separate parameter for potential future use; not sent to G2
     if (args[1] !== undefined) {
-        this.maxjerk_z = args[1];
-        this.machine.driver.command({ zjm: this.maxjerk_z });
+        this.maxjerk_y = args[1];
     }
-    // A Move Ramp Speed
+    // Z Jerk Limit
     if (args[2] !== undefined) {
-        this.maxjerk_a = args[2];
-        this.machine.driver.command({ ajm: this.maxjerk_a });
+        this.maxjerk_z = args[2];
+        if (driver) driver.command({ zjm: this.maxjerk_z });
     }
-    // B Move Ramp Speed
+    // A Jerk Limit
     if (args[3] !== undefined) {
-        this.maxjerk_b = args[3];
-        this.machine.driver.command({ bjm: this.maxjerk_b });
+        this.maxjerk_a = args[3];
+        if (driver) driver.command({ ajm: this.maxjerk_a });
     }
-    // C Move Ramp Speed
+    // B Jerk Limit
     if (args[4] !== undefined) {
-        this.maxjerk_c = args[4];
-        this.machine.driver.command({ cjm: this.maxjerk_c });
+        this.maxjerk_b = args[4];
+        if (driver) driver.command({ bjm: this.maxjerk_b });
     }
-    // [JT] Junction Integration Time
+    // C Jerk Limit
     if (args[5] !== undefined) {
-        this.jt = args[5];
-        this.machine.driver.command({ jt: this.jt });
+        this.maxjerk_c = args[5];
+        if (driver) driver.command({ cjm: this.maxjerk_c });
+    }
+
+    // [JT] Junction Integration Time
+    if (args[8] !== undefined) {
+        this.jt = args[8];
+        if (driver) driver.command({ jt: this.jt });
     }
     // [CT] Chordal Tolerance
-    if (args[6] !== undefined) {
-        this.chordalTol = args[6];
-        this.machine.driver.command({ ct: this.chordalTol });
+    if (args[9] !== undefined) {
+        this.chordalTol = args[9];
+        if (driver) driver.command({ ct: this.chordalTol });
     }
-    callback();
+
+    // XY and Z Jerk Limits for the Manual Keypad
+    // These are machine config values, not G2 settings: the manual runtime sends them to G2
+    // each time the keypad is entered.
+    var manual = {};
+    if (args[6] !== undefined) {
+        manual.xy_jerk = args[6];
+    }
+    if (args[7] !== undefined) {
+        manual.z_jerk = args[7];
+    }
+    if (!this.machine || Object.keys(manual).length === 0) {
+        return callback();
+    }
+    config.machine.update({ manual: manual }, function (err) {
+        if (err) {
+            log.error("VR: could not store keypad jerk: " + err);
+        }
+        callback();
+    });
 };
 
 exports.VS = function (args) {
-    //Set XY move speed
+    // VS is the full form of MS and JS, with the Y place holders that those two leave out:
+    //   1-6    move speed XY, Y, Z, A, B, C   (system variables 121-126)
+    //   7-12   jog speed  XY, Y, Z, A, B, C   (127-132)
+    // The work is done by MS and JS, so the three commands cannot drift apart. As with the jerk
+    // values (VR), an XY value sets Y as well; a Y value alone is kept but has no effect on motion.
+    // Speeds are changed for the file only unless stored with SV.
+    //
+    // THE POINT OF VS IN A FILE: it changes move speed without breaking the stack, so motion does
+    // not ramp down to a stop at the change (MS and JS do stop). That is why this handler takes no
+    // callback - a handler with one is stack-breaking (see _breaksStack) - and why it must stay
+    // synchronous. Move speeds need nothing from G2: they ride on the moves that follow as F words.
+    // Jog speeds are different: they are G2 settings (xvm...), and G2 acts on a setting ahead of
+    // moves still queued. So a VS that gives a jog speed DOES break the stack; _breaksStack makes
+    // that exception, and the machine has stopped by the time we get here.
+    var move = require("./move");
+    var jog = require("./jog");
+    var nothing = function () {};
+
+    // MS and JS call back at once, before returning
+    move.MS.call(this, [args[0], args[2], args[3], args[4], args[5]], nothing);
     if (args[0] !== undefined) {
-        this.movespeed_xy = args[0];
+        this.movespeed_y = args[0];
     }
-    //Set Z move speed
     if (args[1] !== undefined) {
-        this.movespeed_z = args[1];
+        this.movespeed_y = args[1];
     }
-    //Set A move speed
-    if (args[2] !== undefined) {
-        this.movespeed_a = args[2];
-    }
-    //Set B move speed
-    if (args[3] !== undefined) {
-        this.movespeed_b = args[3];
-    }
-    //Set C move speed
-    if (args[4] !== undefined) {
-        this.movespeed_c = args[4];
-    }
-    //Set XY jog speed
-    if (args[5] !== undefined) {
-        this.jogspeed_xy = args[5];
-    }
-    //Set Z jog speed
+    jog.JS.call(this, [args[6], args[8], args[9], args[10], args[11]], nothing);
     if (args[6] !== undefined) {
-        this.jogspeed_z = args[6];
+        this.jogspeed_y = args[6];
     }
-    //Set A jog speed
     if (args[7] !== undefined) {
-        this.jogspeed_a = args[7];
-    }
-    //Set B jog speed
-    if (args[8] !== undefined) {
-        this.jogspeed_b = args[8];
-    }
-    //Set C jog speed
-    if (args[9] !== undefined) {k
-        this.jogspeed_c = args[9];
-    }
-
-    this.vs_change = 1;
-};
-
-exports.VU = async function (args, callback) {
-    var g2_VU = {};
-    g2_VU[args[0]] = args[1];
-    try {
-        await config.driver.setManyWrapper(g2_VU);
-        callback();
-    } catch (error) {
-        callback(error);
+        this.jogspeed_y = args[7];
     }
 };
-

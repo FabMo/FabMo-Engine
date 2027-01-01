@@ -29,6 +29,7 @@ var FabMoUI = require("./libs/fabmoui.js");
 var Keyboard = require("./libs/keyboard.js");
 var Keypad = require("./libs/keypad.js");
 var KeypadOrientation = require("./libs/keypad_orientation.js");
+var StepLadder = require("./libs/stepladder.js");
 
 var keypad, keyboard;
 
@@ -64,10 +65,44 @@ var supportsTouch = "ontouchstart" in window || navigator.msMaxTouchPoints;
 
 // Initial read of engine configuration
 
+// Operator accounts get a locked-down shell: the Console app, the manual
+// keypad, the Job Manager and (from the Job Manager) the Previewer. The menu
+// entries below are hidden for operators — and the
+// server refuses every settings-changing route for their session, so this
+// is presentation on top of real enforcement, not the enforcement itself.
+var OPERATOR_HIDDEN_MENU = [
+    '#left-menu a[href="#/app/editor"]',
+    '#left-menu a[href="#/app/macros"]',
+    '#left-menu a[href="#/app/apps"]',
+    '#left-menu a[href="#/app/video"]',
+    '#left-menu a[href="#/app/config"]',
+    "#left-menu #icon_calculator",
+].join(",");
+
+function applyUserRole(user) {
+    var role = user ? user.role || (user.isAdmin ? "admin" : "user") : null;
+    window.fabmoUserRole = role;
+    var operator = role === "operator";
+    $("body").toggleClass("operator-mode", operator);
+    $(OPERATOR_HIDDEN_MENU).closest("li").toggle(!operator);
+}
+
 // check user
 engine.getCurrentUser(function (err, user) {
     if (user === undefined) {
-        window.location.href = "#/authentication";
+        // Only navigate if we're not already there. iOS Safari treats
+        // assigning the URL the page is already on (same hash) as a full
+        // page load, not a no-op — so an unguarded assignment here reloaded
+        // the logged-out dashboard forever.
+        if (window.location.hash !== "#/authentication") {
+            window.location.href = "#/authentication";
+        }
+    } else {
+        applyUserRole(user);
+        // Offer the browser's clock to the tool only once someone is logged
+        // in. This used to run unconditionally at load, so every visit to
+        // the login page set the machine's clock.
+        engine.sendTime();
     }
 });
 
@@ -397,7 +432,8 @@ function checkAuthenticationStatus(forceCheck = false) {
         
         if (err || user === undefined || user === null) {
             // console.log("DEBUG: User not authenticated, showing login");
-            
+            applyUserRole(null);
+
             // Clear any cached authentication state
             sessionStorage.removeItem('fabmo_authenticated');
             localStorage.removeItem('fabmo_authenticated');
@@ -412,6 +448,7 @@ function checkAuthenticationStatus(forceCheck = false) {
             }
         } else {
             // console.log("DEBUG: User authenticated:", user.username);
+            applyUserRole(user);
             sessionStorage.setItem('fabmo_authenticated', 'true');
         }
     });
@@ -647,6 +684,9 @@ engine.getVersion(function (err, version) {
                 }
             });
 
+            // "Remote support is open" marker (see support_banner.js)
+            require("./support_banner.js").init(dashboard);
+
             // Pendant joystick direction indicator (keypad center cell).
             // The pendant adapter publishes post-deadzone deflection on each
             // perceptible change; we just translate it into the dot's SVG
@@ -683,7 +723,15 @@ engine.getVersion(function (err, version) {
             // PRINT OUTPUT widget — docked in the top bar (detachable later).
             setupPrintWidget(dashboard.engine);
 
-            setLocationDisplays();
+            // setLocationDisplays re-saves the axis-mode config (a nudge to
+            // get every enabled axis onto the DRO). Skip it when nobody is
+            // logged in: the DRO is hidden behind the login page, and a
+            // logged-out page load has no business writing machine config.
+            engine.getCurrentUser(function (err, user) {
+                if (!err && user) {
+                    setLocationDisplays();
+                }
+            });
 
             // Status-handler modals can fire on the very first status event,
             // before the i18n dictionaries arrive (two chained fetches) — and
@@ -762,12 +810,22 @@ engine.getVersion(function (err, version) {
                     $(".modalDim").hide();
                     $(".manual-drive-modal").hide();
                     keyboard.setEnabled(false);
+                    // Kill any live client-side gesture loops (typematic,
+                    // refresh keep-alive) — the server has left manual mode,
+                    // so anything still ticking here is orphaned.
+                    if (typeof keypad !== "undefined" && keypad && keypad.forceStop) {
+                        keypad.forceStop("left_manual_state");
+                    }
+                    if (keyboard && (keyboard.going || keyboard.interval)) {
+                        keyboard.stop();
+                    }
                     // Every keypad close ends up here (the server has left
                     // manual mode), so this is the one spot that reliably
                     // clears SK dialog mode no matter how the modal was
                     // dismissed (X, ESC, click-outside, iframe blur, or a
                     // server-side exit).
                     resetKeypadDialogUI();
+                    refocusAppFrame();
                 }
 
                 syncAuthorizeOverlay(status);
@@ -1213,7 +1271,9 @@ engine.getVersion(function (err, version) {
                     showModalWhenTranslated(function () {
                         return {
                             title: window.t("status.drive_fault_alert.title"),
-                            message: window.t("status.drive_fault_alert.message"),
+                            message:
+                                window.t("status.drive_fault_alert.message") +
+                                resumeRefusedNote(status, "status.resume_refused.drive_fault"),
                             cancelText: window.t("actions.quit_button"),
                             cancel: function () {
                                 interlockDialog = false;
@@ -1236,7 +1296,9 @@ engine.getVersion(function (err, version) {
                     showModalWhenTranslated(function () {
                         return {
                             title: window.t("status.lock.title"),
-                            message: window.t("status.lock.message"),
+                            message:
+                                window.t("status.lock.message") +
+                                resumeRefusedNote(status, "status.resume_refused.stop_input"),
                             cancelText: window.t("actions.quit_button"),
                             cancel: function () {
                                 interlockDialog = false;
@@ -1257,6 +1319,16 @@ engine.getVersion(function (err, version) {
         },
     });
 });
+
+// A Resume the engine refused because the input is still active leaves the
+// machine in the same fault state, so the dialog just comes back. Add a line
+// saying why, or the press looks ignored.
+function resumeRefusedNote(status, key) {
+    if (!status || !status.resumeRefused) {
+        return "";
+    }
+    return "<br><br><strong>" + window.t(key) + "</strong>";
+}
 
 function getManualMoveSpeed(move) {
     var speed_ips = null;
@@ -2051,7 +2123,7 @@ function setupVirtualJoystick(state) {
         var ips = (typeof getManualMoveSpeed === "function" ? getManualMoveSpeed({ axis: "x" }) : null) || 0.1;
         var speed = 60.0 * ips;
         if (currentX === 0 && currentY === 0) {
-            dashboard.engine.manualStop();
+            dashboard.engine.manualStop("release", "joystick");
             return;
         }
         // Always emit X primary, Y secondary (matches F310 — keeps the axis
@@ -2079,11 +2151,21 @@ function setupVirtualJoystick(state) {
     function moveDrag(evt) {
         if (activePointerId === null) return;
         if (evt.pointerId != null && evt.pointerId !== activePointerId) return;
+        // Lost-release backstop: the dragging pointer is moving with no
+        // button down, so its pointerup never reached us. Stop now — the
+        // tick loop would otherwise keep heartbeating a live vector.
+        if (evt.buttons === 0) {
+            console.warn("Joystick: pointer moving with no button down mid-drag - release was lost, stopping");
+            stopDrag(evt, false, "buttons_up");
+            return;
+        }
         if (evt.preventDefault) evt.preventDefault();
         setRatiosFromEvent(evt);
     }
 
-    function stopDrag(evt, silent) {
+    // reason: how the drag ended, for the engine's manual-gesture log
+    // ("release" for a delivered pointerup; anything else is a backstop).
+    function stopDrag(evt, silent, reason) {
         if (activePointerId === null) return;
         if (evt && evt.pointerId != null && evt.pointerId !== activePointerId) return;
         if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
@@ -2098,7 +2180,7 @@ function setupVirtualJoystick(state) {
         dot.setAttribute("cx", "0");
         dot.setAttribute("cy", "0");
         dot.classList.remove("active");
-        if (!silent) dashboard.engine.manualStop();
+        if (!silent) dashboard.engine.manualStop(typeof reason === "string" ? reason : "release", "joystick");
         // Defer clearing the dragging flag so the next inbound pendant
         // update doesn't race the snap-to-center.
         setTimeout(function () { state.dragging = false; }, 100);
@@ -2106,11 +2188,14 @@ function setupVirtualJoystick(state) {
 
     indicator.addEventListener("pointerdown", startDrag);
     indicator.addEventListener("pointermove", moveDrag);
-    indicator.addEventListener("pointerup", stopDrag);
-    indicator.addEventListener("pointercancel", stopDrag);
+    indicator.addEventListener("pointerup", function (evt) { stopDrag(evt); });
+    indicator.addEventListener("pointercancel", function (evt) { stopDrag(evt, false, "pointercancel"); });
+    // Capture taken away (element hidden, another capture, OS gesture): no
+    // further events for this pointer will reach the indicator.
+    indicator.addEventListener("lostpointercapture", function (evt) { stopDrag(evt, false, "lost_pointer_capture"); });
     // Belt-and-braces for the rare case the pointer is released without an
     // event reaching us (e.g. context menu interception).
-    window.addEventListener("blur", function () { stopDrag(null); });
+    window.addEventListener("blur", function () { stopDrag(null, false, "window_blur"); });
 }
 
 function setupKeyboard() {
@@ -2130,14 +2215,19 @@ function setupKeyboard() {
                 move.second_dir * 60.0 * manualSpeedFor(move, getManualMoveSpeed(move) || 0.1)
             );
         } else if (move.axis === "z") {
-            dashboard.engine.manualStart(move.axis, move.dir * 60.0 * manualSpeedFor(move, getManualMoveSpeed(move) / 2 || 0.1));
+            // PgUp/PgDn run at the same speed as the keypad's fast Z buttons
+            // (machine.manual.z_fast_speed), not the XY speed slider.
+            dashboard.engine.manualStart(
+                move.axis,
+                move.dir * 60.0 * manualSpeedFor(move, engine.config.machine.manual.z_fast_speed || 0.1)
+            );
         } else if (move) {
             dashboard.engine.manualStart(move.axis, move.dir * 60.0 * manualSpeedFor(move, getManualMoveSpeed(move) || 0.1));
         }
     });
 
     keyboard.on("stop", function (evt) {
-        dashboard.engine.manualStop();
+        dashboard.engine.manualStop((evt && evt.reason) || "release", "keyboard");
     });
 
     keyboard.on("nudgeCancel", function () {
@@ -2154,10 +2244,13 @@ function setupKeyboard() {
                 60 * speed,
                 nudge.dir * increment,
                 nudge.second_axis,
-                nudge.second_dir * increment
+                nudge.second_dir * increment,
+                { typematic: !!nudge.typematic }
             );
         } else {
-            dashboard.engine.manualMoveFixed(nudge.axis, 60 * speed, nudge.dir * increment);
+            dashboard.engine.manualMoveFixed(nudge.axis, 60 * speed, nudge.dir * increment, null, null, {
+                typematic: !!nudge.typematic,
+            });
         }
     });
 
@@ -2236,16 +2329,16 @@ function setupKeypad() {
             dashboard.engine.manualStart("z", move.dir * 60.0 * manualSpeedFor(move, engine.config.machine.manual.z_fast_speed));
         } else if (move.axis === "z_slow") {
             dashboard.engine.manualStart("z", move.dir * 60.0 * manualSpeedFor(move, engine.config.machine.manual.z_slow_speed));
-        } else if (move.axis === "a_fast") {
-            // A/B have no dedicated manual speeds: fast = the axis jog
-            // (rapid) speed, slow = its normal move speed
-            dashboard.engine.manualStart("a", move.dir * 60.0 * manualSpeedFor(move, engine.config.opensbp.joga_speed));
-        } else if (move.axis === "a_slow") {
-            dashboard.engine.manualStart("a", move.dir * 60.0 * manualSpeedFor(move, engine.config.opensbp.movea_speed));
-        } else if (move.axis === "b_fast") {
-            dashboard.engine.manualStart("b", move.dir * 60.0 * manualSpeedFor(move, engine.config.opensbp.jogb_speed));
-        } else if (move.axis === "b_slow") {
-            dashboard.engine.manualStart("b", move.dir * 60.0 * manualSpeedFor(move, engine.config.opensbp.moveb_speed));
+        } else if (move.axis === "a_fast" || move.axis === "a_slow" || move.axis === "b_fast" || move.axis === "b_slow") {
+            // A/B keypad speeds (machine.manual.a_fast_speed etc.) default
+            // to 0, which means: fast = the axis jog (rapid) speed, slow =
+            // its normal move speed.
+            var abAxis = move.axis.charAt(0);
+            var abFast = move.axis.slice(2) === "fast";
+            var abSpeed =
+                engine.config.machine.manual[abAxis + (abFast ? "_fast_speed" : "_slow_speed")] ||
+                engine.config.opensbp[(abFast ? "jog" : "move") + abAxis + "_speed"];
+            dashboard.engine.manualStart(abAxis, move.dir * 60.0 * manualSpeedFor(move, abSpeed));
         } else if (move) {
             dashboard.engine.manualStart(move.axis, move.dir * 60.0 * manualSpeedFor(move, getManualMoveSpeed(move) || 0.1));
         }
@@ -2253,7 +2346,7 @@ function setupKeypad() {
 
     keypad.on("stop", function (evt) {
         keyPressed = false;
-        dashboard.engine.manualStop();
+        dashboard.engine.manualStop((evt && evt.reason) || "release", "keypad");
     });
 
     keypad.on("nudgeCancel", function () {
@@ -2271,14 +2364,13 @@ function setupKeypad() {
                 60 * speed,
                 nudge.dir * increment,
                 nudge.second_axis,
-                nudge.second_dir * increment
+                nudge.second_dir * increment,
+                { typematic: !!nudge.typematic }
             );
         } else {
-            dashboard.engine.manualMoveFixed(
-                nudge.axis,
-                60 * speed,
-                nudge.dir * increment
-            );
+            dashboard.engine.manualMoveFixed(nudge.axis, 60 * speed, nudge.dir * increment, null, null, {
+                typematic: !!nudge.typematic,
+            });
         }
     });
 
@@ -2373,6 +2465,34 @@ function resetKeypadDialogUI() {
     $(".manual-drive-message").html("");
     $(".manual-drive-message").hide();
     $(".manual-drive-message").removeClass("blinking-text");
+}
+
+// Hand keyboard focus back to the running app when the keypad closes. The
+// click that dismisses the keypad often lands on dashboard chrome (the DRO,
+// the top bar, the dimmed margin), which leaves focus on the dashboard
+// document — and an app that lives on its keyboard (the Console's command
+// line) goes dead until the user clicks back into it. Focusing the iframe's
+// window restores whatever element was active inside the app.
+function refocusAppFrame() {
+    var active = document.activeElement;
+    // Leave focus alone if the user is already in a dashboard field, or a
+    // dashboard dialog is up and wants the keyboard.
+    if (active && $(active).is("input, textarea, select, [contenteditable]") && $(active).is(":visible")) {
+        return;
+    }
+    if ($(".newModal").is(":visible")) {
+        return;
+    }
+    var iframe = document.getElementById("app-iframe");
+    if (!iframe || !iframe.contentWindow || !$(iframe).is(":visible")) {
+        return;
+    }
+    try {
+        iframe.focus();
+        iframe.contentWindow.focus();
+    } catch (e) {
+        // cross-origin or detached frame: nothing to hand focus to
+    }
 }
 
 $(".manual-drive-exit").on("click", function (evt) {
@@ -2517,6 +2637,10 @@ if (slider) {
 
 // Key action from keyboard in Modal Keypad
 $(document).on("keydown", function (e) {
+    // Letter hotkeys must not care about case: with Caps Lock on (or Shift
+    // held) the browser reports "F", not "f", and the hotkey silently died.
+    // Only single characters are folded, so "Escape" etc. are untouched.
+    var hotkey = e.key && e.key.length === 1 ? e.key.toLowerCase() : e.key;
     // escape key press to quit the engine
     if (e.key === "Escape") {
         // Trigger exit any time the modal is visible. Checking modal
@@ -2533,13 +2657,25 @@ $(document).on("keydown", function (e) {
                     console.error("Error in ManualExit:", err);
                 });
         }
-    } else if (e.key === "k" && e.altKey) {
+    } else if (hotkey === "k" && e.altKey) {
         // changed to alt but still not very useful, only working outside iframe
         setUpManual();
         // toggle "Fixed" moves — "d" kept as an alias for SB3 muscle
-        // memory (Fixed "D"istance)
-    } else if (e.key === "f" || e.key === "d") {
-        $(".fixed-switch").trigger("click");
+        // memory (Fixed "D"istance). Only while the keypad is up, nothing is
+        // being typed, and no jog gesture is live: flipping the mode
+        // mid-gesture used to morph a continuous move into a "fixed" one,
+        // whose release path never sends the stop (stuck move).
+    } else if (hotkey === "f" || hotkey === "d") {
+        var typing =
+            document.activeElement &&
+            (document.activeElement.tagName === "INPUT" ||
+                document.activeElement.tagName === "TEXTAREA");
+        var gestureLive =
+            (typeof keyboard !== "undefined" && keyboard && (keyboard.going || keyboard.interval)) ||
+            (typeof keypad !== "undefined" && keypad && (keypad.going || keypad.target));
+        if ($(".manual-drive-modal").is(":visible") && !typing && !gestureLive) {
+            $(".fixed-switch").trigger("click");
+        }
         // increase or decrease speed
     } else if ((e.key === "," || e.key === ".") && e.altKey) {
         // this is the alt+< and alt+> for speed up/dn
@@ -2749,6 +2885,66 @@ $(".fixed-step-value").on("focus", function (e) {
     keyboard.setEnabled(false);
 });
 
+// Each fixed-distance field gets a pair of small on-screen arrows that step
+// it through a ladder of simple sizes (0.001, 0.005, 0.01, 0.05 ...; see
+// libs/stepladder.js). The field stays free entry — the arrows are only a
+// shortcut. They are on-screen buttons, not the keyboard arrows, because the
+// keyboard arrows belong to jogging: they move the tool even while one of
+// these fields has focus.
+//
+// The buttons never take focus (so keyboard jogging carries on as it was)
+// and do not go through the field's "change" handler, which turns keyboard
+// jogging off for typing. The new distance takes effect at once — nudges read
+// engine.config.machine.manual — and is written to the config a beat after
+// the last click, so a run of clicks is one write.
+var FIXED_STEP_FIELDS = {
+    xy: { selector: ".xy-fixed", key: "xy_increment" },
+    z: { selector: ".z-fixed", key: "z_increment" },
+    abc: { selector: ".abc-fixed", key: "abc_increment" },
+};
+var fixedStepSaveTimers = {};
+function stepFixedField(name, dir) {
+    var field = FIXED_STEP_FIELDS[name];
+    var $input = $(field.selector);
+    var driver = (engine.config && engine.config.driver) || {};
+    var ladder = StepLadder.ladderFor(name, dashboard.engine.status.unit, [driver.aam, driver.bam, driver.cam]);
+    var next = StepLadder.step($input.val(), dir, ladder);
+    if (String(next) === $input.val()) {
+        return; // already at that end of the ladder
+    }
+    $input.val(next);
+    if (engine.config && engine.config.machine && engine.config.machine.manual) {
+        engine.config.machine.manual[field.key] = next;
+    }
+    clearTimeout(fixedStepSaveTimers[name]);
+    fixedStepSaveTimers[name] = setTimeout(function () {
+        var manual = {};
+        manual[field.key] = next;
+        dashboard.engine.setConfig({ machine: { manual: manual } }, function (err) {
+            if (err) {
+                console.log(err);
+            }
+        });
+    }, 300);
+}
+Object.keys(FIXED_STEP_FIELDS).forEach(function (name) {
+    var $input = $(FIXED_STEP_FIELDS[name].selector);
+    $input.wrap('<span class="fixed-step-wrap"></span>');
+    var $arrows = $('<span class="fixed-step-arrows"></span>');
+    [1, -1].forEach(function (dir) {
+        $('<button type="button" class="fixed-step-arrow" tabindex="-1"></button>')
+            .addClass(dir > 0 ? "fixed-step-up" : "fixed-step-down")
+            .on("mousedown pointerdown", function (e) {
+                e.preventDefault(); // leave focus where it is
+            })
+            .on("click", function () {
+                stepFixedField(name, dir);
+            })
+            .appendTo($arrows);
+    });
+    $input.after($arrows);
+});
+
 // manual keypad movement
 $(".manual-drive-modal")
     .not(".fixed-step-value")
@@ -2780,7 +2976,7 @@ $(".axi").on("keydown", function (e) {
     if ([8, 9, 13, 27, 46, 110, 190].indexOf(e.keyCode) >= 0 ||
         e.keyCode === 189 || e.keyCode === 109 || // minus key
         (e.keyCode >= 35 && e.keyCode <= 40) ||    // home, end, arrows
-        (e.ctrlKey && (e.key === "a" || e.key === "c" || e.key === "v" || e.key === "x"))) {
+        (e.ctrlKey && ["a", "c", "v", "x"].indexOf((e.key || "").toLowerCase()) >= 0)) {
         return;
     }
     // Allow: digits (top row and numpad)
@@ -3071,6 +3267,26 @@ function setConnectionStrength(level) {
     }
 }
 
+// Put the red X over the connection icon while the tool's wifi is turned off.
+// Asked on load, on reconnect, and when the engine says the wifi was turned on
+// or off ("change" event, topic "wifi"); it does not poll.
+function updateWifiOffMark() {
+    engine.isWifiOn(function (err, wifion) {
+        if (err) {
+            return; // not known; leave the icon as it is
+        }
+        document.getElementById("connection-strength-indicator").classList.toggle("wifi-off", wifion === false);
+    });
+}
+
+engine.on("change", function (topic) {
+    if (topic === "wifi") {
+        updateWifiOffMark();
+    }
+});
+engine.on("connect", updateWifiOffMark);
+updateWifiOffMark();
+
 var signal_window = [];
 signal_window = [3, 3, 3, 3, 3]; // preload circular buffer with 4s
 var err_count = 0;
@@ -3109,8 +3325,6 @@ function ping() {
 
 ping();
 
-engine.sendTime();
-
 function touchScreen() {
     // Removed: applying overflow-y:scroll + -webkit-overflow-scrolling:touch to
     // #app-client-container on narrow touch screens created a UIScrollView whose
@@ -3130,14 +3344,23 @@ $(".icon_sign_out").on("click", function (e) {
         okText: window.t("status.yes"),
         cancelText: window.t("status.no"),
         ok: function () {
-            window.location.href = "#/authentication";
+            // Log out here, explicitly. The login page used to do it as a
+            // side effect of being shown, which meant merely opening a link
+            // ending in #/authentication ended the session.
+            $.ajax({
+                url: "/authentication/logout",
+                complete: function () {
+                    window.location.href = "#/authentication";
+                },
+            });
         },
         cancel: function () {},
     });
 });
 
 // ========================================================================================= CALCULATOR
-// Lightweight calculator modal driven by the sidebar Calculator icon. Backed
+// Lightweight calculator modal driven by the sidebar Calculator icon, and by
+// the single-key "U" shortcut (events.js), which clicks that icon. Backed
 // by POST /eval, which uses the OpenSBP parser + evaluator — so expressions
 // can include the full math library (SIN, SQRT, ROUND, ...), constants (PI),
 // MOD, and references to live variables ($persistent, &temp, %(N), %config.path).
@@ -3157,6 +3380,16 @@ $(".icon_sign_out").on("click", function (e) {
     function closeCalculator() {
         $(".calc-modal").hide();
         $(".calc-modal-dim").hide();
+        // Hand the keyboard back to the app, so that after the "U" shortcut
+        // typing carries on where it was (the Console's command line, ...).
+        try {
+            var appFrame = document.getElementById("app-iframe");
+            if (appFrame && appFrame.contentWindow) {
+                appFrame.contentWindow.focus();
+            }
+        } catch (e) {
+            // no app loaded: nothing to hand back to
+        }
     }
     function insertAtCursor(textarea, insertion) {
         var start = textarea.selectionStart, end = textarea.selectionEnd;

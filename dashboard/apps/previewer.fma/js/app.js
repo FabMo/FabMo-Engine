@@ -42,6 +42,18 @@ var arrangeLoaded = false;  // analysis run for the current file
 var cached_Config = null;
 var cached_Status = null;
 
+// Mirror of runtime/bounds.js:zCeilingActive: a Z limit input is defined and
+// the homing macros have set table-base Z from it since the engine started.
+function zCeilingActive(cfg) {
+  var tv = cfg && cfg.opensbp && cfg.opensbp.tempVariables;
+  if (!tv || !cfg.machine || String(tv.ZTABLEBASESET).toLowerCase() !== 'true') return false;
+  for (var key in cfg.machine) {
+    var role = String(cfg.machine[key]).toLowerCase();
+    if (/^di\d+type$/.test(key) && (role === 'z_limit' || role === 'xyz_limit')) return true;
+  }
+  return false;
+}
+
 function resize() {
   var width = window.innerWidth - 4;
   var fullHeight = window.innerHeight - $('#topbar').height() - 3;
@@ -798,10 +810,18 @@ function nowPreviewJob() {
     else jobID = cookie.get('job-id');
 
     // Run now button
+    // Job _ids are numbers, but the job arg arrives as a number or a string
+    // depending on the launcher (dataset.jobid vs jQuery .data()), and the
+    // cookie fallback is always a string - compare as strings on both sides.
     fabmo.getJobsInQueue(function(err, jobs) {
-      if (jobs && jobs.pending.length &&
-          jobs.pending[0]._id.toString() === jobID)
+      if (err || !jobs) return;
+      if (jobs.pending.length &&
+          String(jobs.pending[0]._id) === String(jobID))
         $('.run-now').show();
+      else
+        // Not the next job: a greyed placeholder in the same spot says why
+        // there is no Run Full Job (runNext only ever runs the top job).
+        $('.run-not-next').show();
     });
 
     // $('.run-now').click(function() {
@@ -981,8 +1001,13 @@ function nowPreviewJob() {
       cached_Config.driver.g55x,
       cached_Config.driver.g55y,
       cached_Config.driver.g55z,
-      cached_Config.machine.units
+      cached_Config.machine.units,
+      zCeilingActive(cached_Config)
     );
+
+    viewer.setGantryAxis(cached_Config.machine.gantry_axis);
+    viewer.setAxisUse(cached_Config.machine.a_axis_use, cached_Config.machine.b_axis_use);
+    viewer.setFiveAxis(cached_Config.machine.fiveaxis, cached_Config.machine.units);
 
     // Keep-out zones render on the table, and rerouted (amber) jogs show why
     viewer.setKeepoutZones(
@@ -1047,8 +1072,16 @@ function nowPreviewJob() {
       // This handles the case where the user opens the previewer while a job is already running
       var isLive = job_started || status.state === 'running';
       if (isLive)
-        viewer.updateStatus(status.line, [status.posx, status.posy, status.posz]);
-      
+        viewer.updateStatus(status.line, [status.posx, status.posy, status.posz, status.posa, status.posb]);
+      else if (status.state === 'manual')
+        // Keypad / pendant jogging with no job running: follow the
+        // physical tool (path and progress state are left alone).
+        viewer.trackPosition([status.posx, status.posy, status.posz]);
+      else if (status.state === 'idle')
+        // At rest: this is where a run of the file would start from, so
+        // the path's first move (and the cone) start here.
+        viewer.setStartPosition([status.posx, status.posy, status.posz]);
+
       // When state leaves 'running' while the job still exists (e.g. end-of-file PAUSE),
       // immediately start animating the remaining buffered moves.
       // This fires BEFORE any modal dialog appears, so the preview stays in sync.
@@ -1080,6 +1113,12 @@ function nowPreviewJob() {
       fabmo.getJobInfo(jobID, function(err, job) {
         if (!err && job && job.name) {
           $('#preview .file-name').text(job.name).attr('title', job.name);
+        }
+        // The engine records the job's extents when it is queued; with
+        // them the camera can be aimed at the whole job before the path
+        // has finished loading.
+        if (!err && job && job.bounds && viewer.setExpectedBounds) {
+          viewer.setExpectedBounds(job.bounds);
         }
       });
 

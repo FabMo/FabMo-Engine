@@ -1,0 +1,428 @@
+#!/usr/bin/python3
+"""
+fabmo-startup-test: does starting the engine at the same moment as wifi tip a
+marginal power supply over?
+
+Background. Some tools reset (a power-level reset, no under-voltage flag) about
+ten seconds after power-on, as the wifi radio first transmits. Since Oct 2026
+the engine starts alongside NetworkManager instead of waiting for the network,
+so its CPU-heavy startup now overlaps that moment. This tool compares the two
+orderings on a suspect unit and counts which boots survive.
+
+    sudo fabmo-startup-test install          put the trap and the switch in place
+    sudo fabmo-startup-test mode <mode>      choose how the engine starts
+    sudo fabmo-startup-test cycle <n>        reboot by itself n more times (0 stops)
+         fabmo-startup-test report           what happened, per mode
+         fabmo-startup-test status
+    sudo fabmo-startup-test uninstall        remove everything but the log
+
+Modes:
+    overlap      engine starts with NetworkManager (how FabMo ships today)
+    wait         engine waits until NetworkManager has finished starting up,
+                 at most 45 s (the ordering before Oct 2026)
+    delay:<s>    engine starts <s> seconds later than it otherwise would
+    alternate    overlap and wait on alternate boots, for an unattended A/B run
+
+A boot counts as survived once it reaches SURVIVE_SECONDS of uptime. A boot
+with no "survived" line died before then; its last heartbeat says when, and
+what was up at that moment.
+
+Everything is written to /var/log/fabmo-startup-test/trap.log with each line
+forced to the card before the next is written, because the boots of interest
+end in a power cut seconds after they start.
+
+Internal (run by systemd, not by hand):  choose, trap, pre
+"""
+import os
+import re
+import subprocess
+import sys
+import time
+
+# For trying the pieces out without touching the system: a folder to keep
+# every file under, and shorter times. Not used in a real run.
+TEST_ROOT = os.environ.get("FABMO_STARTUP_TEST_ROOT", "")
+
+LOG_DIR = TEST_ROOT + "/var/log/fabmo-startup-test"
+LOG = os.path.join(LOG_DIR, "trap.log")
+STATE_DIR = TEST_ROOT + "/var/lib/fabmo-startup-test"
+MODE_FILE = os.path.join(STATE_DIR, "mode")
+CYCLES_FILE = os.path.join(STATE_DIR, "cycles")
+COUNT_FILE = os.path.join(STATE_DIR, "bootcount")
+RUN_MODE = TEST_ROOT + "/run/fabmo-startup-test.mode"      # the mode chosen for THIS boot
+RUN_PRE_DONE = TEST_ROOT + "/run/fabmo-startup-test.pre"   # the engine has been held once this boot
+INSTALLED = "/usr/local/sbin/fabmo-startup-test"
+TRAP_UNIT = "/etc/systemd/system/fabmo-startup-trap.service"
+DROPIN_DIR = "/etc/systemd/system/fabmo.service.d"
+DROPIN = os.path.join(DROPIN_DIR, "zz-startup-test.conf")
+
+HEARTBEAT_SECONDS = 0.5
+WATCH_SECONDS = float(os.environ.get("FABMO_STARTUP_TEST_WATCH", 120))    # heartbeats stop after this much uptime
+SURVIVE_SECONDS = float(os.environ.get("FABMO_STARTUP_TEST_SURVIVE", 60)) # a boot that gets this far counts as survived
+WAIT_LIMIT_SECONDS = 45
+CYCLE_REBOOT_AT = 90       # in a cycle run, reboot at this uptime
+
+TRAP_UNIT_TEXT = """# Installed by fabmo-startup-test. Remove with: fabmo-startup-test uninstall
+[Unit]
+Description=FabMo startup power test: boot trap
+DefaultDependencies=no
+After=local-fs.target
+Before=NetworkManager.service fabmo.service
+
+[Service]
+Type=simple
+# "choose" finishes before this unit counts as started, so the engine's own
+# start (ordered after this unit) always finds this boot's mode decided.
+ExecStartPre=%s choose
+ExecStart=%s trap
+Nice=-5
+
+[Install]
+WantedBy=sysinit.target
+""" % (INSTALLED, INSTALLED)
+
+DROPIN_TEXT = """# Installed by fabmo-startup-test. Remove with: fabmo-startup-test uninstall
+# Holds the engine back at boot when the chosen mode says so; returns at once otherwise.
+[Service]
+ExecStartPre=-%s pre
+TimeoutStartSec=120
+""" % INSTALLED
+
+
+# ---- small helpers ---------------------------------------------------------
+
+_STARTED = time.monotonic()
+
+
+def uptime():
+    if TEST_ROOT:
+        return time.monotonic() - _STARTED   # trying it out: count from when this process started
+    with open("/proc/uptime") as f:
+        return float(f.read().split()[0])
+
+
+def read(path, default=""):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def write_durable(path, text):
+    """Replace a small file and make sure it is on the card."""
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    try:
+        os.write(fd, text.encode())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.rename(tmp, path)
+    dfd = os.open(os.path.dirname(path), os.O_RDONLY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+
+
+def run(cmd, timeout=3):
+    try:
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=timeout, text=True).stdout.strip()
+    except Exception:
+        return ""
+
+
+def need_root():
+    if os.geteuid() != 0:
+        sys.exit("run this with sudo")
+
+
+def valid_mode(mode):
+    return mode in ("overlap", "wait", "alternate") or re.fullmatch(r"delay:\d{1,3}", mode or "") is not None
+
+
+def mode_for_boot(setting, bootcount):
+    """The mode one particular boot runs in."""
+    if setting == "alternate":
+        return "overlap" if bootcount % 2 == 0 else "wait"
+    return setting if valid_mode(setting) else "overlap"
+
+
+# ---- the trap: runs from very early in every boot --------------------------
+
+def operstate(name):
+    return read("/sys/class/net/%s/operstate" % name, "-")
+
+
+def heartbeat_fields():
+    throttled = run(["vcgencmd", "get_throttled"], 1).replace("throttled=", "") or "?"
+    engine = run(["systemctl", "is-active", "fabmo"], 1) or "?"
+    nm = run(["systemctl", "is-active", "NetworkManager"], 1) or "?"
+    wlan_ip = "1" if run(["ip", "-4", "-o", "addr", "show", "wlan0"], 1) else "0"
+    g2 = "1" if os.path.exists("/dev/fabmo_g2_motion") else "0"
+    return "thr=%s nm=%s wlan0=%s wlan0ip=%s ap=%s eth0=%s eng=%s g2=%s" % (
+        throttled, nm, operstate("wlan0"), wlan_ip, operstate("wlan0_ap"), operstate("eth0"), engine, g2)
+
+
+def choose():
+    """Count this boot and decide its mode. Quick, and done before anything else starts."""
+    os.makedirs(LOG_DIR, exist_ok=True)
+    os.makedirs(STATE_DIR, exist_ok=True)
+    os.makedirs(os.path.dirname(RUN_MODE), exist_ok=True)
+    try:
+        count = int(read(COUNT_FILE, "0")) + 1
+    except ValueError:
+        count = 1
+    write_durable(COUNT_FILE, str(count))
+    mode = mode_for_boot(read(MODE_FILE, "overlap"), count)
+    with open(RUN_MODE, "w") as f:
+        f.write("%s %d\n" % (mode, count))
+
+
+def this_boot():
+    """(mode, boot number) as decided by choose()."""
+    parts = read(RUN_MODE, "overlap 0").split()
+    return (parts[0] if parts else "overlap"), (int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0)
+
+
+def trap():
+    if not os.path.exists(RUN_MODE):
+        choose()
+    mode, count = this_boot()
+
+    boot = read("/proc/sys/kernel/random/boot_id")[:8]
+    # 1000 = power was applied; 1020 = software reboot
+    rsts = run(["vcgencmd", "get_rsts"], 2).replace("get_rsts=", "") or "?"
+    fd = os.open(LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_SYNC, 0o644)
+
+    def line(text):
+        os.write(fd, ("%s %s\n" % (boot, text)).encode())
+        os.fsync(fd)
+
+    line("BOOT n=%d mode=%s rsts=%s up=%.2f" % (count, mode, rsts, uptime()))
+    survived = False
+    while True:
+        up = uptime()
+        if not survived and up >= SURVIVE_SECONDS:
+            survived = True
+            line("SURVIVED up=%.1f" % up)
+        if up >= WATCH_SECONDS:
+            break
+        line("up=%.2f %s" % (up, heartbeat_fields()))
+        time.sleep(HEARTBEAT_SECONDS)
+    line("WATCH-END up=%.1f %s" % (uptime(), heartbeat_fields()))
+
+    # an unattended run: reboot by itself while cycles remain
+    try:
+        cycles = int(read(CYCLES_FILE, "0"))
+    except ValueError:
+        cycles = 0
+    if cycles > 0 and not TEST_ROOT:
+        while uptime() < CYCLE_REBOOT_AT:
+            time.sleep(1)
+        write_durable(CYCLES_FILE, str(cycles - 1))
+        line("CYCLE-REBOOT remaining=%d" % (cycles - 1))
+        os.close(fd)
+        subprocess.call(["systemctl", "reboot"])
+    else:
+        os.close(fd)
+
+
+# ---- pre: runs before the engine starts ------------------------------------
+
+def pre():
+    # Only the first engine start of a boot is held; later restarts are not.
+    if os.path.exists(RUN_PRE_DONE):
+        return
+    with open(RUN_PRE_DONE, "w") as f:
+        f.write("%.2f\n" % uptime())
+    mode = this_boot()[0]
+    if mode == "wait":
+        # what "After=network-online.target" used to give: NetworkManager has
+        # finished activating its start-up connections (or the limit passes)
+        subprocess.call(["nm-online", "-s", "-q", "-t", str(WAIT_LIMIT_SECONDS)])
+    elif mode.startswith("delay:"):
+        time.sleep(min(int(mode.split(":")[1]), 100))
+
+
+# ---- report ----------------------------------------------------------------
+
+def parse(text):
+    """Trap log -> list of boots, oldest first."""
+    boots = []
+    current = None
+    for raw in text.replace("\x00", "").splitlines():
+        parts = raw.split(None, 1)
+        if len(parts) < 2:
+            continue
+        boot_id, rest = parts
+        if rest.startswith("BOOT "):
+            fields = dict(p.split("=", 1) for p in rest.split()[1:] if "=" in p)
+            current = {"id": boot_id, "n": fields.get("n", "?"), "mode": fields.get("mode", "?"),
+                       "rsts": fields.get("rsts", "?"), "survived": False, "last": None, "last_up": None,
+                       "cycled": False}
+            boots.append(current)
+            continue
+        if current is None or current["id"] != boot_id:
+            continue
+        if rest.startswith("SURVIVED"):
+            current["survived"] = True
+        elif rest.startswith("CYCLE-REBOOT"):
+            current["cycled"] = True
+        elif rest.startswith("up="):
+            m = re.match(r"up=([\d.]+)", rest)
+            if m:
+                current["last_up"] = float(m.group(1))
+                current["last"] = rest
+    return boots
+
+
+def summarize(boots):
+    """Per-mode counts. The newest boot is left out while it is still under SURVIVE_SECONDS."""
+    modes = {}
+    for b in boots:
+        m = modes.setdefault(b["mode"], {"boots": 0, "survived": 0, "died": []})
+        m["boots"] += 1
+        if b["survived"]:
+            m["survived"] += 1
+        else:
+            m["died"].append(b)
+    return modes
+
+
+def report():
+    text = read(LOG)
+    if not text:
+        print("no trap log yet (%s)" % LOG)
+        return
+    boots = parse(text)
+    in_progress = None
+    if boots and not boots[-1]["survived"] and boots[-1]["id"] == read("/proc/sys/kernel/random/boot_id")[:8]:
+        in_progress = boots.pop()
+    modes = summarize(boots)
+    print("Boots recorded: %d   (survived = reached %d s of uptime)" % (len(boots), SURVIVE_SECONDS))
+    print("%-10s %6s %9s %6s" % ("mode", "boots", "survived", "died"))
+    for name in sorted(modes):
+        m = modes[name]
+        print("%-10s %6d %9d %6d" % (name, m["boots"], m["survived"], len(m["died"])))
+    died = [b for b in boots if not b["survived"]]
+    if died:
+        print("\nBoots that did not reach %d s (newest last):" % SURVIVE_SECONDS)
+        for b in died[-20:]:
+            where = "no heartbeat written" if b["last_up"] is None else "last heartbeat %s" % b["last"]
+            print("  boot %s  mode=%s  started by rsts=%s  %s" % (b["n"], b["mode"], b["rsts"], where))
+    power_on = sum(1 for b in boots if b["rsts"].endswith("1000"))
+    print("\nBoots that began with power being applied (rsts 1000): %d of %d" % (power_on, len(boots)))
+    print("(A boot that died is followed by one of these. So is a deliberate power cycle.)")
+    if in_progress:
+        print("\nThis boot (%s, mode=%s) has not reached %d s yet and is not counted." % (
+            in_progress["n"], in_progress["mode"], SURVIVE_SECONDS))
+
+
+# ---- install / settings -----------------------------------------------------
+
+def install():
+    need_root()
+    os.makedirs(LOG_DIR, exist_ok=True)
+    os.makedirs(STATE_DIR, exist_ok=True)
+    os.makedirs(DROPIN_DIR, exist_ok=True)
+    source = os.path.realpath(__file__)
+    if source != INSTALLED:
+        with open(source, "rb") as f:
+            data = f.read()
+        with open(INSTALLED, "wb") as f:
+            f.write(data)
+    os.chmod(INSTALLED, 0o755)
+    with open(TRAP_UNIT, "w") as f:
+        f.write(TRAP_UNIT_TEXT)
+    with open(DROPIN, "w") as f:
+        f.write(DROPIN_TEXT)
+    if not os.path.exists(MODE_FILE):
+        write_durable(MODE_FILE, "overlap")
+    subprocess.call(["systemctl", "daemon-reload"])
+    subprocess.call(["systemctl", "enable", "fabmo-startup-trap.service"])
+    subprocess.call(["sync"])
+    print("Installed. Mode: %s. Nothing changes until the next boot." % read(MODE_FILE))
+    print("The engine is not restarted and the trap starts with the next boot.")
+
+
+def uninstall():
+    need_root()
+    subprocess.call(["systemctl", "disable", "fabmo-startup-trap.service"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for path in (TRAP_UNIT, DROPIN, MODE_FILE, CYCLES_FILE, COUNT_FILE, INSTALLED):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    try:
+        os.rmdir(DROPIN_DIR)
+    except OSError:
+        pass
+    subprocess.call(["systemctl", "daemon-reload"])
+    print("Removed. The log is kept at %s" % LOG)
+
+
+def set_mode(mode):
+    need_root()
+    if not valid_mode(mode):
+        sys.exit("mode must be overlap, wait, delay:<seconds> or alternate")
+    os.makedirs(STATE_DIR, exist_ok=True)
+    write_durable(MODE_FILE, mode)
+    print("Mode set to %s, from the next boot." % mode)
+
+
+def set_cycles(count):
+    need_root()
+    if not re.fullmatch(r"\d{1,3}", count or ""):
+        sys.exit("cycle needs a number of reboots (0 to stop)")
+    os.makedirs(STATE_DIR, exist_ok=True)
+    write_durable(CYCLES_FILE, count)
+    if int(count):
+        print("The tool will reboot by itself %s more time(s), each %d s after it starts." % (count, CYCLE_REBOOT_AT))
+        print("The first one happens at the end of the NEXT boot's watch; reboot now to begin.")
+        print("These are software reboots: the power is not removed between them.")
+    else:
+        print("Unattended reboots stopped.")
+
+
+def status():
+    installed = os.path.exists(TRAP_UNIT) and os.path.exists(DROPIN)
+    print("installed:        %s" % ("yes" if installed else "no"))
+    print("mode setting:     %s" % read(MODE_FILE, "(none)"))
+    print("this boot's mode: %s" % (this_boot()[0] if os.path.exists(RUN_MODE) else "(trap not run this boot)"))
+    print("boots counted:    %s" % read(COUNT_FILE, "0"))
+    print("reboots left:     %s" % read(CYCLES_FILE, "0"))
+    print("log:              %s" % LOG)
+
+
+def main(argv):
+    command = argv[1] if len(argv) > 1 else ""
+    if command == "trap":
+        trap()
+    elif command == "choose":
+        choose()
+    elif command == "pre":
+        pre()
+    elif command == "install":
+        install()
+    elif command == "uninstall":
+        uninstall()
+    elif command == "mode":
+        set_mode(argv[2] if len(argv) > 2 else "")
+    elif command == "cycle":
+        set_cycles(argv[2] if len(argv) > 2 else "")
+    elif command == "report":
+        report()
+    elif command == "status":
+        status()
+    else:
+        print(__doc__.strip())
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

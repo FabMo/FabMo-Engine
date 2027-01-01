@@ -50,7 +50,7 @@ test("every table entry is well-formed", () => {
 });
 
 test("VL parameter layout matches the VL handler positions", () => {
-    // commands/value.js VL reads args 0-7 (X,Y,Z,A lo/hi), 9-10 (B), 12-13 (C)
+    // commands/value.js VL reads args 0-11 (X,Y,Z,A,B,C lo/hi), 12 (checking on/off), 13 (axes to check)
     const abrevs = table.VL.params.map((p) => p.abrev);
     expect(abrevs).toEqual([
         "loX",
@@ -61,12 +61,12 @@ test("VL parameter layout matches the VL handler positions", () => {
         "hiZ",
         "loA",
         "hiA",
-        "ON",
         "loB",
         "hiB",
-        "lmNm",
         "loC",
         "hiC",
+        "ON",
+        "lmNm",
     ]);
 });
 

@@ -87,6 +87,8 @@
                     "/>
                   <path id="cs1" class="off" d="M248.781,337.651c29.201-4.9,58.837,19.213,59.78,48.824c2.709,29.036-22.923,56.589-52.063,55.951
                     c-26.197,0.908-50.475-20.825-52.772-46.88C199.991,368.194,221.382,340.808,248.781,337.651z"/>
+                  <!-- Red X, shown only while the tool's wifi is turned off (see main.js) -->
+                  <path id="wifi-off-x" d="M96,96L416,416M416,96L96,416"/>
                 </svg>
               </div>
               <div id="tool-name" style="padding-left: 20px" class="noselect show-for-medium-up">
@@ -145,9 +147,9 @@
               <div class="yaxis machine-pos" ><label>Y: <span class="posy">Y.YYY</span></label></div>
               <div class="zaxis machine-pos" ><label>Z:&nbsp;<span class="posz">Z.ZZZ</span></label></div>
               <div class="unit-display" id="display-units" style="display:inline" style="margin-left:-8px"><span style="color: #ffe217" class="units"></span></div>
-              <div class="aaxis machine-pos" ><label>A: <span class="posa">A.AAA</span><span class="a-rotunits">o&nbsp;</span></label></div>
-              <div class="baxis machine-pos" ><label>B: <span class="posb">B.BBB</span><span class="b-rotunits">o&nbsp;</span></label></div>
-              <div class="caxis machine-pos" ><label>C: <span class="posc">C.CCC</span><span class="c-rotunits">o&nbsp;</span></label></div>
+              <div class="aaxis machine-pos" ><label>A: <span class="posa">A.AAA</span><span class="a-rotunits">o&nbsp;</span><span class="a-turns dro-turns"></span></label></div>
+              <div class="baxis machine-pos" ><label>B: <span class="posb">B.BBB</span><span class="b-rotunits">o&nbsp;</span><span class="b-turns dro-turns"></span></label></div>
+              <div class="caxis machine-pos" ><label>C: <span class="posc">C.CCC</span><span class="c-rotunits">o&nbsp;</span><span class="c-turns dro-turns"></span></label></div>
             </strong>
             </div>
             <div class="not-selectable">
@@ -208,32 +210,43 @@
 
         <!-- ********** LARGE POSITION DRO slide-out  ********** -->
       <aside class="DRO" id="right-menu">
+          <!-- Header bar: linear units, tool-change type, FabMo state (filled by fabmoui.js updateDROHeader) -->
+          <div class="dro-addons fabmo-status" id="dro-header">
+              <div class="dro-addon" id="dro-addon-1">
+                <div class="dro-addon-spacer-row"></div>
+                <div class="dro-addon-label dro-head-label"><span class="dro-head-units">INCH</span><span class="dro-head-tctype">[Manual]</span><span class="dro-head-state">&mdash;</span><span class="tooltip tooltip-left tooltip-below tooltiptext::after" style="justify-content: right; left: 4px; top:0px">i<span class="tooltiptext" data-i18n-html="status.dro_header_tooltip">
+                  Linear distance UNITS; Tool Change Type: Manual Tool Change or <br>
+                  Automatic Tool Change (ATC); Processing Status.</span></span></div>
+              </div>
+          </div>
           <div class="dro-dropdown not-selectable">
-              <div class="xaxis machine-pos-large" ><label>X : <span class="dro-unit units"></span><span class="posx">X.XXX</span></label></div>
-              <div class="yaxis machine-pos-large" ><label>Y : <span class="dro-unit units"></span><span class="posy">Y.YYY</span></label></div>
-              <div class="zaxis machine-pos-large" ><label>Z : <span class="dro-unit units"></span><span class="posz">Z.ZZZ</span></label></div>
-              <div class="aaxis machine-pos-large" ><label>A : <span class="dro-unit a-rotunits"></span><span class="posa">A.AAA</span></label></div>
-              <div class="baxis machine-pos-large" ><label>B : <span class="dro-unit b-rotunits"></span><span class="posb">B.BBB</span></label></div>
-              <div class="caxis machine-pos-large" ><label>C : <span class="dro-unit c-rotunits"></span><span class="posc">C.CCC</span></label></div>
+              <div class="xaxis machine-pos-large" ><label>X:<span class="posx">X.XXX</span></label></div>
+              <div class="yaxis machine-pos-large" ><label>Y:<span class="posy">Y.YYY</span></label></div>
+              <div class="zaxis machine-pos-large" ><label>Z:<span class="posz">Z.ZZZ</span></label></div>
+              <div class="aaxis machine-pos-large" ><label>A:<span class="dro-tail"><span class="dro-deg"></span><span class="a-turns dro-turns"></span></span><span class="posa">A.AAA</span></label></div>
+              <div class="baxis machine-pos-large" ><label>B:<span class="dro-tail"><span class="dro-deg"></span><span class="b-turns dro-turns"></span></span><span class="posb">B.BBB</span></label></div>
+              <div class="caxis machine-pos-large" ><label>C:<span class="dro-tail"><span class="dro-deg"></span><span class="c-turns dro-turns"></span></span><span class="posc">C.CCC</span></label></div>
           </div>
 
           <div class="dro-addons fabmo-status">
               <div class="dro-addon" id="dro-addon-2">
                 <div class="dro-addon-spacer-row""></div>
-                <div class="dro-addon-label"> <span data-i18n="status.dro_move_speed_label">MOVE SPEED  (Feedrate)</span>  <span class="tooltip tooltip-left tooltiptext::after" style="justify-content: right; left: 26px; top:0px">i<span class="tooltiptext" data-i18n-html="status.dro_move_speed_tooltip">
+                <div class="dro-addon-label"> <span data-i18n="status.dro_move_speed_label">MOVE SPEED [Feedrate]</span>  <span class="tooltip tooltip-left tooltiptext::after" style="justify-content: right; left: 26px; top:0px">i<span class="tooltiptext" data-i18n-html="status.dro_move_speed_tooltip">
                   When a file is running, the move-speed/feedrate of the moving axis is <br>
-                  shown. When your tool is idle, the default X/Y speed/feedrate is shown.<br><br>
+                  shown. When your tool is idle, the default X/Y speed/feedrate is shown.<br>
+                  With a rotary axis, its turning speed is shown in deg/sec.<br><br>
                   Override will decrease or increase the assigned speed in a file (down <br>
                   to 5%, up to 200%; with 100% being the assigned speed.).<br>
                   </span></span>
                 </div>
                 <div class="dro-addon-value feedrate"><span class="sub-label feedrate-input"><span class="units"> in</span>/sec </span><span id="fr-inp" class="no-select-input">--tbd--</span></div>
+                <div class="dro-addon-value feedrate feedrate-rotary" style="display:none;"><span class="sub-label feedrate-input">deg/sec </span><span id="fr-rot" class="no-select-input">---</span></div>
                 <div class="dro-addon-value ovr-ride"><span class="sub-label ov-ride" data-i18n="status.dro_override_label">Override %</span><input id="override" type="number" step="5" min="5" max="200" value="100"></div>
               </div>
 
               <div class="dro-addon" id="dro-addon-3">
                 <div class="dro-addon-spacer-row"></div>
-                <div class="dro-addon-label"> <span data-i18n="status.dro_spindle_label">Spindle-1</span> <span class="tooltip tooltip-left tooltiptext::after" style="justify-content: right; left: 65px; top:0px">i<span class="tooltiptext" data-i18n-html="status.dro_spindle_tooltip">
+                <div class="dro-addon-label"> <span data-i18n="status.dro_spindle_label">Spindle-1</span> <span class="dro-head-tool"></span> <span class="tooltip tooltip-left tooltiptext::after" style="justify-content: right; left: 12px; top:0px">i<span class="tooltiptext" data-i18n-html="status.dro_spindle_tooltip">
                   Set spindle RPM. White values indicate commanded RPM; Blue <br>
                   values indicate Achieved RPM.<br><br>
                   AMP value displays the spindle load expressed as current in amps.</span></span><br></div>
@@ -362,7 +375,7 @@
                 <label class="noselect">
                 <span class="limit-tag">LIM</span>A
                 </label>
-                <input id="A" autocomplete="off" class="posa pos doselect modal-axi axi" maxlength="6" inputmode="decimal" step="any">
+                <input id="A" autocomplete="off" class="posa pos doselect modal-axi axi" maxlength="9" inputmode="decimal" step="any">
                 <span class="a-rotunits">o&nbsp;</span>
                 <div class="zero-button zero-a" data-i18n-title="keypad.zero_button_tooltip" title="set this axis to zero" data-i18n="keypad.zero_button">zero</div>
             </div>
@@ -370,7 +383,7 @@
                 <label class="noselect">
                 B
                 </label>
-                <input id="B" autocomplete="off" class="posb pos doselect modal-axi axi" maxlength="6" inputmode="decimal" step="any">
+                <input id="B" autocomplete="off" class="posb pos doselect modal-axi axi" maxlength="9" inputmode="decimal" step="any">
                 <span class="b-rotunits">o&nbsp;</span>
                 <div class="zero-button zero-b" data-i18n-title="keypad.zero_button_tooltip" title="set this axis to zero" data-i18n="keypad.zero_button">zero</div>
             </div>
@@ -378,7 +391,7 @@
                 <label class="noselect">
                 C
                 </label>
-                <input id="C" autocomplete="off" class="posc pos doselect modal-axi axi" maxlength="6" inputmode="decimal" step="any">
+                <input id="C" autocomplete="off" class="posc pos doselect modal-axi axi" maxlength="9" inputmode="decimal" step="any">
                 <span class="c-rotunits">o&nbsp;</span>
                 <div class="zero-button zero-c" data-i18n-title="keypad.zero_button_tooltip" title="set this axis to zero" data-i18n="keypad.zero_button">zero</div>
             </div>

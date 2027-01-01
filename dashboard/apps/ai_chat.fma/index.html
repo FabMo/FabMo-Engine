@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Assistant</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+    <header class="bar">
+        <div class="bar-title">
+            <span class="dot" id="dot"></span>
+            <span id="bar-name">Assistant</span>
+        </div>
+        <div class="bar-controls">
+            <label class="mode-label" for="mode">It may</label>
+            <select id="mode" class="compact">
+                <option value="guided">use the machine, and ask first</option>
+                <option value="full">do anything, and ask first</option>
+                <option value="full_noask">do anything, without asking</option>
+            </select>
+            <button id="new" class="quiet" type="button">New chat</button>
+        </div>
+    </header>
+
+    <div class="notice" id="confirm-full" hidden>
+        <p id="confirm-full-text"></p>
+        <div class="notice-buttons">
+            <button id="confirm-full-yes" type="button" class="warn">Turn it on</button>
+            <button id="confirm-full-no" type="button" class="quiet">Leave it as it is</button>
+        </div>
+    </div>
+
+    <div class="notice" id="confirm-new" hidden>
+        <p>Start a new chat? The assistant will not remember this one.</p>
+        <div class="notice-buttons">
+            <button id="confirm-new-yes" type="button">New chat</button>
+            <button id="confirm-new-no" type="button" class="quiet">Keep this one</button>
+        </div>
+    </div>
+
+    <main id="scroll">
+        <div id="setup" class="setup" hidden></div>
+        <div id="welcome" class="welcome" hidden>
+            <h1>What would you like the machine to do?</h1>
+            <p>Say it the way you would say it to someone in the shop.</p>
+            <div class="starters">
+                <button type="button" class="starter">Get the machine ready to cut</button>
+                <button type="button" class="starter">What is in the job queue?</button>
+                <button type="button" class="starter">I'm trying a new bit. Run a feed and speed test with me</button>
+                <button type="button" class="starter">What can you do here?</button>
+            </div>
+        </div>
+        <div id="messages"></div>
+        <div id="working" class="working" hidden><span></span><span></span><span></span><em id="working-text"></em></div>
+    </main>
+
+    <footer class="composer">
+        <div class="error" id="error" hidden></div>
+        <div class="composer-row">
+            <textarea id="input" rows="1" placeholder="Tell the assistant what you want" autocomplete="off"></textarea>
+            <button id="send" type="button">Send</button>
+            <button id="stop" type="button" class="warn" hidden>Stop</button>
+        </div>
+        <div class="fine">Stop here stops the assistant. The machine's own stop button always stops the machine.</div>
+    </footer>
+
+    <script src="/js/libs/fabmo.js"></script>
+    <script src="js/markdown.js"></script>
+    <script src="js/design_card.js"></script>
+    <script src="js/app.js"></script>
+</body>
+</html>

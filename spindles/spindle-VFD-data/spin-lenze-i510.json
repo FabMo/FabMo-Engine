@@ -1,0 +1,37 @@
+{
+  "VFD_Settings": {
+    "Name": "spin-lenze-i510",
+    "COM_PORT": "/dev/vfdACM_controller1",
+    "MB_ADDRESS": 3,
+    "PROBE_ADDRESSES": [3, 1],
+    "PROBE_RETRIES": 1,
+    "BAUDRATE": 9600,
+    "BYTESIZE": 8,
+    "STOPBITS": 2,
+    "PARITY": "none",
+    "MIN_REQUEST_GAP_MS": 20,
+    "MAX_RPM": 18000,
+    "MIN_RPM": 8000,
+    "Registers": {
+      "READ_FREQUENCY": 2101,
+      "READ_ATTAINED_FREQUENCY": 2001,
+      "READ_OUTPUT_CURRENT": 2005,
+      "READ_STATUS": 2003,
+      "TRIG_READ_FREQ": 2001,
+      "SET_FREQUENCY": 2101,
+      "READ_RATED_CURRENT": null,
+      "READ_LOAD_PERCENT": 2006,
+      "LOAD_PERCENT_MULT": 0.1,
+      "RPM_MULT": 0.6,
+      "READ_AMPS_HI": false,
+      "AMP_MULT": 10,
+      "UNLOCK_PARAMETERS": null,
+      "PASSWORD": 0
+    },
+    "Modbus_Function_Codes": {
+      "READ_REGISTER": 3,
+      "WRITE_SINGLE_REGISTER": 6
+    },
+    "READ_LENGTH": 6
+  }
+}

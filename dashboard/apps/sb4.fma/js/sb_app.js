@@ -13,10 +13,14 @@ function sendCmd(command) {
         $('#cmd-input').val('');    // remove after sent or called
         $("#cmd-help").css("visibility","hidden");
         postSbpAction(thisCmd);
+        if (typeof fiRememberLast === "function") {
+            fiRememberLast(thisCmd);    // for the Fill-In sheet's "Retrieve Last" (fill_in.js)
+        }
         // Some Commands Need 'SV' to make permanent because each command run like a file; thus need a multiline version
         var cmd_eval = thisCmd.substring(0,2);
         console.log(thisCmd);
         switch (cmd_eval) {
+            case "SF":
             case "VN":
                 var mult_cmds=[
                 thisCmd,
@@ -38,6 +42,7 @@ function sendCmd(command) {
                 ].join("\n");
                 fabmo.runSBP(mult_cmds);	        // SEND MULTI >>>  
                 break;
+            case "JS":
             case "MS":
                 var mult_cmds=[
                 thisCmd,
@@ -78,10 +83,56 @@ function postSbpAction(action) {
     200);
 }
 
+// True for a text-entry element other than the Sb4 command line / INSERT box:
+// inputs, textareas, selects, contenteditable. Used by the focus rule below
+// and by the global single-key shortcuts (K, U, +, _) so typing in a card
+// field (shop tools, speeds, settings) never triggers them.
+function sb4IsTypingTarget(el) {
+    if (!el || el === document.body) { return false; }
+    if (el.id === "cmd-input" || el.id === "insert-input") { return false; }
+    if (el.id === "file_txt_area") { return false; }     // the file window is display only
+    var tag = (el.tagName || "").toLowerCase();
+    return tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable === true;
+}
+function sb4TypingElsewhere() {
+    return sb4IsTypingTarget(document.activeElement);
+}
+
+// Working in a Shop Tool: an open shop tool panel (or its camera view) keeps
+// the keyboard for as long as the user is pressing things inside it - its
+// buttons and drawings as well as its fields - so the command line does not
+// take focus back half way through setting up a cut. The last press decides:
+// one inside the open tool engages this, one anywhere else (or ESC) ends it.
+// The flag is set on the way down (init_setActions.js), ahead of the focus
+// change the press causes.
+var sb4ShopToolEngaged = false;
+function sb4InShopTool(el) {
+    return $(el).closest(".ts-st-panel, #st-ar-stage").filter(":visible").length > 0;
+}
+function sb4ShopToolBusy() {
+    return sb4ShopToolEngaged && $(".ts-st-panel:visible, #st-ar-stage:visible").length > 0;
+}
+
 // Try and Keep Focus in the Command Input Box; except when it should not be
+// Focus rule in the card layout: the command line takes focus back after
+// clicks on non-typing space (including card buttons), but never while the
+// user is in another field, while a card modal is open, or when the
+// command card is hidden. ESC always returns to the command line.
 function setSafeCmdFocus(site) {     // too easy to walk on Manual Keypad (not sure why?); so protect
   console.log("got safeCheck", site) // site for debugging flow
     if (globals.FAbMo_state === "manual") {
+        return;
+    }
+    if (sb4TypingElsewhere()) {
+        return;
+    }
+    if (sb4ShopToolBusy()) {
+        return;
+    }
+    if ($(".ts-modal-backdrop:visible").length) {
+        return;
+    }
+    if (!$("#cmd-input").is(":visible")) {
         return;
     }
     if (globals.FIll_In_Open === true) {    // let fill-in keep focus ;;; was problematic with ENTER
@@ -113,56 +164,26 @@ function getLastJob(callback) {
 }
 
 // Display Fill-In Dialog Box for certain Commands
+// (the parameter rows themselves are built in fill_in.js)
 function displayFillIn(command, title, info) {
-    $(".fi-listing").empty();
-    $("#fill_in_table").css("overflow-y", "scroll");
+    var fileMode = (title === window.t("sb4.fillin.title_file_ready") ||     // an FP run file case
+                    title === window.t("sb4.fillin.title_rerun_ready"));     // an FL run last file case
 
-    if (title === window.t("sb4.fillin.title_file_ready")) { // handle an FP run file case
-        $("#fill_in_table").css("overflow-y", "hidden");
-        $('#fill_in_table').css("visibility", "hidden");
-        $('#btn_adv_file').show();
-        $('#btn_ok_run').text(window.t("sb4.fillin.ok_run"))
-        $('#btn_ok_run').focus();
-    } else if (title === window.t("sb4.fillin.title_rerun_ready")) { // handle an FL run last file case
-        $("#fill_in_table").css("overflow-y", "hidden");
-        $('#fill_in_table').css("visibility", "hidden");
+    $("#fi-modal").toggleClass("fi-file", fileMode);
+    if (fileMode) {
+        fiClearRows();
+        $("#fi_container, #fi_preview_row").hide();
         $('#btn_adv_file').show();
         $('#btn_ok_run').text(window.t("sb4.fillin.ok_run"))
         $('#btn_ok_run').focus();
     } else {
-        $("#fill_in_table").css("overflow-y", "scroll");
-        $('#fill_in_table').css("visibility", "visible");
+        $("#fi_container, #fi_preview_row").show();
         $('#btn_adv_file').hide();
         $('#btn_ok_run').text(window.t("sb4.fillin.run_command"));
-        console.log(cmds[command])
-        param_num = 0;
-        cmds[command].params.forEach(function(entry) {
-            let dispSymbol = "";
-            if (entry.disptype ==="2") {dispSymbol = "*"} ;
-            let setVal = "";
-            if (entry.default) {setVal = entry.default} ;
-            let str_colon = dispSymbol + " : ";
-            param_num += 1;
-            // get itemInfo for tooltip to display all the value: and desc: from opts array when either type:= "opt" or type:= "ck" 
-            let itemInfo = "";
-            if (entry.type === "opt" || entry.type === "ck" || entry.type === "sng") {
-                if (entry.opts) {
-                    entry.opts.forEach(function(item) {
-                        itemInfo += item.value + " = " + item.desc + "\n";
-                    });
-                    if (entry.type === "ck" && itemInfo === "") {
-                        itemInfo = "0 = No\n1 = Yes\n";
-                    }
-                }        
-            }
-            html = [
-                '<tr>',
-                    '<td class="fi_name " title="' + entry.desc + '"><input value="' + entry.name + str_colon + '" tabindex="-1"></td>',
-                    '<td class="fi_val" title="' + itemInfo + '"><input id="fi_' + param_num + '" value="' + setVal + '"></td>',
-                '</tr>'
-            ].join('');
-            $(".fi-listing").append(html);
-        });
+        fiBuildRows(command);
+        if (info === "" && fiSetting) {
+            info = window.t("sb4.fillin.settings_info");
+        }
     }
 
     $('#fi_cur_info').empty();
@@ -177,6 +198,9 @@ function displayFillIn(command, title, info) {
     $('#fi-modal').foundation('reveal', 'open');
     globals.FIll_In_Open = true;
     $("#cmd-input").val(command);
+    if (!fileMode) {
+        fiSync();                    // Command Line shows the command as the sheet has it
+    }
     $("#cmd-input").focus();         // put focus here to collect an ENTER as a RUN
 }
 
@@ -239,6 +263,10 @@ function processCommandInput(command) {
             $("#cmd-input").val(command);
             $("#menu_values").click();
             break;
+        case "P":
+            $("#cmd-input").val(command);
+            $("#menu_values").click();
+            break;
         case "T":
             $("#cmd-input").val(command);
             $("#menu_tools").click();
@@ -269,7 +297,6 @@ function processCommandInput(command) {
         case "MH":
         case "SA":
         case "SR":
-        case "SF":
         case "ST":
         case "ZX":
         case "ZY":
@@ -283,6 +310,7 @@ function processCommandInput(command) {
         case "Z5":
         case "Z6":
         case "ZT":    
+        case "ZR":
         case "C1":
         case "C2":
         case "C3":
@@ -362,12 +390,16 @@ function processCommandInput(command) {
         // HANDLE COMMANDS (with a FILL-IN sheet)
         switch (Array.from(command)[0]) {
             case "C":
-                if (command === "CN" || command === "C#") {  // let these two filter on through
-                    break;
-                }
+                //if (command === "CN" || command === "C#") {  // let these two filter on through
+                //    break;
+                //}
             case "T":
             case "S":
+            case "P":
             case "V":        
+                if (!cmds[command] || !cmds[command].params) {  // nothing to fill in (SA, SR, ..): no sheet
+                    break;
+                }
                 let titleCmd = "", parameters = "";
                 titleCmd = command + ": " + cmds[command].name;
                 displayFillIn(command, titleCmd, "");
