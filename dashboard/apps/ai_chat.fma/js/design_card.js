@@ -5,8 +5,9 @@
  *
  * Both pictures are drawn here from what the engine sends (the "design"
  * event): the layout from the cut paths of the program that would run, the
- * rendering from the design service's own depth picture of the piece
- * (lighter = surface, darker = deeper, nothing = cut away).
+ * rendering from the design service's own picture of the piece (its outline;
+ * shades, when it has them, are depths) with the program's pockets cut into
+ * it.
  *
  * window.DesignCard.build(ev, handlers) -> the card's element.
  * handlers: { approve(ev), change(ev), drop(ev), open(url) }
@@ -44,6 +45,303 @@
         return String(Math.round(n * 1000) / 1000);
     }
 
+    // ---- what the cuts are, in a few words ----------------------------------
+
+    // The cuts by what they do: through the stock, or to a depth. One entry
+    // per kind, through cuts first, then deepest first; a program with a
+    // dozen depths keeps the first few and calls the rest "other depths".
+    var MAX_KINDS = 5;
+    function kindsOfCut(ev) {
+        var t = ev.stock ? ev.stock.t : Infinity;
+        var kinds = [];
+        var byKey = {};
+        (ev.operations || []).forEach(function (op, i) {
+            var through = op.depth >= t - 1e-3;
+            var key = through ? "through" : String(Math.round(op.depth * 1000) / 1000);
+            if (!byKey[key]) {
+                byKey[key] = { through: through, depth: through ? t : op.depth, count: 0, ops: [] };
+                kinds.push(byKey[key]);
+            }
+            byKey[key].count++;
+            byKey[key].ops.push(i);
+        });
+        kinds.sort(function (a, b) {
+            return a.through !== b.through ? (a.through ? -1 : 1) : b.depth - a.depth;
+        });
+        if (kinds.length > MAX_KINDS) {
+            var rest = kinds.splice(MAX_KINDS - 1);
+            var other = { through: false, depth: null, count: 0, ops: [] };
+            rest.forEach(function (k) {
+                other.count += k.count;
+                other.ops = other.ops.concat(k.ops);
+            });
+            kinds.push(other);
+        }
+        var u = ev.units === "mm" ? " mm" : '"';
+        kinds.forEach(function (k, i) {
+            k.colour = COLOURS[i % COLOURS.length];
+            k.label =
+                (k.through ? "Cut through" : k.depth === null ? "Other depths" : num(k.depth) + u + " deep") +
+                (k.count > 1 ? " (" + k.count + ")" : "");
+        });
+        return kinds;
+    }
+
+    // How wide a bit cuts, from its name ('1/4" endmill', "6mm ball"), in the
+    // program's units. A name with no size is taken as a quarter inch.
+    function bitWidth(name, units) {
+        var text = String(name || "");
+        var mm = units === "mm";
+        var m;
+        if ((m = /(\d+)\s*\/\s*(\d+)\s*(?:"|in\b|inch)/i.exec(text))) {
+            return (parseInt(m[1], 10) / parseInt(m[2], 10)) * (mm ? 25.4 : 1);
+        }
+        if ((m = /(\d*\.?\d+)\s*mm\b/i.exec(text))) {
+            return parseFloat(m[1]) / (mm ? 1 : 25.4);
+        }
+        if ((m = /(\d*\.?\d+)\s*(?:"|in\b|inch)/i.exec(text))) {
+            return parseFloat(m[1]) * (mm ? 25.4 : 1);
+        }
+        return mm ? 6.35 : 0.25;
+    }
+
+    // ---- the piece as heights ------------------------------------------------
+
+    // The service's picture (rgba, w x h) and the program's cuts -> a grid N
+    // across of how high the material stands (1 = the surface, 0 = nothing)
+    // and where there is material at all. Null when the picture shows nothing.
+    //
+    // The picture is an outline: material in a shade, nothing in white or
+    // clear. Its edge pixels are mixtures of the two, and so is every pixel
+    // once the picture is resized - a mixture is how much of the cell is
+    // material, never a height. (Reading it as a height stood a fence of
+    // spikes along every curved edge.) So the shades that count are the ones
+    // the picture has plenty of; an edge is placed where the cell is half
+    // covered; and pockets come from the program itself, cut into the grid
+    // with the width of the bit.
+    function pieceHeights(rgba, w, h, ev, N) {
+        var n = w * h;
+        var counts = new Uint32Array(256);
+        var total = 0;
+        var i;
+        var value = new Uint8Array(n);
+        for (i = 0; i < n; i++) {
+            value[i] = Math.round((rgba[i * 4] + rgba[i * 4 + 1] + rgba[i * 4 + 2]) / 3);
+        }
+        // A real shade fills an area: a pixel counts when the four around it
+        // are the same. A mixture at an edge changes from pixel to pixel.
+        for (var y = 1; y < h - 1; y++) {
+            for (var x = 1; x < w - 1; x++) {
+                i = y * w + x;
+                var v = value[i];
+                if (
+                    rgba[i * 4 + 3] >= 200 &&
+                    v <= 246 &&
+                    Math.abs(value[i - 1] - v) <= 1 &&
+                    Math.abs(value[i + 1] - v) <= 1 &&
+                    Math.abs(value[i - w] - v) <= 1 &&
+                    Math.abs(value[i + w] - v) <= 1
+                ) {
+                    counts[v]++;
+                    total++;
+                }
+            }
+        }
+        if (!total) {
+            return null;
+        }
+        var enough = Math.max(4, total * 0.002);
+        var top = -1;
+        var low = 256;
+        for (i = 0; i < 256; i++) {
+            if (counts[i] >= enough) {
+                top = Math.max(top, i);
+                low = Math.min(low, i);
+            }
+        }
+        if (top < 0) {
+            return null;
+        }
+        // per pixel: how much of it is material, and its shade among the real ones
+        var cover = new Float32Array(n);
+        var shade = new Float32Array(n);
+        var box = { x0: w, x1: -1, y0: h, y1: -1 };
+        for (i = 0; i < n; i++) {
+            var c = (rgba[i * 4 + 3] / 255) * Math.max(0, Math.min(1, (255 - value[i]) / (255 - top)));
+            cover[i] = c;
+            shade[i] = Math.max(low, Math.min(top, value[i]));
+            if (c >= 0.5) {
+                var px = i % w;
+                var py = (i - px) / w;
+                box.x0 = Math.min(box.x0, px);
+                box.x1 = Math.max(box.x1, px);
+                box.y0 = Math.min(box.y0, py);
+                box.y1 = Math.max(box.y1, py);
+            }
+        }
+        if (box.x1 < 0) {
+            return null;
+        }
+
+        var M = Math.max(1, Math.round((N * h) / w));
+        var solid = new Uint8Array(N * M);
+        var height = new Float32Array(N * M);
+        var thickness = (ev.stock && ev.stock.t) || 0.5;
+        var deepest = 0;
+        (ev.operations || []).forEach(function (op) {
+            if (op.depth < thickness - 1e-3 && op.depth > deepest) {
+                deepest = op.depth;
+            }
+        });
+        var shaded = top - low > 4;
+        var recessShare = shaded ? (deepest > 0 ? deepest / thickness : 0.35) : 0;
+        var at = function (x, y) {
+            return Math.max(0, Math.min(h - 1, y)) * w + Math.max(0, Math.min(w - 1, x));
+        };
+        for (var row = 0; row < M; row++) {
+            for (var col = 0; col < N; col++) {
+                var sumC = 0;
+                var sumS = 0;
+                for (var k = 0; k < 9; k++) {
+                    // nine points in the cell, each between the four pixels around it
+                    var fx = ((col + ((k % 3) + 0.5) / 3) * w) / N - 0.5;
+                    var fy = ((row + (Math.floor(k / 3) + 0.5) / 3) * h) / M - 0.5;
+                    var ix = Math.floor(fx);
+                    var iy = Math.floor(fy);
+                    var tx = fx - ix;
+                    var ty = fy - iy;
+                    var a = at(ix, iy);
+                    var b = at(ix + 1, iy);
+                    var d = at(ix, iy + 1);
+                    var e = at(ix + 1, iy + 1);
+                    var wa = (1 - tx) * (1 - ty) * cover[a];
+                    var wb = tx * (1 - ty) * cover[b];
+                    var wd = (1 - tx) * ty * cover[d];
+                    var we = tx * ty * cover[e];
+                    sumC += wa + wb + wd + we;
+                    sumS += wa * shade[a] + wb * shade[b] + wd * shade[d] + we * shade[e];
+                }
+                if (sumC / 9 >= 0.5) {
+                    var idx = row * N + col;
+                    solid[idx] = 1;
+                    height[idx] = 1 - (shaded ? ((top - sumS / sumC) / (top - low)) * recessShare : 0);
+                }
+            }
+        }
+
+        var place = placeCuts(ev, box, w, h, thickness);
+        if (place) {
+            cutPockets(ev, place, solid, height, N, M, w, thickness);
+        }
+        return { N: N, M: M, solid: solid, height: height, placed: !!place };
+    }
+
+    // Where the program's X and Y fall in the picture: the outline's box is
+    // the through cuts' box less half a bit all round (or, with no through
+    // cut, the stock). Only when across and up give the same scale; a picture
+    // that does not line up gets no pockets rather than pockets in the wrong
+    // place.
+    function placeCuts(ev, box, w, h, thickness) {
+        var widths = {};
+        (ev.tools || []).forEach(function (t) {
+            widths[t.number] = bitWidth(t.name, ev.units);
+        });
+        var b = null;
+        (ev.operations || []).forEach(function (op) {
+            if (op.depth < thickness - 1e-3) {
+                return;
+            }
+            var r = (widths[op.tool] || bitWidth("", ev.units)) / 2;
+            op.paths.forEach(function (p) {
+                for (var j = 0; j < p.length; j += 2) {
+                    b = b || { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+                    b.x0 = Math.min(b.x0, p[j] + r);
+                    b.x1 = Math.max(b.x1, p[j] - r);
+                    b.y0 = Math.min(b.y0, p[j + 1] + r);
+                    b.y1 = Math.max(b.y1, p[j + 1] - r);
+                }
+            });
+        });
+        if (!b && ev.stock) {
+            b = { x0: 0, x1: ev.stock.w, y0: 0, y1: ev.stock.h };
+        }
+        if (!b || !(b.x1 > b.x0) || !(b.y1 > b.y0)) {
+            return null;
+        }
+        var kx = (box.x1 + 1 - box.x0) / (b.x1 - b.x0);
+        var ky = (box.y1 + 1 - box.y0) / (b.y1 - b.y0);
+        if (Math.abs(kx / ky - 1) > 0.03) {
+            return null;
+        }
+        var k = (kx + ky) / 2;
+        return {
+            k: k, // picture pixels per unit
+            widths: widths,
+            x: function (x) {
+                return box.x0 + (x - b.x0) * k;
+            },
+            y: function (y) {
+                return box.y1 + 1 - (y - b.y0) * k; // the machine's Y runs up the picture
+            },
+        };
+    }
+
+    // The cuts that stop short of the table, deepest last, each lowering the
+    // cells its bit passes over. The rim of a pass is a part-covered cell.
+    function cutPockets(ev, place, solid, height, N, M, w, thickness) {
+        var cells = N / w; // grid cells per picture pixel
+        (ev.operations || [])
+            .filter(function (op) {
+                return op.depth > 1e-3 && op.depth < thickness - 1e-3;
+            })
+            .sort(function (a, b) {
+                return a.depth - b.depth;
+            })
+            .forEach(function (op) {
+                var floor = 1 - op.depth / thickness;
+                var r = ((place.widths[op.tool] || bitWidth("", ev.units)) / 2) * place.k * cells;
+                var reach = r + 0.5;
+                op.paths.forEach(function (p) {
+                    for (var j = 0; j + 1 < p.length; j += 2) {
+                        var ax = place.x(p[j]) * cells;
+                        var ay = place.y(p[j + 1]) * cells;
+                        var last = j + 3 >= p.length;
+                        var bx = last ? ax : place.x(p[j + 2]) * cells;
+                        var by = last ? ay : place.y(p[j + 3]) * cells;
+                        var dx = bx - ax;
+                        var dy = by - ay;
+                        var len2 = dx * dx + dy * dy;
+                        var c0 = Math.max(0, Math.floor(Math.min(ax, bx) - reach));
+                        var c1 = Math.min(N - 1, Math.ceil(Math.max(ax, bx) + reach));
+                        var r0 = Math.max(0, Math.floor(Math.min(ay, by) - reach));
+                        var r1 = Math.min(M - 1, Math.ceil(Math.max(ay, by) + reach));
+                        for (var row = r0; row <= r1; row++) {
+                            for (var col = c0; col <= c1; col++) {
+                                var qx = col + 0.5 - ax;
+                                var qy = row + 0.5 - ay;
+                                var t = len2 > 0 ? Math.max(0, Math.min(1, (qx * dx + qy * dy) / len2)) : 0;
+                                var dist = Math.hypot(qx - t * dx, qy - t * dy);
+                                var share = Math.max(0, Math.min(1, reach - dist));
+                                if (share <= 0) {
+                                    continue;
+                                }
+                                var idx = row * N + col;
+                                if (!solid[idx]) {
+                                    if (share < 0.5) {
+                                        continue;
+                                    }
+                                    solid[idx] = 1; // the outline left the pocket out: its floor is material
+                                    height[idx] = floor;
+                                } else if (height[idx] > floor) {
+                                    height[idx] = Math.max(floor, height[idx] - share * (1 - floor));
+                                }
+                            }
+                        }
+                    }
+                });
+            });
+    }
+
     // ---- the cuts, from above ----------------------------------------------
 
     function drawLayout(ev) {
@@ -54,7 +352,12 @@
         var b = ev.bounds || { xmin: 0, xmax: 1, ymin: 0, ymax: 1 };
         // The stock when the program names it; otherwise the extent of the cuts.
         var area = ev.stock
-            ? { x0: Math.min(0, b.xmin), y0: Math.min(0, b.ymin), x1: Math.max(ev.stock.w, b.xmax), y1: Math.max(ev.stock.h, b.ymax) }
+            ? {
+                  x0: Math.min(0, b.xmin),
+                  y0: Math.min(0, b.ymin),
+                  x1: Math.max(ev.stock.w, b.xmax),
+                  y1: Math.max(ev.stock.h, b.ymax),
+              }
             : { x0: b.xmin, y0: b.ymin, x1: b.xmax, y1: b.ymax };
         var margin = { l: 34, r: 14, t: 14, b: 30 };
         var spanX = Math.max(area.x1 - area.x0, 1e-6);
@@ -81,18 +384,20 @@
 
         ctx.lineJoin = "round";
         ctx.lineCap = "round";
-        (ev.operations || []).forEach(function (op, i) {
-            ctx.strokeStyle = COLOURS[i % COLOURS.length];
+        kindsOfCut(ev).forEach(function (kind) {
+            ctx.strokeStyle = kind.colour;
             ctx.lineWidth = 1.3;
             ctx.beginPath();
-            op.paths.forEach(function (p) {
-                for (var j = 0; j < p.length; j += 2) {
-                    if (j === 0) {
-                        ctx.moveTo(X(p[j]), Y(p[j + 1]));
-                    } else {
-                        ctx.lineTo(X(p[j]), Y(p[j + 1]));
+            kind.ops.forEach(function (i) {
+                ev.operations[i].paths.forEach(function (p) {
+                    for (var j = 0; j < p.length; j += 2) {
+                        if (j === 0) {
+                            ctx.moveTo(X(p[j]), Y(p[j + 1]));
+                        } else {
+                            ctx.lineTo(X(p[j]), Y(p[j + 1]));
+                        }
                     }
-                }
+                });
             });
             ctx.stroke();
         });
@@ -132,61 +437,33 @@
     function drawPiece(ev, c, done) {
         var img = new Image();
         img.onload = function () {
-            var N = 280; // columns across
-            var M = Math.max(1, Math.round((N * img.height) / img.width));
+            // the picture as it came, pixel for pixel
             var probe = document.createElement("canvas");
-            probe.width = N;
-            probe.height = M;
+            probe.width = img.naturalWidth || img.width;
+            probe.height = img.naturalHeight || img.height;
             var pctx = probe.getContext("2d");
-            pctx.drawImage(img, 0, 0, N, M);
-            var data;
+            pctx.drawImage(img, 0, 0);
+            var field;
             try {
-                data = pctx.getImageData(0, 0, N, M).data;
+                // a column for every screen pixel of the drawing, near enough
+                field = pieceHeights(
+                    pctx.getImageData(0, 0, probe.width, probe.height).data,
+                    probe.width,
+                    probe.height,
+                    ev,
+                    400,
+                );
             } catch (e) {
+                field = null;
+            }
+            if (!field) {
                 return done(false);
             }
-
-            // shade -> height. Nothing there: fully transparent or pure white.
-            var solid = new Uint8Array(N * M);
-            var gray = new Float32Array(N * M);
-            var top = 0;
-            var low = 255;
-            for (var i = 0; i < N * M; i++) {
-                var r = data[i * 4];
-                var g = data[i * 4 + 1];
-                var b = data[i * 4 + 2];
-                var a = data[i * 4 + 3];
-                var v = (r + g + b) / 3;
-                if (a < 40 || v > 246) {
-                    continue;
-                }
-                solid[i] = 1;
-                gray[i] = v;
-                if (v > top) {
-                    top = v;
-                }
-                if (v < low) {
-                    low = v;
-                }
-            }
-            if (top === 0) {
-                return done(false);
-            }
-            // The deepest shade is the deepest cut that does not go through.
+            var N = field.N;
+            var M = field.M;
+            var solid = field.solid;
+            var height = field.height;
             var thickness = (ev.stock && ev.stock.t) || 0.5;
-            var deepest = 0;
-            (ev.operations || []).forEach(function (op) {
-                if (op.depth < thickness - 1e-3 && op.depth > deepest) {
-                    deepest = op.depth;
-                }
-            });
-            var recessShare = top - low > 4 ? (deepest > 0 ? deepest / thickness : 0.35) : 0;
-            var height = new Float32Array(N * M);
-            for (i = 0; i < N * M; i++) {
-                if (solid[i]) {
-                    height[i] = 1 - (top - low > 4 ? ((top - gray[i]) / (top - low)) * recessShare : 0);
-                }
-            }
 
             var ctx = c.ctx;
             var W = c.w;
@@ -211,14 +488,16 @@
                     }
                 }
             }
+            var idx;
+            var h;
             for (row = 0; row < M; row++) {
                 var yBase = y0 + row * size * tilt;
                 for (col = 0; col < N; col++) {
-                    var idx = row * N + col;
+                    idx = row * N + col;
                     if (!solid[idx]) {
                         continue;
                     }
-                    var h = height[idx];
+                    h = height[idx];
                     var yTop = yBase - h * tall;
                     // the wall facing us shows wherever the next row toward us is lower
                     var front = row + 1 < M && solid[idx + N] ? height[idx + N] : 0;
@@ -289,24 +568,15 @@
         views.appendChild(layoutBox);
         card.appendChild(views);
 
-        // which line is which cut
+        // which line is which kind of cut (not every pocket by name)
         var legend = el("div", "design-legend");
         var u = ev.units === "mm" ? " mm" : '"';
-        var toolName = {};
-        (ev.tools || []).forEach(function (t) {
-            toolName[t.number] = t.name;
-        });
-        (ev.operations || []).forEach(function (op, i) {
+        kindsOfCut(ev).forEach(function (kind) {
             var item = el("span", "design-op");
             var swatch = el("i");
-            swatch.style.background = COLOURS[i % COLOURS.length];
+            swatch.style.background = kind.colour;
             item.appendChild(swatch);
-            var through = ev.stock && op.depth >= ev.stock.t - 1e-3;
-            var text = op.name + ": " + (through ? "through" : num(op.depth) + u + " deep");
-            if (toolName[op.tool]) {
-                text += ", " + toolName[op.tool];
-            }
-            item.appendChild(document.createTextNode(text));
+            item.appendChild(document.createTextNode(kind.label));
             legend.appendChild(item);
         });
         card.appendChild(legend);
@@ -320,6 +590,8 @@
         }
         if ((ev.tools || []).length > 1) {
             facts.push(ev.tools.length + " bits (a bit change)");
+        } else if ((ev.tools || []).length === 1 && ev.tools[0].name) {
+            facts.push(ev.tools[0].name);
         }
         if (ev.not_drawn) {
             facts.push(ev.not_drawn + " curved moves not drawn");
@@ -371,21 +643,27 @@
             });
         }
         if (handlers.install && ev.service === "loom" && ev.design) {
-            var installButton = addButton(ev.installed ? "Update the installed app" : "Install as an app", "quiet", function (b) {
-                b.disabled = true;
-                message.className = "design-message";
-                message.textContent = "Installing...";
-                handlers.install(ev, function (err) {
-                    b.disabled = false;
-                    message.className = "design-message" + (err ? " bad" : " good");
-                    message.textContent = err
-                        ? err.message
-                        : "Installed. It is on the dashboard's home screen as \u201c" + (ev.name || "Loom design") + "\u201d.";
-                    if (!err) {
-                        b.textContent = "Update the installed app";
-                    }
-                });
-            });
+            var installButton = addButton(
+                ev.installed ? "Update the installed app" : "Install as an app",
+                "quiet",
+                function (b) {
+                    b.disabled = true;
+                    message.className = "design-message";
+                    message.textContent = "Installing...";
+                    handlers.install(ev, function (err) {
+                        b.disabled = false;
+                        message.className = "design-message" + (err ? " bad" : " good");
+                        message.textContent = err
+                            ? err.message
+                            : "Installed. It is on the dashboard's home screen as \u201c" +
+                              (ev.name || "Loom design") +
+                              "\u201d.";
+                        if (!err) {
+                            b.textContent = "Update the installed app";
+                        }
+                    });
+                },
+            );
             installButton.title = "Puts this design on the dashboard as an app of its own, with these controls";
         }
         var more = ev.app || ev.page;
@@ -519,5 +797,5 @@
         return panel;
     }
 
-    root.DesignCard = { build: build };
+    root.DesignCard = { build: build, _pieceHeights: pieceHeights, _kindsOfCut: kindsOfCut, _bitWidth: bitWidth };
 })(typeof window !== "undefined" ? window : this);
